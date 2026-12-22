@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { cp, mkdir, rm, writeFile } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import type { Gate } from "./gate.ts";
 import { homeOf, isInside } from "./reach.ts";
@@ -35,12 +36,16 @@ export async function placeForPackages(workspace: Workspace, gate?: Gate): Promi
   return { folder, gate: { port: gate.port, certificates, yarn } };
 }
 
-export async function git(args: string[], env?: NodeJS.ProcessEnv): Promise<string> {
+export async function git(args: string[], env?: NodeJS.ProcessEnv, triesLeft = 5): Promise<string> {
   try {
     const { stdout } = await promisify(execFile)(gitProgram(), args, { maxBuffer: 256 * 1024 * 1024, env: { ...process.env, ...env }, windowsHide: true });
     return stdout;
   } catch (error) {
-    throw new Error((error as { stderr?: string }).stderr?.trim() || String(error));
+    const message = (error as { stderr?: string }).stderr?.trim() || String(error);
+    // Some commands look at every copy, and fail if one is only half made at that moment, such as for another agent.
+    if (triesLeft === 0 || !/worktrees\/.*\/commondir/.test(message)) throw new Error(message);
+    await sleep(100);
+    return git(args, env, triesLeft - 1);
   }
 }
 
@@ -53,9 +58,12 @@ export async function createWorkspace(repo: string, id: string, root: string, sn
   const branch = `teletraan/${id}`;
   const path = join(root, basename(top), id);
   await mkdir(dirname(path), { recursive: true });
+  // The branch can be there already if Git gave up halfway. To track another one, Git would write in the repo's settings,
+  // and only one agent at a time can do that.
+  const add = ["worktree", "add", "--no-track", "-B", branch, path];
   // What an agent wrote must not choose where Git LFS connects to.
-  if (snapshot) await git(["-C", top, ...noPrograms, "worktree", "add", "-b", branch, path, snapshot], { GIT_LFS_SKIP_SMUDGE: "1" });
-  else await git(["-C", top, "worktree", "add", "-b", branch, path]);
+  if (snapshot) await git(["-C", top, ...noPrograms, ...add, snapshot], { GIT_LFS_SKIP_SMUDGE: "1" });
+  else await git(["-C", top, ...add]);
   const facts = await git(["-C", path, "rev-parse", "HEAD", "--path-format=absolute", "--git-dir", "--git-common-dir"]);
   const [base, gitDir, commonDir] = facts.trim().split(/\r?\n/) as [string, string, string];
   return { path, branch, base, gitDir: resolve(gitDir), commonDir: resolve(commonDir) };
