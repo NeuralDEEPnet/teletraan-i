@@ -7,15 +7,16 @@ def out(command, limit=25):
 there = lambda: subprocess.run(["pgrep", "-f", name], capture_output=True, text=True).stdout.split()
 offset = int(sys.argv[1]) * 0.013; began = time.time(); bad = 0; i = 0
 busy = [subprocess.Popen(["sh", "-c", "while :; do :; done"]) for _ in range(3 if sys.argv[1] != "1" else 2)]
-while time.time() - began < 400 and bad < 2:
+while time.time() - began < 480 and bad < 3:
     delay = (i * 0.04) % 2.4 + offset; i += 1
     shutil.rmtree(home + "/Library/Application Support/Teletraan I", ignore_errors=True); open(steps, "w").close()
     p = subprocess.Popen([binary, "."], stdout=subprocess.DEVNULL, stderr=open(home + "/err.log", "w"), env={**os.environ, "TELETRAAN_FROM_TERMINAL": "1"}, start_new_session=True)
     time.sleep(delay); p.send_signal(signal.SIGTERM); t = time.time()
     try: code = p.wait(20)
     except subprocess.TimeoutExpired: code = None
-    last = [l for l in open(steps).read().split("\n") if l and "alive" not in l]
+    text = open(steps).read(); last = [l for l in open(steps).read().split("\n") if l and "alive" not in l]
     print(f"== {delay:.2f}: {'STAYS' if code is None else f'ended {code}'} after {time.time() - t:.1f} s, {len(last)} steps, last: {last[-1] if last else ''}", flush=True)
+    if "UNCAUGHT" in text: print(text, flush=True)
     if code is None:
         bad += 1
         print(open(steps).read(), open(home + "/err.log").read()[-2000:], flush=True)

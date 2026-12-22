@@ -428,13 +428,13 @@ export async function newsOf(repo: string): Promise<string | undefined> {
   await rm(taken, { force: true });
   return said.trim() || undefined;
 }
-/** Does that when a folder is opened, also if it has another name since then, and tells about it. */
-export async function mendFolder(repo: string): Promise<string | undefined> {
+/** Does that when a folder is opened, also if it has another name since then, and tells about it if there still is somebody to tell. */
+export async function mendFolder(repo: string, isWanted = () => true): Promise<string | undefined> {
   const top = resolve(repo);
   const stores = await everyStore();
   const areAbout = await Promise.all(stores.map((store) => wasCutOffIn({ top, store }).catch(() => false)));
   await mendStores(top, stores.filter((_, index) => areAbout[index]));
-  return newsOf(repo);
+  return isWanted() ? newsOf(repo) : undefined;
 }
 
 /** Brings an agent's work into the person's folder, or into the branch that they are on. Also if they took it back before. Returns whether that changed anything. */

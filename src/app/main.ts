@@ -107,9 +107,9 @@ function onWork(): void {
 
 /** Waits until its agents stopped, but not forever. One that doesn't stop ends together with the app. */
 async function closed({ desk }: Open): Promise<void> {
-  await Promise.race([desk?.close(), sleep(10_000)]);
+  await Promise.race([desk?.close(), sleep(10_000, undefined, { ref: false })]);
   // A merge writes the files itself, and must not stop halfway. If it does all the same, the next start puts them back.
-  await Promise.race([allDone(), sleep(300_000)]);
+  await Promise.race([allDone(), sleep(300_000, undefined, { ref: false })]);
   // If a program that the app started still runs when the last window goes, such as Git, Electron can hang there for
   // good. Nobody would see that, but the app would not open again.
   for (let [tries, quiet] = [0, 0]; tries < 100 && quiet < 3; tries++) {
@@ -213,7 +213,10 @@ function openWindow(repo?: string): void {
       return "";
     }
     await open.desk?.close();
-    const mended = await mendFolder(top).catch(({ message }: Error) => message);
+    const isStaying = () => !isLeaving && !isEnding;
+    const mended = await mendFolder(top, isStaying).catch(({ message }: Error) => message);
+    // Nobody would close what opens in a window that is about to go.
+    if (!isStaying()) return "";
     if (mended) void dialog.showMessageBox(window, { type: "info", message: mended });
     window.setTitle(`${nameOf(top)} - Teletraan I`);
     const tools = () => toolbox.view().tools.flatMap(({ id, name, state, installLine }) => (state === "looking" ? [] : { id, name, state, canInstall: installLine !== undefined }));
@@ -307,7 +310,7 @@ function openWindow(repo?: string): void {
   // Nothing that an agent wrote can lead this window somewhere else.
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-navigate", (event) => event.preventDefault());
-  window.webContents.on("render-process-gone", () => isLeaving || window.webContents.reload());
+  window.webContents.on("render-process-gone", () => isLeaving || isEnding || window.webContents.reload());
 
   open.opening = repo;
   void window.loadURL(addressOf(id));
@@ -383,7 +386,7 @@ let isQuitting = false;
 app.on("before-quit", () => (isQuitting = true));
 // Handled where each window closes, because a window first stops its agents.
 app.on("window-all-closed", () => {});
-app.on("activate", () => windows.size === 0 && openWindow(settings.recent[0]));
+app.on("activate", () => windows.size === 0 && !isEnding && openWindow(settings.recent[0]));
 app.on("second-instance", (_event, _argv, _folder, data) => void openAgain((data as { folder?: string }).folder));
 /** A folder that the person dropped on the app's icon on a Mac, to start with it. */
 let dropped: string | undefined;
@@ -393,8 +396,13 @@ app.on("open-file", (event, folder) => {
   else dropped = folder;
 });
 
+let isEnding = false;
 /** For when the computer or a terminal ends the app. Then nobody is there to answer a question. */
 async function leaveNow(): Promise<void> {
+  if (isEnding) return;
+  isEnding = true;
+  // Electron shows an error in a box, and waits until somebody closes it.
+  process.on("uncaughtException", (error) => console.error(error));
   toolbox.close();
   await Promise.all([...windows.values()].map(closed));
   app.exit();
