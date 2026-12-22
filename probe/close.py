@@ -6,8 +6,8 @@ def out(command, limit=25):
     except Exception as e: return str(e)
 there = lambda: subprocess.run(["pgrep", "-f", name], capture_output=True, text=True).stdout.split()
 offset = int(sys.argv[1]) * 0.013; began = time.time(); bad = 0; i = 0
-busy = [subprocess.Popen(["sh", "-c", "while :; do :; done"]) for _ in range(3 if sys.argv[1] != "1" else 0)]
-while time.time() - began < 560 and bad < 2:
+busy = [subprocess.Popen(["sh", "-c", "while :; do :; done"]) for _ in range(3 if sys.argv[1] != "1" else 2)]
+while time.time() - began < 400 and bad < 2:
     delay = (i * 0.04) % 2.4 + offset; i += 1
     shutil.rmtree(home + "/Library/Application Support/Teletraan I", ignore_errors=True); open(steps, "w").close()
     p = subprocess.Popen([binary, "."], stdout=subprocess.DEVNULL, stderr=open(home + "/err.log", "w"), env={**os.environ, "TELETRAAN_FROM_TERMINAL": "1"}, start_new_session=True)
@@ -20,7 +20,7 @@ while time.time() - began < 560 and bad < 2:
         bad += 1
         print(open(steps).read(), open(home + "/err.log").read()[-2000:], flush=True)
         print(out("ps -axo pid,ppid,pgid,stat,etime,command | grep -v '/System\\|/usr/libexec\\|/usr/sbin' | tail -30 | cut -c1-220"), flush=True)
-        print(out(f"sudo sample {p.pid} 1 -mayDie")[:12000], flush=True)
+        print(out(f"sudo sample {p.pid} 1 -mayDie")[:200], flush=True)
         p.send_signal(signal.SIGTERM); time.sleep(3); print("after a second SIGTERM:", p.poll(), open(steps).read()[-400:], flush=True)
         p.kill(); p.wait()
     time.sleep(.2)

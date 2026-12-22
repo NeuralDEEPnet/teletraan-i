@@ -2,7 +2,7 @@ p = "src/app/main.ts"; s = open(p).read()
 def put(old, new):
     global s
     assert s.count(old) == 1, (s.count(old), old); s = s.replace(old, new)
-s = 'import { appendFileSync } from "node:fs";\nconst step = (...x: unknown[]) => appendFileSync(process.env.HOME + "/steps.log", `${(performance.now() / 1000).toFixed(2)} ${x.join(" ")}\\n`);\nstep("begins");\nsetInterval(() => step("alive", process.getActiveResourcesInfo().join(" ")), 2000);\nprocess.on("exit", () => step("exit"));\n' + s
+s = 'import { appendFileSync } from "node:fs";\nconst step = (...x: unknown[]) => appendFileSync(process.env.HOME + "/steps.log", `${(performance.now() / 1000).toFixed(2)} ${x.join(" ")}\\n`);\nstep("begins");\nsetInterval(() => step("alive", process.getActiveResourcesInfo().join(" ")), 2000);\nprocess.on("exit", () => step("exit"));\nprocess.on("uncaughtExceptionMonitor", (error, from) => step("UNCAUGHT", from, error?.stack ?? String(error), JSON.stringify(error)));\n' + s
 put("  toolbox.close();\n  await Promise.all([...windows.values()].map(closed));\n  app.exit();", '  step("leaveNow", windows.size);\n  toolbox.close();\n  await Promise.all([...windows.values()].map(closed));\n  step("all closed");\n  app.exit();\n  step("after app.exit");')
 put("  await Promise.race([desk?.close(), sleep(10_000)]);", '  step("desk closes", !!desk);\n  await Promise.race([desk?.close(), sleep(10_000)]);\n  step("desk closed");')
 put("  await Promise.race([allDone(), sleep(300_000)]);", '  await Promise.race([allDone(), sleep(300_000)]);\n  step("all done");')
