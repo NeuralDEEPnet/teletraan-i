@@ -118,7 +118,6 @@ export const claude: Provider = {
 
   // It has no sandbox of its own on Windows.
   asksFirst: async () => isWindows && !(await hasContainers()),
-  canDownload: !isWindows,
 
   async limits(from): Promise<Limit[]> {
     const env = ownEnv(from);
@@ -164,12 +163,13 @@ export const claude: Provider = {
     };
     const forCommands = { ...(packages && storesIn(packages.folder, env)), ...(gate && trust(gate.certificates)) };
     // There are no packages where commands ask first, because they then run without a sandbox.
-    const walls: Walls | undefined = isWindows && packages ? {
+    const walls: Walls | undefined = isWindows && packages && gate ? {
       cwd: options.cwd,
       read: [...systemFolders(env), ...opened.filter((place) => place !== options.cwd && place !== packages.folder)],
       write: [options.cwd, packages.folder],
       env: { ...commandEnv({ ...env, ...forCommands }), TEMP: packages.folder, TMP: packages.folder },
       notes: packages.notes,
+      gate: gate.port,
     } : undefined;
     const abort = new AbortController();
     let child: ChildProcess | undefined;

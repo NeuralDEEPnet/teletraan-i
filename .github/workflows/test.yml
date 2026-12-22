@@ -4,9 +4,9 @@ permissions:
   contents: read
 jobs:
   win11:
-    strategy: { fail-fast: false, matrix: { what: [pipe] } }
+    strategy: { fail-fast: false, matrix: { what: [tests, links.ts symlink, links.ts junction, schema.ts] } }
     runs-on: windows-11-arm
-    timeout-minutes: 8
+    timeout-minutes: 9
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
@@ -16,4 +16,41 @@ jobs:
         shell: bash
       - run: Get-Content windows-sandbox.ps1 -Raw | Invoke-Expression
         shell: powershell
-      - run: node probe/${{ matrix.what }}.ts
+      - if: matrix.what == 'tests'
+        shell: bash
+        run: |
+          set +e
+          HELD=yes timeout 400 node --test --test-reporter=tap --test-name-pattern "claude" test/providers.test.ts test/tunnel.test.ts > tap.log 2>&1
+          node --test --test-reporter=tap test/tunnel.test.ts > tap2.log 2>&1
+          grep -h -E "^ *(not )?ok |^# (pass|fail)" tap.log tap2.log | cut -c1-160
+          grep -h -A40 -E "^ *not ok" tap.log tap2.log | cut -c1-1500 | head -300; true
+      - if: matrix.what != 'tests'
+        run: node probe/${{ matrix.what }}
+  atwork:
+    runs-on: windows-11-arm
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: git archive --format=tar.gz --prefix=teletraan-i/ --output=program.tar.gz HEAD
+      - shell: powershell
+        run: |
+          $env:TELETRAAN_FROM = "program.tar.gz"
+          Get-Content install.ps1 -Raw | Invoke-Expression
+      - run: npm install --global "@anthropic-ai/claude-code@2.1.354"; npm ci
+      - run: node probe/atwork.ts
+        env: { TOOL: claude }
+      - if: always()
+        shell: powershell
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          Get-ChildItem shots -Filter *.png | ForEach-Object {
+            $p = [System.Drawing.Image]::FromFile($_.FullName); $c = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object MimeType -eq "image/jpeg"
+            $o = New-Object System.Drawing.Imaging.EncoderParameters 1; $o.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality, [long]62)
+            $p.Save(($_.FullName -replace "png$", "jpg"), $c, $o)
+          }
+      - if: always()
+        shell: bash
+        run: ls -la shots; bash probe/show.sh shots/*.jpg

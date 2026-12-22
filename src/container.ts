@@ -1,10 +1,10 @@
 import { randomBytes } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { outputOf } from "./process.ts";
 import { pathOf } from "./reach.ts";
-import { findExecutable } from "./which.ts";
+import { findExecutable, nodeProgram } from "./which.ts";
 
 /**
  * Microsoft's own program that starts something in a container of Windows 11. Claude Code has no sandbox on Windows, so
@@ -28,7 +28,16 @@ export interface Walls {
   env: NodeJS.ProcessEnv;
   /** Where to write down what to run. Commands must not be able to change that. */
   notes: string;
+  /** Where our gate for packages listens. */
+  gate: number;
 }
+
+const tunnel = join(import.meta.dirname, "tunnel.ts");
+
+let itself: Promise<string> | undefined;
+/** Where Node really is. A version manager can put a link or a small program in its place, which doesn't work in a container. */
+const realNode = (env: NodeJS.ProcessEnv): Promise<string> =>
+  (itself ??= outputOf([nodeProgram(pathOf(env)), "-p", "process.execPath"], env).then(({ text }) => realpath(text)));
 
 /** The newest PowerShell that can start in a container. One from Microsoft's Store can't. */
 function powerShell(env: NodeJS.ProcessEnv): string {
@@ -47,18 +56,21 @@ const before = "$ProgressPreference = 'SilentlyContinue'; if ($PSStyle) { $PSSty
 const after = "$worked = $?; if ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE }; exit [int](-not $worked)";
 
 /** Gives a line for PowerShell that runs this command in a container. The line itself holds nothing of the command. */
-export async function contain(command: string, { cwd, read, write, env, notes }: Walls): Promise<string> {
+export async function contain(command: string, { cwd, read, write, env, notes, gate }: Walls): Promise<string> {
   const name = join(notes, randomBytes(6).toString("hex"));
+  const node = await realNode(env);
+  const inside = [node, tunnel, "inside", powerShell(env), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", `${name}.ps1`];
   const settings = {
     version: "1.0.0",
     containment: "processcontainer",
     process: {
-      commandLine: `"${powerShell(env)}" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${name}.ps1"`,
+      commandLine: inside.map((part) => `"${part}"`).join(" "),
       cwd,
       env: Object.entries(env).flatMap(([name, value]) => (value === undefined ? [] : `${name}=${value}`)),
     },
-    filesystem: { readonlyPaths: [...read, `${name}.ps1`], readwritePaths: write },
-    // Its own way to a proxy would also let commands ask for the names of servers, and a name can carry data out.
+    filesystem: { readonlyPaths: [...read, dirname(node), tunnel, `${name}.ps1`], readwritePaths: write },
+    // Packages come through our tunnel. A container's own way to a proxy would also let commands ask for the names of
+    // servers, and a name can carry data out.
     network: { egress: { default: "deny" }, ingress: { default: "deny", hostLoopback: "deny" } },
     // PowerShell doesn't start without this, although it shows nothing.
     ui: { disable: false, clipboard: "none", injection: false },
@@ -68,6 +80,6 @@ export async function contain(command: string, { cwd, read, write, env, notes }:
   // The mark at the start tells an older PowerShell that this is UTF-8.
   await writeFile(`${name}.ps1`, `\uFEFF${before}\n${command}\n${after}\n`);
   await writeFile(`${name}.json`, JSON.stringify(settings));
-  const quoted = (path: string) => `'${path.replaceAll("'", "''")}'`;
-  return `& ${quoted(containerProgram)} ${quoted(`${name}.json`)}; Remove-Item ${quoted(`${name}.*`)}`;
+  const quoted = (part: string) => `'${part.replaceAll("'", "''")}'`;
+  return `& ${[node, tunnel, "outside", String(gate), containerProgram, `${name}.json`].map(quoted).join(" ")}; Remove-Item ${quoted(`${name}.*`)}`;
 }

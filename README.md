@@ -49,6 +49,8 @@ The program goes into `~/.teletraan/program`, and a small file called `teletraan
 
 On Linux, agents need two more packages for their sandbox, `bubblewrap` and `socat`. Ubuntu 24.04 and later also need two rules that let bubblewrap and the app make a sandbox. The installer asks for your password to add these. You can read what it does in [linux-sandbox.sh](linux-sandbox.sh), and run that file by itself later.
 
+On Windows 11, Claude Code has no sandbox of its own. So the installer also gets a [small program by Microsoft](https://github.com/microsoft/mxc) that runs a command in a container of Windows, a download of about 43 MB. Microsoft says that it [reports to them](https://github.com/microsoft/mxc/blob/main/docs/telemetry.md) when a container starts, ends or fails, but not what ran in it, and that this can't be turned off. You can read what the installer does in [windows-sandbox.ps1](windows-sandbox.ps1).
+
 To remove everything, type `/clean` in each project. Then delete `~/.teletraan`, which also holds the log, the file `teletraan`, and the app: "Teletraan I" in the Start menu on Windows, in the Applications folder of your home folder on a Mac, or `~/.local/share/applications/teletraan-i.desktop` on Linux.
 
 </details>
@@ -175,12 +177,12 @@ On macOS and Linux, agents download public packages by themselves. That works fo
 - **Only you can approve.** Teletraan I runs under the same limits as its agents, and it can't answer a request for them.
 - **No answer means no.** Without a person at the app or a real terminal, every request is refused.
 - **Your own settings don't loosen this.** Your Claude Code settings, hooks, skills, plugins and MCP servers are not loaded, and neither are the repo's. For Codex, your model and sign-in settings count, but your approval, sandbox, hook and MCP settings don't.
-- **Everything is logged** in `~/.teletraan/audit.jsonl`, on your computer only. The log holds commands and answers in full, which can include secrets, so treat it as private. Teletraan I has no telemetry.
+- **Everything is logged** in `~/.teletraan/audit.jsonl`, on your computer only. The log holds commands and answers in full, which can include secrets, so treat it as private. Teletraan I itself has no telemetry.
 
 ### Limits to know about
 
-- The walls around an agent are the sandboxes of Claude Code and Codex. They stop mistakes and most attacks, but their makers don't promise that they stop everything.
-- On Windows, Claude Code has no sandbox. So its agents ask before every command there, and autopilot gets little done without you. Codex has one on an up-to-date Windows 11, where its agents work on their own and only ask for the network and what is outside their copies. In [WSL](https://learn.microsoft.com/windows/wsl/), all agents work as on Linux.
+- The walls around an agent are the sandboxes of Claude Code and Codex, and the containers of Windows 11. They stop mistakes and most attacks, but their makers don't promise that they stop everything.
+- On Windows, agents need Windows 11 from version 24H2 on, with all of its updates, to work on their own. They still ask there before they download packages. On an older Windows, they ask before every command, and autopilot gets little done without you. In [WSL](https://learn.microsoft.com/windows/wsl/), they work as on Linux.
 - What an agent reads goes to its provider's model, as in the provider's own app.
 - A package can hold harmful code. In an agent's copy the sandbox holds it, but not once you install it yourself. When a job changes your packages, what GitHub runs, or a Git hook, `/changes` and the app tell you where to look before you merge.
 - Treat an agent's copy like a download: look at its changes before you run them or open the folder in an editor.

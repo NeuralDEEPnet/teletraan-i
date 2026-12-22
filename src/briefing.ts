@@ -6,7 +6,7 @@ const onMac = `
 
 const isWindows = process.platform === "win32";
 
-const download = `- Installed packages are not in your copy. Install what you need, such as with npm ci: commands can download from the public package registries without approval.${isWindows ? "" : " Private packages may be in the person's cache, such as with npm ci --offline --cache ~/.npm."}`;
+const download = `- Installed packages are not in your copy. Install what you need, such as with npm ci: commands can download from the public package registries without approval. Private packages may be in the person's cache, such as with npm ci --offline --cache ${isWindows ? "$HOME/AppData/Local/npm-cache" : "~/.npm"}.`;
 
 const installAll = "- Installed packages are not in your copy. If you need them, install all of them with one command, such as npm ci.";
 
