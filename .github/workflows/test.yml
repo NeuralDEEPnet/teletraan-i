@@ -43,3 +43,4 @@ jobs:
           sudo aa-status | grep -i bwrap
           bwrap --ro-bind / / --unshare-user unshare --user --map-root-user echo nested namespaces work || true
       - run: npm test
+        timeout-minutes: 4

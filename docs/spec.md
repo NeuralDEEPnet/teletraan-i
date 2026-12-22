@@ -1,84 +1,80 @@
-# Teletraan I: first spec
+# Teletraan I: spec
 
-A desktop app and CLI for Windows, macOS and Linux that runs coding agents from several providers, shows what each is doing, and keeps a person in charge of risky steps.
+A desktop app and command line for Windows, macOS and Linux that runs coding agents from any provider, shows what each one is doing, and keeps a person in charge of risky steps.
 
-## What the first test showed
+One master coordinator sits on top. You tell it the goal, and it runs the other agents for you. Everything under it is a plug-in: coding tools first, then any other agent you want to connect. Every step ends up in one trail that you can search.
 
-The test in this repo drives the real Claude Code 2.1.354 and Codex 0.179.0 programs, with a scripted stand-in for the model. All 19 checks pass on Windows, macOS and Linux.
+## The one rule
 
-| Question | Result |
+> An agent works freely inside its own copy of the repo, with no network and no access to your keys. Anything that needs to leave the copy asks you.
+
+This is what makes several agents at once useful: they don't stop for every small step, and the questions that do reach you matter.
+
+## What works today
+
+| Part | State |
 | --- | --- |
-| Can one interface run both? | Yes. Each provider is a plug-in of about 200 lines or less. |
-| Do approvals reach us first? | Yes, for the commands and file edits that the provider's tool asks about. An edit is shown in full. |
-| Is a denied command, or a crashed approval screen, safe? | Yes. The command does not run. |
-| Does stop work? | Yes, while the model is thinking, during an approval, and while a command is running. |
-| Can a repo's own settings run something without asking? | Not in a repo the user has never trusted. The first version had this gap with Codex, and a test now covers it. |
+| Claude Code and Codex behind one plug-in contract | Works |
+| Several agents at once, with limits on how many and for how long | Works |
+| One approval queue for all agents and their subagents | Works |
+| A searchable log of everything | Works |
+| Command line | Works |
+| Master coordinator | Next |
+| Plug-ins for other agents | Next |
+| Desktop app, build status, installers | After that |
 
-Not tested yet: real accounts and models, long sessions, several agents at once, and sandbox behavior on each system.
-
-## Build fresh or extend Orca
-
-**Decision proposed: build fresh, and learn from Orca.**
-
-[Orca](https://github.com/stablyai/orca) is an MIT-licensed app that runs many agents side by side. We read commit `db97166b`.
-
-- Its default agent permission is `full-access`, which starts Claude Code with `--dangerously-skip-permissions` and Codex with `--dangerously-bypass-approvals-and-sandbox`. Setup shows this as a switch with a warning, and users can choose stricter modes.
-- That is the opposite default to ours, and approval is the part we most want to get right.
-- It has more than 4 million lines of TypeScript under `src`, which is a lot for a small team to own in a fork.
-
-The cost is that we build the terminal, diff and settings screens ourselves. If those matter more than the safety model, extending Orca is the faster route.
+The tests drive the real Claude Code 2.1.354 and Codex 0.179.0 programs against scripted stand-ins for their models, on Windows, macOS and Linux. Real accounts, real models and long sessions can't be tested that way.
 
 ## Shape
 
-- **Core:** TypeScript on Node. It owns agents, approvals, the log and working copies. Both official integrations work well from it.
-- **CLI:** a thin layer over the core.
-- **Desktop app:** Electron, because it runs the same core unchanged on all three systems.
-- **Providers:** plug-ins with one contract: start, report events, ask for approval, stop. Claude Code and Codex first, then Google's Antigravity.
+- **Core** (`src/core.ts`): agents, the approval queue, limits. It knows nothing about screens or providers.
+- **Providers** (`src/providers`): one plug-in per tool. Each one starts a run, reports events, asks for approval and stops. Each is under 250 lines.
+- **Copies** (`src/workspace.ts`): one Git worktree and branch per agent.
+- **Log** (`src/log.ts`): one JSON line per event.
+- **Console** (`src/console.ts`) and **command line** (`src/cli.ts`): thin layers over the core. The desktop app will be another one, so all of them show the same state.
 
-## Screens
+TypeScript on Node, because the official ways to run both tools work well from it, and Electron can use the same core unchanged.
 
-1. **Bridge:** every agent and its subagents in one view, with status and anything waiting for you at the top.
-2. **Agent:** the conversation, commands, file changes and a stop button.
-3. **Approvals:** one queue across all agents, showing the exact command, folder and agent.
-4. **Builds:** the latest result for each repo on Windows, macOS and Linux.
-5. **Log:** a searchable history of what ran and who allowed it.
+## How an agent is contained
 
-The look is an orange metal console with glowing blue screens, all in original art. Status is never shown by color alone.
+Teletraan I starts the provider's own, unmodified program and tells it which limits to apply to the commands it runs. These win over the user's settings and the repo's settings.
 
-## Agents and subagents
+| | Claude Code | Codex |
+| --- | --- | --- |
+| Writes | Its copy and a temporary folder | Its copy and the temporary folders |
+| Reads | Not the home folder, apart from its copy, the repo's Git data and development tools | Only system folders, its copy, the repo's Git data and development tools |
+| Network, Docker, localhost | Blocked | Blocked |
+| Environment variables that look like keys | Removed | Removed |
+| Settings files | None are loaded | The user's, but with our limits, and without hooks, apps, plugins and MCP servers |
+| Where the limits come from | Its sandbox on macOS and Linux. On Windows it asks before every command | Its sandbox on all three systems |
 
-- Every agent gets its own Git worktree and branch.
-- A subagent belongs to the agent that started it. Stopping the parent stops the children.
-- A subagent can never have more permission than its parent.
-- Limits on how many agents run at once, and for how long, are set before a run starts.
+If Claude Code can't start its sandbox on macOS or Linux, or Codex does not confirm the limits, the agent does no work.
+
+Git data is read-only, because a worktree shares it with the user's own checkout: an agent that can write there can delete the user's branches or plant a hook. So agents leave their changes uncommitted, and the core commits them when the person says `keep`. The core runs Git on a copy without hooks or helper programs, because an agent could have planted some.
 
 ## Safety rules
 
-Always ask a person, every time, before an agent can:
+- **Only a person approves.** Not the coordinator, not another agent, and not a script: the command line answers only from a real terminal.
+- **You see what you approve.** A request shows the full command or edit, and where a link really leads. Text from an agent is cleaned and marked, so it can't fake a line of ours or hide part of a command.
+- **One answer, one request.** Requests have numbers that are never used twice, and there is no "always allow".
+- **Two steps for what can't be undone.** Requests that look like they publish, delete or cost money need a second yes. Spotting them is a hint for the person, never a reason to skip a request.
+- **No answer means no.** A crash, a stop or an unknown request is a refusal.
+- **Sign-ins stay with the provider.** Teletraan I does not ask for, read or store them.
+- **The log stays on the user's computer.** There is no telemetry.
 
-- push, merge, publish, deploy or release
-- delete anything outside its own working copy
-- read or change credentials
-- send data to a service that has not been allowed
-- change these rules
+## Decisions
 
-Also:
+- **Build fresh.** [Orca](https://github.com/stablyai/orca) (MIT) also runs many agents side by side. Its default is to skip approvals, which is the part we most want to get right, and it has more than 4 million lines under `src`. The cost is that we build our own terminal and diff screens.
+- **One sign-in per provider, in that provider's program.** Providers don't allow other apps to offer their subscription sign-in. Teletraan I shows what is signed in, and tells you what to run when something isn't.
 
-- **No answer means no.** A crash, timeout or unknown request is a denial.
-- **No skipping.** There is no setting that turns approvals off for everything.
-- **Agent output is untrusted.** It is cleaned before display so it cannot fake an approval prompt.
-- **Logins stay with the provider.** Teletraan I does not ask for, read or store them. Any API key a user adds goes in the system keychain.
-- **The log stays on the user's computer.** There is no telemetry unless a user turns it on.
+## Next
 
-The prototype does not enforce the list above yet. It relies on each provider's own rules about when to ask.
+1. **Master coordinator.** It splits a goal into tasks, starts agents, follows them, sends work back, and brings the result together in one branch for you to review. It works through the same core as everyone else, and it can't approve anything.
+2. **Plug-ins.** One plug-in for the [Agent Client Protocol](https://agentclientprotocol.com) opens the door to dozens of agents, and to your own. Those agents bring no sandbox of their own, so Teletraan I has to supply one.
+3. **The control room.** An orange metal console with glowing blue screens, all in original art. Status is never shown by color alone. Every agent and what needs you on one screen, with builds on the three systems.
 
 ## Open questions
 
-1. **Claude subscriptions.** [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance) let people sign in to the unmodified Claude Code with their own subscription. They also tell developers of products, including those using the Agent SDK, to use API keys. The prototype uses the Agent SDK to run the user's own Claude Code, so which rule applies needs an answer from Anthropic before a public release. The fallback is to show Claude Code in a plain terminal.
-2. **Interface changes.** `codex app-server` is marked experimental, so its version must be checked at startup.
-3. **Repo-level settings.** A repo can carry its own agent settings, and those can start programs. Claude Code is told to ignore them, which also hides a repo's `CLAUDE.md`. Codex ignores them unless the user has trusted the repo, and that trust carries over to our working copies. We need one clear rule for both, and a safe way to pass on a repo's written instructions.
-4. **Sandboxing.** A worktree separates changes but does not contain commands. Each system needs its own containment.
-
-## Next slice
-
-A shared core with a CLI that runs two agents at once, one approval queue, the "always ask" list enforced, and a log you can search.
+1. **Claude subscriptions.** [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance) let people sign in to the unmodified Claude Code with their own subscription. They also tell developers of products, including those using the Agent SDK, to use API keys. We use the Agent SDK to run the user's own Claude Code, so which rule applies needs an answer from Anthropic before a public release. The fallback is to show Claude Code in a plain terminal.
+2. **Interface changes.** `codex app-server` is marked experimental. We check that it confirmed our limits, but an update can still break the plug-in.
+3. **Fresh copies have no packages installed.** Each agent asks once to install them. A setup command per repo, approved once by the person, would save those questions.
