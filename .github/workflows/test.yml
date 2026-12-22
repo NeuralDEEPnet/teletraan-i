@@ -20,4 +20,4 @@ jobs:
       - run: npm ci
       - run: npm install --global @anthropic-ai/claude-code@2.1.354 pnpm bun corepack && brew install uv go 2>&1 | tail -2
       - run: "sw_vers; which go cargo ruby gem bundle uv pnpm yarn bun python3 curl; go version; ruby --version; true"
-      - run: node probe/tools.ts ${{ matrix.tool }} prebuilt2 next2 yarn yarn4b pnpm
+      - run: node probe/tools.ts ${{ matrix.tool }} prebuilt3 webpack
