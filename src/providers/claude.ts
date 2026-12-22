@@ -5,7 +5,7 @@ import { createSdkMcpServer, query, resolveSettings, tool, USAGE_LIMIT_ERROR_PRE
 import { contain, hasContainers, type Walls } from "../container.ts";
 import { plainlyForGo, trustNames } from "../gate.ts";
 import { endTree, killTree, launch, outputOf } from "../process.ts";
-import { commandEnv, homeOf, isInside, pathOf, realTarget, secretNames, storesIn, systemFolders, toolFolders, agentEnv } from "../reach.ts";
+import { commandEnv, homeOf, isInside, packagesAbove, pathOf, realTarget, secretNames, storesIn, systemFolders, toolFolders, agentEnv } from "../reach.ts";
 import { ask, type AgentRun, type HostTool, type Limit, type Outcome, type Provider, type Readiness, type RunOptions, type UsedUp } from "../types.ts";
 import { commandFor, findExecutable } from "../which.ts";
 
@@ -157,7 +157,7 @@ export const claude: Provider = {
     const { packages, packages: { gate } = {} } = options;
     // The copy may be inside the home folder, and so may the repo it came from.
     const closed = [homeOf(env), ...otherDisks];
-    const opened = [options.cwd, ...options.readOnly, ...toolFolders(env), ...(packages ? [packages.folder] : []), ...(gate ? [gate.certificates, gate.yarn] : [])];
+    const opened = [options.cwd, ...options.readOnly, ...packagesAbove(options.cwd), ...toolFolders(env), ...(packages ? [packages.folder] : []), ...(gate ? [gate.certificates, gate.yarn] : [])];
     /** Whether commands can read this without asking. If so, its own tools for reading need not ask either. */
     const isOpen = (place: string) => {
       const isIn = (folders: string[]) => folders.map((folder) => realTarget(folder)).some((folder) => folder === place || isInside(folder, place));

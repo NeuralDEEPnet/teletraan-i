@@ -99,6 +99,12 @@ export function toolFolders(env: NodeJS.ProcessEnv): string[] {
     .flatMap((path) => without(closed, path));
 }
 
+/** Every package.json above a folder. Node looks there for how to read a program, and newer versions stop at one that is closed. */
+export function packagesAbove(folder: string): string[] {
+  const above = dirname(folder);
+  return above === folder ? [] : [join(above, "package.json"), ...packagesAbove(above)].filter((path) => existsSync(path));
+}
+
 const isSecret = (name: string, value = "") =>
   /KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL/i.test(name) || /:\/\/[^/\s@]*:[^/\s@]+@/.test(value);
 

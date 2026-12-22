@@ -3,7 +3,7 @@ import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { outputOf } from "./process.ts";
-import { pathOf } from "./reach.ts";
+import { packagesAbove, pathOf } from "./reach.ts";
 import { findExecutable, nodeProgram } from "./which.ts";
 
 /**
@@ -34,8 +34,6 @@ export interface Walls {
 
 const tunnel = join(import.meta.dirname, "tunnel.ts");
 const links = join(import.meta.dirname, "links.cjs");
-/** Node looks up here how to read our programs, and newer versions stop if they can't. */
-const about = join(import.meta.dirname, "../package.json");
 
 let itself: Promise<string> | undefined;
 /** Where Node really is. A version manager can put a link or a small program in its place, which doesn't work in a container. */
@@ -71,7 +69,7 @@ export async function contain(command: string, { cwd, read, write, env, notes, g
       cwd,
       env: Object.entries({ ...env, NODE_OPTIONS: `${env.NODE_OPTIONS ?? ""} --require "${links.replaceAll("\\", "/")}"` }).flatMap(([name, value]) => (value === undefined ? [] : `${name}=${value}`)),
     },
-    filesystem: { readonlyPaths: [...read, dirname(node), tunnel, links, about, `${name}.ps1`], readwritePaths: write },
+    filesystem: { readonlyPaths: [...read, dirname(node), tunnel, links, ...packagesAbove(import.meta.dirname), `${name}.ps1`], readwritePaths: write },
     // Packages come through our tunnel. A container's own way to a proxy would also let commands ask for the names of
     // servers, and a name can carry data out.
     network: { egress: { default: "deny" }, ingress: { default: "deny", hostLoopback: "deny" } },
