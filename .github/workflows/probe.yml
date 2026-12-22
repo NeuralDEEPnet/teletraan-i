@@ -19,3 +19,21 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "shots-${{ matrix.tool }}", path: shots }
+  why:
+    strategy: { fail-fast: false, matrix: { os: [windows-11-arm, windows-latest] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci && npm install --global @anthropic-ai/claude-code@2.1.354
+        shell: bash
+      - run: Get-Content windows-sandbox.ps1 -Raw | Invoke-Expression
+        shell: powershell
+      - shell: bash
+        run: |
+          sed -i 's/t.after(() => \[anthropic, openai\].forEach((model) => model.close()));/t.after(() => [anthropic, openai].forEach((model) => (console.log("LAST", model.requests.at(-1)?.slice(-2500)), model.close())));/' test/real-tools.ts
+          grep -n LAST test/real-tools.ts
+          HELD=yes node --test --test-reporter=spec --test-timeout=180000 --test-name-pattern "itself, which finds" test/folder.test.ts | cut -c1-3000

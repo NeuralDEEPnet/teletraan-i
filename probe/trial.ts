@@ -16,11 +16,12 @@ const env = { ...cleanEnv(home), PATH: [resolve("node_modules/.bin"), process.en
 setTimeout(() => (console.log("!! out of time"), process.exit(1)), 280_000).unref();
 for (const [drive, goal] of [["V:\\", "Renew the shop"], ["W:\\", "Renew the shop on the big drive"]] as const) {
   const began = Date.now(); const at = () => `${((Date.now() - began) / 1000).toFixed(1)}s`; first = 0;
-  const app = await _electron.launch({ args: [`--user-data-dir=${join(home, "app")}`, join(homedir(), ".teletraan", "program"), drive], env: JSON.parse(JSON.stringify(env)) });
+  const app = await _electron.launch({ args: [`--user-data-dir=${join(home, "app")}`, join(homedir(), ".teletraan", "program"), drive + "\\"], env: JSON.parse(JSON.stringify(env)) });
   app.process().stderr!.on("data", (d) => /rror/.test(String(d)) && console.log("ERR", String(d).slice(0, 300))); const page = await app.firstWindow(); page.on("pageerror", (e) => console.log("PAGEERROR", e.message)); page.setDefaultTimeout(60_000);
   const words = (sel = "body") => page.locator(sel).first().innerText({ timeout: 500 }).then((t) => t.replace(/\s+/g, " "), () => ""); const picture = (name: string) => page.screenshot({ path: `shots/${tool}-${drive[0]}-${name}.png` });
   try {
-    await page.locator("#message").waitFor(); await sleep(2500); console.log(`==== ${drive} title: ${await page.title()} | ${await words(".lead")}`); await picture("1-start");
+    await page.locator("#message").waitFor(); await sleep(2500); // Playwright puts quotes around it, and one stroke would take the quote along.
+    console.log(`==== ${drive} title: ${await page.title()} | ${await words(".lead")}`); await picture("1-start");
     await page.evaluate((tool) => (globalThis as any).teletraan.call("run", ["use", tool]), tool); await sleep(500);
     await page.fill("#message", goal); const sent = Date.now(); await page.keyboard.press("Enter");
     for (const over = page.locator(".lead", { hasText: "Teletraan is finished" }); !(await over.isVisible()); await sleep(150)) {
