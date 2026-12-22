@@ -2,6 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { stripTypeScriptTypes } from "node:module";
 import { basename, extname, join, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, powerSaveBlocker, protocol, screen, session, shell, type IpcMainInvokeEvent, type Rectangle } from "electron";
 import { github } from "../builds.ts";
@@ -101,6 +102,9 @@ function onWork(): void {
   if (!isWorking && awake !== undefined) awake = void powerSaveBlocker.stop(awake);
   app.setBadgeCount(desks.reduce((count, desk) => count + desk.view().requests.length, 0));
 }
+
+/** Waits until its agents stopped, but not forever. One that doesn't stop ends together with the app. */
+const closed = ({ desk }: Open) => Promise.race([desk?.close(), sleep(10_000)]);
 
 const withProject = (project: string) => [...windows.values()].find(({ desk }) => desk?.view().project.path === project);
 
@@ -275,7 +279,7 @@ function openWindow(repo?: string): void {
     isLeaving = true;
     keep({ place: { ...window.getNormalBounds(), isMaximized: window.isMaximized() } });
     window.hide();
-    await open.desk?.close();
+    await closed(open);
     window.destroy();
   }
 
@@ -388,7 +392,7 @@ app.on("open-file", (event, folder) => {
 /** For when the computer or a terminal ends the app. Then nobody is there to answer a question. */
 async function leaveNow(): Promise<void> {
   toolbox.close();
-  await Promise.all([...windows.values()].map(({ desk }) => desk?.close()));
+  await Promise.all([...windows.values()].map(closed));
   app.exit();
 }
 
