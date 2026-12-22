@@ -49,8 +49,11 @@ jobs:
       - run: npm install --global @anthropic-ai/claude-code@2.1.354
       - name: Set up the sandbox for Claude Code, as the installer does
         shell: powershell
-        run: Get-Content windows-sandbox.ps1 -Raw | Invoke-Expression
-      - run: node --test --test-timeout=180000 test/providers.test.ts test/reach.test.ts test/tunnel.test.ts
+        # A window that a person types in has this module loaded, and it changes what some of .NET says.
+        run: |
+          Import-Module PSReadLine
+          Get-Content windows-sandbox.ps1 -Raw | Invoke-Expression
+      - run: node --test --test-timeout=180000 test/providers.test.ts test/reach.test.ts test/tunnel.test.ts test/folder.test.ts
         env:
           HELD: "yes"
 
@@ -69,6 +72,14 @@ jobs:
         with:
           node-version: 26
       - run: git archive --format=tar.gz --prefix=teletraan-i/ --output=program.tar.gz HEAD
+      - name: Leave a command behind, as the first versions did, which were set up with "npm link"
+        shell: bash
+        run: |
+          mkdir ../early && cd ../early
+          echo '{ "name": "teletraan-i", "version": "0.0.1", "bin": { "teletraan": "early.js" } }' > package.json
+          printf '#!/usr/bin/env node\nconsole.log("the early version");\n' > early.js
+          npm link
+          teletraan | grep "the early version"
       - name: Install on Linux or a Mac, as the README says
         if: runner.os != 'Windows'
         run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} sh install.sh
@@ -83,7 +94,9 @@ jobs:
           Add-Content $env:GITHUB_PATH "$env:APPDATA\npm"
       - run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
         shell: bash
-      - run: teletraan help
+      - name: The new one answers, and the folder with the early one is still there
+        shell: bash
+        run: teletraan help | grep "Usage: teletraan" && test -f ../early/early.js
       - name: Update to the same version, as the README says
         run: teletraan update && teletraan help
         env:
@@ -108,3 +121,14 @@ jobs:
           Start-Process "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Teletraan I.lnk"
           Start-Sleep 8
           if (-not (Get-Process electron | Where-Object MainWindowTitle -like "*Teletraan I")) { throw "There is no window" }
+      - name: Open the app on a whole drive of Windows, which is no Git repository
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          Get-Process electron -ErrorAction SilentlyContinue | Stop-Process -Force
+          New-Item things -ItemType Directory | Out-Null
+          subst V: "$PWD\things"
+          Set-Location V:\
+          teletraan app
+          Start-Sleep 8
+          if (-not (Get-Process electron | Where-Object MainWindowTitle -eq "V: - Teletraan I")) { throw "There is no window for V:" }

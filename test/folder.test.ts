@@ -238,9 +238,13 @@ describe("a folder without Git", { concurrency: 4, timeout: 120_000 }, () => {
     const folder = join(home, "things");
     putFiles(folder, { "a.txt": "a\n", "closed.txt": "x\n", "closed/b.txt": "b\n" });
     for (const name of ["closed.txt", "closed"]) chmodSync(join(folder, name), 0);
-    t.after(() => ["closed.txt", "closed"].forEach((name) => chmodSync(join(folder, name), 0o700)));
-    const workspace = await createWorkspace(folder, "heron-1", worktrees);
-    assert.deepEqual(readdirSync(workspace.path).sort(), [".git", "a.txt"]);
+    try {
+      const workspace = await createWorkspace(folder, "heron-1", worktrees);
+      assert.deepEqual(readdirSync(workspace.path).sort(), [".git", "a.txt"]);
+    } finally {
+      // Or nobody could remove them after the test.
+      for (const name of ["closed.txt", "closed"]) chmodSync(join(folder, name), 0o700);
+    }
   });
 
   test("a link that an agent plants leads nowhere", { skip: process.platform === "win32" && "Links to files need a right that few people have" }, async (t) => {
