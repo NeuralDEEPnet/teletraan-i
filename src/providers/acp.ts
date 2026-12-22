@@ -15,6 +15,7 @@ export interface AcpProgram {
   /** The command that the person installed. */
   program: string;
   website: string;
+  installer: Provider["installer"];
   args: string[];
   signIn: string[];
   /** Its own environment variables, which it may keep. */
@@ -112,6 +113,7 @@ export function acpProvider(tool: AcpProgram): Provider {
     name: tool.name,
     program: tool.program,
     website: tool.website,
+    installer: tool.installer,
     signIn: tool.signIn,
     helperOnly: true,
 

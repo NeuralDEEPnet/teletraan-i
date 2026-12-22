@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import type { TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { ask, type Answer, type Outcome, type Provider, type RunOptions } from "../src/types.ts";
+import { ask, type Answer, type Outcome, type Provider, type RunOptions, type UsedUp } from "../src/types.ts";
 
 export const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { stdio: "pipe" }).toString().trim();
 
@@ -21,7 +21,7 @@ export function setup(t: TestContext, files: Record<string, string> = {}) {
   const base = join(homedir(), ".teletraan-test");
   mkdirSync(base, { recursive: true });
   const home = realpathSync.native(mkdtempSync(join(base, "home-")));
-  t.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+  t.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
   const repo = join(home, "code", "repo");
   mkdirSync(repo, { recursive: true });
   putFiles(repo, files);
@@ -71,7 +71,7 @@ export async function until(isTrue: () => unknown, what = String(isTrue)): Promi
 
 /** A provider plug-in whose every step the test decides. */
 export function puppet() {
-  const runs: { options: RunOptions; ask: (detail: string, reason?: string) => Promise<Answer>; finish: (outcome?: Outcome, message?: string) => void }[] = [];
+  const runs: { options: RunOptions; ask: (detail: string, reason?: string) => Promise<Answer>; finish: (outcome?: Outcome, message?: string, usedUp?: UsedUp) => void }[] = [];
   const provider: Provider = {
     id: "puppet",
     name: "Puppet",
@@ -82,9 +82,9 @@ export function puppet() {
       const abort = new AbortController();
       let settle!: (outcome: Outcome) => void;
       const done = new Promise<Outcome>((resolve) => (settle = resolve));
-      const finish = (outcome: Outcome = "completed", message?: string) => {
+      const finish = (outcome: Outcome = "completed", message?: string, usedUp?: UsedUp) => {
         abort.abort();
-        options.onEvent({ type: "finished", outcome, message });
+        options.onEvent({ type: "finished", outcome, message, usedUp });
         settle(outcome);
       };
       options.onEvent({ type: "started", sessionId: options.resume ?? `session-${runs.length + 1}` });

@@ -22,8 +22,9 @@ This is what makes several agents at once useful: they don't stop for every smal
 | Master coordinator | Works |
 | Command line | Works |
 | Desktop app | Works |
-| Installing with one command | Works |
-| Clear next steps, and more work without asking | Next |
+| Installing with one command, and setting up what is missing | Works |
+| Next steps to pick from, and an autopilot | Works |
+| Going on with another tool when a plan is used up | Works |
 | Plug-ins for more agents | Next |
 | Build status on the three systems | Next |
 
@@ -37,6 +38,8 @@ The tests drive the real app, Claude Code 2.1.354, Codex 0.179.0 and Antigravity
 - **Copies** (`src/workspace.ts`): one Git worktree and branch per agent.
 - **Log** (`src/log.ts`): one JSON line per event.
 - **Records** (`src/records.ts`): one file per agent next to its copy, so that a later run can carry on with it.
+- **Next steps** (`src/next.ts`): one list of what the person can do now, the most useful first.
+- **Autopilot** (`src/autopilot.ts`): goes on for the person. It sits outside the core, and has no way to approve anything.
 - **Console** (`src/console.ts`): turns commands into actions on the core, and events into text. It knows nothing about terminals.
 - **Command line** (`src/cli.ts`): the console in a terminal.
 - **App** (`src/app`): the console in a window, on Electron. Its buttons send the same commands that you can type.
@@ -50,11 +53,12 @@ TypeScript on Node, because the official ways to run both tools work well from i
 - **The page can't reach the system.** It runs in Chromium's sandbox, loads only files from its own folder, and talks to the rest of the app through one short list of calls. It can't open a page on the web, and it draws text from agents as plain text or simple formatting, never as HTML.
 - **An approval needs a look and a press.** The end of the request must have been on screen, and presses right after it appears don't count. What can't be undone takes a second press.
 - **Agents can't press its keys.** Their sandbox can't reach the screen on Linux. On macOS that has not been tested yet.
-- **It contacts nobody by itself.** Chromium's own background traffic is turned off.
+- **It contacts nobody by itself.** Chromium's own background traffic is turned off. How much is left of a plan comes from the provider's own program.
+- **The voice only says our own sentences**, never what an agent wrote, and only uses voices that are on the computer.
 
 ## How the coordinator works
 
-It is an agent like the others, on Claude Code or Codex, with its own copy of the repo and the same limits. It gets three tools more: start an agent, send one a message, stop one.
+It is an agent like the others, on Claude Code or Codex, with its own copy of the repo and the same limits. It gets four tools more: start an agent, send one a message, stop one, and suggest what to do next.
 
 - **It never waits.** After handing out work it ends its turn, which costs nothing. The core wakes it with a report when an agent is finished or stuck, and when the person writes.
 - **An agent starts from the coordinator's copy** as it is at that moment, so later work builds on earlier work.
@@ -63,6 +67,14 @@ It is an agent like the others, on Claude Code or Codex, with its own copy of th
 - **It can't run away.** It has a limit on how much work it hands out before the person writes again. When the person stops it, its agents stop too, and nothing wakes it but the person.
 - **It has no say over approvals.** It can't answer requests, and it reaches only the agents it started.
 - **It survives a crash.** Every agent has a record next to its copy, so that a later run can carry on with the same session.
+
+## How it goes on
+
+- **There is always one clear next step.** The app and the command line show the same list, and each entry has a number. What waits for the person comes first, and the coordinator's own ideas after that.
+- **An idea is only a message.** What the coordinator suggests can be sent to the coordinator, and nothing else. So text from a model never ends up as a command behind a button.
+- **A new button waits a moment.** In the app, a step can't be pressed in the first 0.7 seconds. The same key can mean "look at it" now and "merge it" right after.
+- **Autopilot can do three things**: send the coordinator its own first idea, refuse a request that nobody answered, and move the work to another tool. It says what comes next, waits 10 seconds, and commits what is there before each step.
+- **Work can change tools.** The new tool gets the same copy and the conversation so far: the first message, and the latest ones up to 24,000 characters. That happens when the person asks for it, or when autopilot finds that a plan is used up.
 
 ## How an agent is contained
 
@@ -103,7 +115,7 @@ Git data is read-only, because a worktree shares it with the user's own checkout
 
 ## Next
 
-1. **What's next, and more on its own.** Always one clear next step, in the app and in the terminal. Up to three ideas from the coordinator that you pick with one key. An autopilot that goes on with them, still inside the copy.
+1. **Fewer questions about packages.** Agents ask each time they need to download one. A way that only fetches, and can't send anything out, would not need to ask.
 2. **Plug-ins.** `acp.ts` opens the door to dozens of agents that speak the [Agent Client Protocol](https://agentclientprotocol.com), and to your own. Each needs a check of how it could act without asking. A sandbox from Teletraan I would let them work without asking for every command.
 3. **Builds.** The state of the project's builds on Windows, macOS and Linux, on the main display.
 4. **Installers** with an icon, for people who don't use a terminal.

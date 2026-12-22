@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test, type TestContext } from "node:test";
-import { createConsole, readLine } from "../src/console.ts";
+import { Autopilot } from "../src/autopilot.ts";
+import { createConsole, describeSteps, readLine } from "../src/console.ts";
 import { ControlRoom, type Entry } from "../src/core.ts";
 import { openLog } from "../src/log.ts";
+import { nextSteps, type Situation } from "../src/next.ts";
 import type { Provider } from "../src/types.ts";
 import { git, puppet, putFiles, setup, until } from "./setup.ts";
 
@@ -19,16 +21,18 @@ describe("console", { concurrency: 4, timeout: 60_000 }, () => {
     const screen: string[] = [];
     const record = (entry: Entry) => {
       write(entry);
+      autopilot.hear(entry);
       screen.push(desk.headline(entry));
     };
     const providers = [provider, ...more.map((changes) => ({ ...provider, ...changes }))];
     const room = new ControlRoom({ providers, record, attended: true, worktrees });
-    const desk = createConsole(room, { repo, logFile, earlier: async () => [] });
+    const autopilot = new Autopilot(room, { pause: 0 });
+    const desk = createConsole(room, { repo, logFile, autopilot, earlier: async () => [] });
     const type = (line: string) => {
       const typed = readLine(line);
       return "message" in typed ? desk.say(typed.message) : desk.run(typed.command);
     };
-    return { type, room, runs, repo, screen, logFile };
+    return { type, desk, room, runs, repo, screen, logFile, autopilot };
   };
 
   test("a job from start to finish", async (t) => {
@@ -50,7 +54,7 @@ describe("console", { concurrency: 4, timeout: 60_000 }, () => {
     assert.match(await type("/keep heron"), /still working/);
     runs[0]!.finish();
     await until(() => room.agents[0]!.state === "completed");
-    assert.equal(screen.at(-1), "Heron is finished. It changed 1 file. To see it: /changes heron   To merge it: /merge heron");
+    assert.equal(screen.at(-1), "Heron is finished. It changed 1 file.");
     assert.match(await type("/status"), /Heron +finished/);
     assert.match(await type("/changes heron"), /page\.txt/);
     assert.match(await type("/changes heron page.txt"), /-old\n\+new/);
@@ -122,15 +126,67 @@ describe("console", { concurrency: 4, timeout: 60_000 }, () => {
   });
 
   test("the person chooses the tool that new agents run on", async (t) => {
-    const { type, room, runs } = open(t, [{ id: "second" }, { id: "third", check: async () => ({ state: "signed out" }) }]);
+    const { type, room, runs } = open(t, [{ id: "second", name: "Second" }, { id: "third", check: async () => ({ state: "signed out" }) }]);
     assert.equal(await type("/use nothing"), "Name a tool: puppet or second or third");
     assert.match(await type("/use third"), /^third +not signed in/);
     await type("Renew the page");
     assert.equal(room.coordinator!.provider, "puppet", "the first one that is ready");
-    assert.match(await type("/use second"), /^New agents run on second\. Teletraan stays on puppet/);
+    await until(() => runs.length === 1);
+    assert.match(await type("/use second"), /Teletraan is working\. Wait until it is finished/);
+    runs[0]!.options.onEvent({ type: "text", text: "The page needs a title." });
+    runs[0]!.finish("failed", "The plan is used up");
+    await until(() => room.coordinator!.state === "failed");
+    assert.equal(await type("/use second"), "Teletraan and new agents run on Second.");
+    await until(() => runs.length === 2);
+    assert.deepEqual([room.coordinator!.provider, runs[1]!.options.resume, runs[1]!.options.cwd], ["second", undefined, runs[0]!.options.cwd]);
+    assert.match(runs[1]!.options.prompt, /^You take over this work\.[^]*The person: Renew the page\n\nTeletraan: The page needs a title\.\n\nThe person: Go on\./);
     await type("/launch Fix it");
     assert.equal(room.agents[1]!.provider, "second");
+    await until(() => runs.length === 3);
+  });
+
+  test("it always says what comes next, and the ideas come from the coordinator", async (t) => {
+    const { type, desk, room, runs } = open(t, [{ id: "second", name: "Second" }]);
+    const list = async () => (await desk.next()).map(({ title, does }) => ("command" in does ? `${title} /${does.command.join(" ")}` : title));
+    assert.deepEqual(await list(), ["Look around, and suggest what to do"]);
+    await type("Renew the page");
+    await until(() => runs.length === 1);
+    assert.deepEqual(await list(), [], "there is nothing to do but wait");
+    assert.match(await type("/next"), /^Nothing\./);
+
+    const suggest = runs[0]!.options.tools!.find(({ name }) => name === "suggest_next")!;
+    await suggest.run({ ideas: ["/approve 1 --yes", "Add a title\n  9  Something else"] });
+    putFiles(runs[0]!.options.cwd, { "page.txt": "new\n" });
+    runs[0]!.finish();
+    await until(() => room.coordinator!.state === "completed");
+    assert.deepEqual(await list(), ["See what changed /changes", "Merge it into main /merge", "/approve 1 --yes", "Add a title 9 Something else"]);
+    assert.deepEqual((await desk.next())[2]!.does, { message: "/approve 1 --yes" }, "an idea is never a command");
+    await type("/changes");
+    assert.deepEqual((await list()).slice(0, 2), ["Merge it into main /merge", "See what changed /changes"]);
+    await type("/merge");
+    assert.deepEqual(await list(), ["/approve 1 --yes", "Add a title 9 Something else"]);
+
+    await type("Add a title");
     await until(() => runs.length === 2);
+    runs[1]!.finish("failed", "It broke");
+    await until(() => room.coordinator!.state === "failed");
+    assert.deepEqual(await list(), ["Try again", "Go on with Second /use second"]);
+    assert.equal(describeSteps(await desk.next()), "What next? Type a number, or say what you want done.\n  1  Try again\n  2  Go on with Second   /use second");
+  });
+
+  test("before the first job, it leads through what is still missing", () => {
+    type State = Situation["tools"][number]["state"];
+    const tools = (one: State, two: State): Situation["tools"] => [{ id: "one", name: "One", state: one, canInstall: true }, { id: "two", name: "Two", state: two, canInstall: true }];
+    const list = (situation: Partial<Situation>) => nextSteps({ tools: [], leads: [], ...situation }).map(({ title }) => title);
+    assert.deepEqual(list({ isNew: true, tools: tools("not installed", "ready") }), ["Get this folder ready for agents"]);
+    assert.deepEqual(list({ tools: tools("not installed", "not installed") }), ["Install One", "Install Two"]);
+    assert.deepEqual(list({ tools: tools("not installed", "signed out") }), ["Sign in to Two", "Install One"]);
+    assert.deepEqual(list({ tools: tools("not installed", "ready") }), ["Look around, and suggest what to do"]);
+
+    const withHelper = (one: State, helper: State): Situation["tools"] => tools(one, helper).map((tool) => ({ ...tool, helperOnly: tool.id === "two" }));
+    assert.deepEqual(list({ tools: withHelper("not installed", "ready") }), ["Install One"]);
+    assert.deepEqual(list({ tools: withHelper("signed out", "signed out") }), ["Sign in to One"]);
+    assert.deepEqual(list({ tools: withHelper("ready", "signed out") }), ["Look around, and suggest what to do", "Sign in to Two"]);
   });
 
   test("a tool that can only help is never the coordinator", async (t) => {
@@ -140,6 +196,11 @@ describe("console", { concurrency: 4, timeout: 60_000 }, () => {
     await type("/launch --tool third Look it up");
     assert.equal(room.agents[0]!.provider, "third");
     await until(() => runs.length === 1);
+    await type("Renew the page");
+    await until(() => runs.length === 2);
+    runs[1]!.finish();
+    await until(() => room.coordinator!.state === "completed");
+    assert.throws(() => room.move(room.coordinator!, "third"), /can't run it/);
   });
 
   test("plain words go to the coordinator, and only what matters is shown", async (t) => {
@@ -169,8 +230,7 @@ describe("console", { concurrency: 4, timeout: 60_000 }, () => {
     runs[3]!.finish();
     await until(() => room.coordinator!.state === "completed");
     assert.deepEqual(screen.filter(Boolean).map((line) => line.split("\n")[line.startsWith("\n") ? 1 : 0]), [
-      "Teletraan (puppet) takes the task: Renew the page and show me",
-      `Teletraan is working in ${room.coordinator!.workspace!.path}`,
+      "Teletraan is on it, with puppet.",
       "Teletraan starts Heron (puppet): Write the page",
       "#1 Heron asks for a command outside its limits",
       "Heron's request was approved: npm install",
@@ -178,10 +238,14 @@ describe("console", { concurrency: 4, timeout: 60_000 }, () => {
       "Teletraan waits for Heron.",
       "Heron is finished. It changed 1 file.",
       "Teletraan | The page is new.",
-      "Teletraan is finished. It changed 2 files. To see them: /changes   To merge them: /merge",
+      "Teletraan is finished. It changed 2 files.",
     ]);
     assert.match(await type("/changes"), /page\.txt[^]*title\.txt/);
     assert.match(await type("/merge"), /^Merged /);
     assert.equal(readFileSync(join(repo, "title.txt"), "utf8").trim(), "title");
+    await type("Now add a footer");
+    await until(() => runs.length === 5);
+    assert.match(await type("status"), /^Teletraan +working +puppet +Now add a footer/, "the merged job is over");
+    assert.equal(await type("/changes"), "Teletraan has not changed anything.");
   });
 });

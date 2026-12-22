@@ -39,7 +39,8 @@ What the official programs don't allow either: taking their sign-in and using it
 - **Your own hooks still run**, from `~/.gemini/config`. They can't approve anything.
 - **Web search does not ask.** What it searches for goes to Google, as its model requests do.
 - **If something ran without asking**, the run is ended and you are told. This is a tripwire, not a wall: by then it has happened once.
-- **It can't be the coordinator yet.** It works for one that runs on Claude Code or Codex.
+- **It can't be the coordinator yet.** It works for one that runs on Claude Code or Codex. Autopilot doesn't hand the lead to it either.
+- **It doesn't show what is left of your plan yet**, and neither does Perplexity.
 
 ## Perplexity
 
@@ -63,4 +64,5 @@ The [registry](https://agentclientprotocol.com/registry) of the Agent Client Pro
 
 - **Antigravity 1.5.32**: the real program against a scripted stand-in for Google's model, on Linux, macOS and Windows. It updates itself, so yours is probably newer. The tests also passed with 1.6.1, on Linux only.
 - **Perplexity**: the real program only while signed out, on Linux. Everything after that against a scripted program that follows Perplexity's documentation, on all three systems.
+- **Installing**: the makers' own installers for both, on Linux only.
 - **Not tested**: any real account, real model or real sign-in.

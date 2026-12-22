@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { Autopilot } from "./autopilot.ts";
 import { createConsole, type Console } from "./console.ts";
 import { ControlRoom, type Entry, type RoomOptions } from "./core.ts";
 import { openLog } from "./log.ts";
@@ -26,17 +27,20 @@ export interface OpenOptions extends Pick<RoomOptions, "attended" | "maxAgents" 
   tool?: string;
   /** Hears everything that happens, once it is in the log. */
   onEvent: (entry: Entry) => void;
+  /** Called when autopilot plans something, and when it no longer does. */
+  onPlan?: () => void;
 }
 
 export interface OpenRoom {
   room: ControlRoom;
   console: Console;
+  autopilot: Autopilot;
   /** Lets another window carry on with what is in here. Stop the agents first. */
   close(): void;
 }
 
 /** Opens a control room on one repo, with everything it keeps on disk. The command line and the app both start here. */
-export function openRoom({ repo, tool, onEvent, ...options }: OpenOptions): OpenRoom {
+export function openRoom({ repo, tool, onEvent, onPlan, ...options }: OpenOptions): OpenRoom {
   const id = randomUUID();
   const worktrees = join(folder, "worktrees");
   const write = openLog(logFile);
@@ -47,16 +51,18 @@ export function openRoom({ repo, tool, onEvent, ...options }: OpenOptions): Open
     save: (saved) => saveRecord(id, saved),
     record(entry) {
       write(entry);
+      autopilot.hear(entry);
       onEvent(entry);
     },
   });
+  const autopilot = new Autopilot(room, { onChange: onPlan });
   /** What earlier runs left behind here. Leaves out this one, and those that are still open in another window. */
   const earlier = async (): Promise<EarlierRoom[]> => {
     const rooms = readRecords(worktrees, await commonDirOf(repo));
     const inUse = await Promise.all(rooms.map((room) => room.id === id || isOpen(folder, room.id)));
     return rooms.filter((_, index) => !inUse[index]);
   };
-  return { room, console: createConsole(room, { repo, tool, logFile, earlier }), close: markOpen(folder, id) };
+  return { room, autopilot, console: createConsole(room, { repo, tool, logFile, autopilot, earlier }), close: markOpen(folder, id) };
 }
 
 /** Linux needs two packages, and Ubuntu a setting as well, before a program can make a sandbox. */

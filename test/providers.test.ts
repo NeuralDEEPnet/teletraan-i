@@ -6,12 +6,13 @@ import { createServer, type AddressInfo } from "node:net";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { describe, test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
+import { askWhatIsLeft } from "../src/plan.ts";
 import { claude } from "../src/providers/claude.ts";
 import { codex } from "../src/providers/codex.ts";
 import type { AgentEvent, Answer, ApprovalRequest, Approver } from "../src/types.ts";
 import { findExecutable } from "../src/which.ts";
 import { createWorkspace } from "../src/workspace.ts";
-import { fakeAnthropic, fakeOpenAI, type Action } from "./fake-models.ts";
+import { fakeAnthropic, fakeOpenAI, fullAgainAt, type Action } from "./fake-models.ts";
 import { cleanEnv, git, putFiles, setup, until } from "./setup.ts";
 
 const yes: Answer = { allow: true };
@@ -173,6 +174,7 @@ for (const { provider, fake, executable, configure, looseHome } of cases) {
       const { state, detail } = await provider.check({ ...env, ...ready, ANTHROPIC_API_KEY: "test-only" });
       assert.equal(state, "ready");
       assert.match(detail!, /api.?key/i);
+      assert.equal(await askWhatIsLeft(provider, { ...env, ...ready, ANTHROPIC_API_KEY: "test-only" }), undefined, "an API key has no plan");
     });
 
     const harmless: [name: string, action: Action][] = [
@@ -190,6 +192,17 @@ for (const { provider, fake, executable, configure, looseHome } of cases) {
         assert.ok(events.some((event) => event.type === "text" && event.text === "All done."));
       });
     }
+
+    check("a plan that is used up is told apart from other failures, with the time when there is more", async (t) => {
+      // Only a plan has such a limit, and not an API key.
+      const env = provider === claude ? { ANTHROPIC_API_KEY: undefined, CLAUDE_CODE_OAUTH_TOKEN: "test-only" } : {};
+      const { run, events, story } = await begin(t, "used up", { env });
+      assert.equal(await run.done, "failed", story());
+      const { message, usedUp } = events.at(-1) as Extract<AgentEvent, { type: "finished" }>;
+      assert.match(message!, /limit/);
+      assert.deepEqual(usedUp, { until: fullAgainAt });
+      assert.ok(!events.some(({ type }) => type === "text"), "the message comes only once");
+    });
 
     for (const loose of [false, true]) {
       check(`a command only reaches its copy, Git and tools${loose ? ", even when the user's own settings allow everything" : ""}`, async (t) => {

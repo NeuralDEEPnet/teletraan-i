@@ -1,8 +1,8 @@
 import type { AgentView, ToolView } from "../view.ts";
 import { agents, view } from "./state.ts";
 
-// The main display. Teletraan I is in the middle. Every tool has its own part of the circle, with its agents in it,
-// and the rim there shows whether the tool can be used. The closer an agent is to the middle, the more it needs the person.
+// The main display. Teletraan I is in the middle. Every tool has its own part of the circle, with its agents in it, and the
+// rim there shows how much is left of the person's plan. The closer an agent is to the middle, the more it needs the person.
 
 const colours = { ink: "#eaf7ff", work: "#86d3ff", faint: "rgba(134,211,255,.3)", hot: "#ffffff", red: "#ff9b8c" };
 const turn = Math.PI * 2;
@@ -62,6 +62,11 @@ export function spark(agent: string, isOutward: boolean, isBad = false): void {
 }
 export const sendWave = () => (wave = 0);
 
+/** When the lines start to appear. That happens once per window, after the doors in front of the screen opened. */
+let begun: number | undefined;
+/** How far something is that starts and ends at these parts of the way. Slower towards its end. */
+const partOf = (way: number, start: number, end: number) => 1 - (1 - Math.min(1, Math.max(0, (way - start) / (end - start)))) ** 3;
+
 /** Draws on the canvas in this box, and moves the agents' buttons there along, for as long as the box exists. */
 export function startDisplay(box: HTMLElement): void {
   const canvas = box.querySelector("canvas")!;
@@ -70,7 +75,9 @@ export function startDisplay(box: HTMLElement): void {
   const back = document.createElement("canvas");
   const isCalm = matchMedia("(prefers-reduced-motion: reduce)");
   let [width, height, reach, middleX, middleY, sharpness] = [0, 0, 0, 0, 0, 1];
-  let [lastTime, clock] = [0, 0];
+  let [lastTime, clock, core] = [0, 0, 0];
+  /** What each tool's rim shows now, from 0 to 1. */
+  const levels = new Map<string, number>();
 
   const at = (radius: number, angle: number): [number, number] => [middleX + reach * radius * Math.cos(angle), middleY + reach * radius * Math.sin(angle)];
   const arc = (to: CanvasRenderingContext2D, radius: number, from: number, until: number, colour: string, thickness: number) => {
@@ -85,7 +92,8 @@ export function startDisplay(box: HTMLElement): void {
     [width, height, sharpness] = [box.clientWidth, box.clientHeight, Math.min(2, devicePixelRatio)];
     [reach, middleX, middleY] = [Math.min(width, height) / 2 - 34, width / 2, height / 2];
     for (const sheet of [canvas, back]) [sheet.width, sheet.height] = [width * sharpness, height * sharpness];
-    box.style.setProperty("--core", `${Math.round(Math.max(84, reach * 0.46))}px`);
+    core = Math.round(Math.max(84, reach * 0.46));
+    box.style.setProperty("--core", `${core}px`);
     box.classList.toggle("tight", reach < 190);
     drawBack();
   }
@@ -132,17 +140,32 @@ export function startDisplay(box: HTMLElement): void {
     });
   }
 
-  function drawRim({ tool, middle, width }: ReturnType<typeof sectors>[number], isSplit: boolean): void {
+  /** The rim of one tool. It is bright from the bottom up, as far as there is something left of the person's plan. */
+  function drawRim({ tool, middle, width }: ReturnType<typeof sectors>[number], isSplit: boolean, rise: number, ease: number): void {
     const gap = isSplit ? 0.05 : 0;
     const [from, until] = [middle - width / 2 + gap, middle + width / 2 - gap];
     const isWorking = agents().some(({ provider, standing }) => provider === tool.id && standing === "working");
-    if (tool.state === "signed out") pen.setLineDash([5, 5]);
-    arc(pen, reach + 4, from, until, tool.state === "signed out" ? colours.red : tool.state === "ready" ? "rgba(134,211,255,.75)" : colours.faint, 6);
-    pen.setLineDash([]);
+    const { percent } = tool.left ?? { percent: 100 };
+    const share = percent / 100;
+    const level = levels.get(tool.id) ?? share;
+    levels.set(tool.id, level + (share - level) * ease);
+    const [length, isFromStart] = [(until - from) * level * rise, Math.sin(from) > Math.sin(until)];
+    const start = isFromStart ? from : until - length;
+    const top = isFromStart ? from + length : start;
+    if (tool.state === "ready") {
+      arc(pen, reach + 4, from, until, "rgba(134,211,255,.2)", 6);
+      arc(pen, reach + 4, start, start + length, percent < 10 ? colours.red : "rgba(134,211,255,.75)", 6);
+      if (percent < 100) arc(pen, reach + 4, top - 0.008, top + 0.008, colours.hot, 14);
+    } else {
+      if (tool.state === "signed out") pen.setLineDash([5, 5]);
+      arc(pen, reach + 4, from, until, tool.state === "signed out" ? colours.red : colours.faint, 6);
+      pen.setLineDash([]);
+    }
     if (isWorking && !isCalm.matches) {
       // A light runs along the rim while its agents work.
-      const head = from + ((clock * 0.35) % 1) * (until - from);
-      arc(pen, reach + 4, Math.max(from, head - 0.16), head, colours.hot, 6);
+      const way = (clock * 0.35) % 1;
+      const head = isFromStart ? start + way * length : start + length - way * length;
+      arc(pen, reach + 4, Math.max(start, head - 0.08), Math.min(start + length, head + 0.08), colours.hot, 6);
     }
     if (isSplit) {
       pen.strokeStyle = "rgba(190,232,255,.45)";
@@ -152,7 +175,28 @@ export function startDisplay(box: HTMLElement): void {
       pen.lineTo(...at(1.03, middle + width / 2));
       pen.stroke();
     }
-    writeAround(`${tool.name}: ${{ ready: "ready", looking: "looking", "signed out": "not signed in", "not in this plan": "not in your plan", "not installed": "not installed" }[tool.state]}`, middle, tool.state === "signed out" ? colours.red : colours.ink);
+    const ready = !tool.left ? "ready" : percent > 0 ? `${percent}% left` : "used up";
+    pen.globalAlpha = rise;
+    writeAround(`${tool.name}: ${{ ready, looking: "looking", "signed out": "not signed in", "not in this plan": "not in your plan", "not installed": "not installed" }[tool.state]}`, middle, tool.state === "signed out" || percent < 10 ? colours.red : colours.ink);
+    pen.globalAlpha = 1;
+  }
+
+  /** Around the middle: the time until autopilot goes on, and a dot for each step that it still takes. */
+  function drawAutopilot(): void {
+    const { left = 0, plan } = view.desk?.autopilot ?? {};
+    const [radius, count] = [core / 2 + 8, Math.min(left, 12)];
+    pen.fillStyle = colours.hot;
+    for (let step = 0; step < count; step++) {
+      const angle = -turn / 4 + ((step - (count - 1) / 2) * 13) / (radius + 12);
+      pen.beginPath();
+      pen.arc(middleX + (radius + 12) * Math.cos(angle), middleY + (radius + 12) * Math.sin(angle), 3, 0, turn);
+      pen.fill();
+    }
+    if (!plan) return;
+    // The last ten seconds run down.
+    const rest = Math.min(1, Math.max(0, (plan.at - Date.now()) / 10_000));
+    arc(pen, radius, 0, turn, colours.faint, 5);
+    arc(pen, radius, -turn / 4, -turn / 4 + turn * rest, colours.hot, 5);
   }
 
   /** Gives every agent its place. A new one flies out from the middle. */
@@ -250,10 +294,23 @@ export function startDisplay(box: HTMLElement): void {
     const parts = place();
     pen.setTransform(sharpness, 0, 0, sharpness, 0, 0);
     pen.clearRect(0, 0, width, height);
-    pen.drawImage(back, 0, 0, width, height);
-    parts.forEach((part) => drawRim(part, parts.length > 1));
-
     const ease = isCalm.matches ? 1 : 1 - Math.exp(-seconds * 2.6);
+    begun ??= now + 450;
+    const awake = isCalm.matches ? 1 : Math.min(1, Math.max(0, (now - begun) / 1900));
+    pen.save();
+    if (awake < 1) {
+      // At first, the lines spread from the middle.
+      const front = reach * 1.05 * partOf(awake, 0, 0.6);
+      arc(pen, front, 0, turn, `rgba(234,247,255,${0.9 * (1 - partOf(awake, 0, 0.7))})`, 5);
+      pen.beginPath();
+      pen.arc(middleX, middleY, front, 0, turn);
+      pen.clip();
+    }
+    pen.drawImage(back, 0, 0, width, height);
+    pen.restore();
+    parts.forEach((part) => drawRim(part, parts.length > 1, partOf(awake, 0.3, 1), ease));
+    drawAutopilot();
+
     for (const dot of dots.values()) {
       dot.radius += (dot.toRadius - dot.radius) * ease;
       dot.angle += (dot.toAngle - dot.angle) * ease;

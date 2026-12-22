@@ -46,6 +46,23 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
     await page.locator("#message").press("Enter");
   };
 
+  /** Presses a key again and again, for 400 ms from the moment that something appears. As if the person was pressing it already. */
+  const pressTooEarly = (page: Page, key: string, selector: string, words: string) =>
+    page.evaluate(([key, selector, words]) => {
+      const watcher = new MutationObserver(() => {
+        if (![...document.querySelectorAll(selector!)].some(({ textContent }) => textContent!.includes(words!))) return;
+        watcher.disconnect();
+        const end = performance.now() + 400;
+        const press = () => {
+          if (performance.now() > end) return;
+          document.body.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+          requestAnimationFrame(press);
+        };
+        press();
+      });
+      watcher.observe(document.body, { childList: true, subtree: true, characterData: true });
+    }, [key, selector, words]);
+
   test("a job from the goal to the merge", async (t) => {
     const { start, repo } = await open(t, { run: "echo new> page.txt", leave: "I <b>need</b> this" });
     const { app, page } = await start(repo);
@@ -56,7 +73,7 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
     assert.equal(await page.locator("aside i").getByText("page").count(), 0, "a text stays a text");
     await page.getByRole("button", { name: "Approve once" }).click();
 
-    await page.getByText("Look over what it changed: 1 file.").waitFor();
+    await page.locator(".lead", { hasText: "Teletraan is finished" }).waitFor();
     await page.getByRole("tab", { name: "Changes" }).click();
     await page.getByText("Only in its own copy so far.").waitFor();
     await page.locator("summary", { hasText: "page.txt" }).click();
@@ -72,6 +89,38 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
     await page.locator(".drawer p", { hasText: "Teletraan's request was approved: echo new> page.txt" }).waitFor();
   });
 
+  test("what comes next is one key away, and autopilot shows what it is about to do", async (t) => {
+    const script: Script = (prompt) => (prompt.startsWith("Renew the page") ? { run: "echo new> page.txt", leave: "To renew it" } : { use: "suggest_next", with: { ideas: ["Renew the page", "Add a title"] } });
+    const { start, repo } = await open(t, script);
+    const { page } = await start(repo);
+    const [steps, lead, text] = [page.locator(".next button"), page.locator(".lead"), () => readFileSync(join(repo, "page.txt"), "utf8")];
+    await lead.getByRole("button", { name: "Look around, and suggest what to do" }).waitFor();
+    /** Presses the first step's key, once the step has been there for a moment. */
+    const pressFirst = async () => (await page.locator(".lead .go:enabled").waitFor(), await page.keyboard.press("1"));
+    await pressFirst();
+    await steps.getByText("Add a title").waitFor();
+    assert.deepEqual(await steps.allInnerTexts(), ["1\nRenew the page", "2\nAdd a title"]);
+
+    await page.keyboard.press("p");
+    await lead.getByText(/^Autopilot goes on in \d+ s$/).waitFor();
+    assert.match(await lead.innerText(), /Renew the page/);
+    await page.keyboard.press("p");
+    await lead.getByRole("button", { name: "Renew the page" }).waitFor();
+
+    await pressFirst();
+    await page.getByRole("button", { name: "Approve once" }).click();
+    await lead.getByRole("button", { name: "See what changed" }).waitFor();
+    // Then the same key means something else at once. A second press that comes too fast must not merge.
+    await pressTooEarly(page, "1", ".lead .go", "Merge it into");
+    await pressFirst();
+    await lead.getByRole("button", { name: /^Merge it into/ }).waitFor();
+    await page.waitForTimeout(1200);
+    assert.equal(text(), "old\n");
+    await pressFirst();
+    await page.getByText("Merged into your branch.").waitFor();
+    assert.match(text(), /new/);
+  });
+
   test("what looks hard to undo takes two presses, and a no takes a reason along", async (t) => {
     const { start, repo, openai } = await open(t, { run: "git push origin HEAD:preview", leave: "To show it" });
     const { page } = await start(repo);
@@ -84,19 +133,7 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
     };
     const pressed = page.getByRole("button", { name: "Press again to approve" });
     await page.getByText("What do you want done?").first().waitFor();
-    // As if the person was pressing the key already when the request appeared.
-    await page.evaluate(() =>
-      new MutationObserver((_, watcher) => {
-        if (!document.querySelector(".ask")) return;
-        watcher.disconnect();
-        const end = performance.now() + 400;
-        const press = () => {
-          if (performance.now() > end) return;
-          document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
-          requestAnimationFrame(press);
-        };
-        press();
-      }).observe(document.body, { childList: true, subtree: true }));
+    await pressTooEarly(page, "a", ".ask", "git push");
     await launch("Show the page");
     assert.equal(await pressed.count(), 0, "nobody can have read it that fast");
     await page.getByRole("button", { name: "Approve once" }).click();
@@ -166,8 +203,7 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
     assert.deepEqual(await ended, [0, null]);
 
     const { page: again } = await start();
-    await again.getByText("Last time here").waitFor();
-    await again.getByRole("button", { name: "Carry on" }).click();
+    await again.locator(".next button", { hasText: "Carry on with: Renew the page" }).click();
     await again.locator(".tile", { hasText: "Stopped" }).waitFor();
     assert.equal(await again.locator(".note").count(), 0);
   });

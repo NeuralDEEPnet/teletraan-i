@@ -8,7 +8,7 @@ A control room for coding agents. Say what you want done, and Teletraan I plans 
 
 ## Start
 
-You need Git, [Node](https://nodejs.org) 22.18 or later, and [Claude Code](https://code.claude.com/docs/en/setup) or [Codex](https://learn.chatgpt.com/docs) (or both).
+You need [Git](https://git-scm.com), [Node](https://nodejs.org) 22.18 or later, and a subscription or API key for [Claude Code](https://code.claude.com/docs/en/setup) or [Codex](https://learn.chatgpt.com/docs) (or both).
 
 On macOS and Linux, type this in a terminal:
 
@@ -31,7 +31,11 @@ teletraan app
 
 `teletraan app` opens a window, and `teletraan` on its own stays in the terminal. The first time, the app also downloads [Electron](https://www.electronjs.org), about 120 MB.
 
-It shows which tools are ready. If one isn't signed in yet, press **Sign in**, or type `/login` in the terminal. That happens once, in the provider's own program, with your own subscription or API key. Teletraan I never sees or stores it.
+It leads you through what is still missing, one step at a time:
+
+- **No Claude Code or Codex yet?** It shows you the installer that their makers give out, and runs it when you say so.
+- **Not signed in yet?** That happens once, in the provider's own program, in your browser. Teletraan I never sees or stores it.
+- **A plain folder without Git?** It has Git keep the folder, with everything in it as the first version. Files that often hold keys, such as `.env`, stay out.
 
 One tool is enough. With both, Teletraan I can have one check what the other wrote, and carry on with the other when one reaches its usage limit.
 
@@ -40,12 +44,12 @@ Two more can work for it, on the subscriptions you already have:
 - **Gemini**, through Google's [Antigravity CLI](https://antigravity.google/docs/getting-started?tab=cli). It writes code like the others, but asks before every command.
 - **Perplexity**, through its [own CLI](https://github.com/perplexityai/perplexity) on a Pro or Max plan. It does research with sources, and asks before each use.
 
-[Using the subscriptions you already pay for](docs/subscriptions.md) says how this works, and which others could follow.
+To get one, open your tools in the app and press "Install it", or type `/install gemini` or `/install perplexity`. [Using the subscriptions you already pay for](docs/subscriptions.md) says how this works, and which others could follow.
 
 <details>
 <summary>What gets installed, and how to update or remove it</summary>
 
-The program goes into `~/.teletraan/program`, and a small file called `teletraan` goes on your `PATH`. To update, run the same line again.
+The program goes into `~/.teletraan/program`, and a small file called `teletraan` goes on your `PATH`. To update, type `teletraan update`.
 
 On Linux, agents need two more packages for their sandbox, `bubblewrap` and `socat`. Ubuntu 24.04 and later also need two rules that let bubblewrap and the app make a sandbox. The installer asks for your password to add these. You can read what it does in [linux-sandbox.sh](linux-sandbox.sh), and run that file by itself later.
 
@@ -57,9 +61,10 @@ To remove everything, type `/clean` in each project, and then delete `~/.teletra
 
 Each project gets a window of its own.
 
-- **The main display** shows every agent. The closer one is to the middle, the more it needs you.
+- **The main display** shows every agent. The closer one is to the middle, the more it needs you. The rim shows how much is left of your plan with each tool.
 - **The panel on the right** shows what the open agent does, what it changed and what it may do. You can write to it there. At first, that is Teletraan I itself.
-- **The desk** below says what to do first. Its keys work on your keyboard too: `N` shows who needs you, `A` approves, `R` refuses and `Shift S` stops everyone. Press `?` to see them all.
+- **The desk** below says what to do first, with a button for it. Everything has a key on your keyboard too: `1` to `9` do one of the next steps, `A` approves, `R` refuses, `P` turns on autopilot and `Shift S` stops everyone. Press `?` to see them all.
+- **Voice** says out loud when an agent needs you, is stuck or is finished, so that you can look away. It is off until you press it, and uses your computer's own voice.
 - **Merge** brings the result into your own branch. Nothing of yours changes before that.
 
 If you close the window while agents work, it asks first. After a crash no agent keeps running, and the app offers to carry on where you were.
@@ -83,15 +88,40 @@ Swift is finished. It changed 1 file.
 Heron is finished. It changed 2 files.
 Teletraan | Both are in. A discount over 100 made the total negative, and it now stops at zero. I ran
 Teletraan | the tests on the result, and all 48 pass. The README now covers all nine commands.
-Teletraan is finished. It changed 3 files. To see them: /changes   To merge them: /merge
-> /merge
+Teletraan is finished. It changed 3 files.
+
+What next? Type a number, or say what you want done.
+  1  See what changed     /changes
+  2  Merge it into main   /merge
+  3  Add a test for discounts below zero
+  4  Show the discount as its own line on the invoice
+> 2
 Merged teletraan/teletraan-1f0c52aa into your branch.
 ```
 
-You can write to Teletraan I at any time, also while it works. Anything that starts with a slash is a command. The app has them too, under **Command**:
+You can write to Teletraan I at any time, also while it works.
+
+### What comes next
+
+After each job you get a list like the one above, in the app and in the terminal. First come the things that are waiting for you, such as changes to look at. Then come up to three ideas that Teletraan I had while it worked on your project. Press the number, and it does that.
+
+### Autopilot
+
+With autopilot, Teletraan I goes on by itself with its own best idea each time it is finished. Press **Auto** in the app, type `/auto`, or start with it: `teletraan --auto 5 "Bring the tests up to date"`.
+
+- It takes 5 steps, or as many as you say. Before each one it tells you what comes next and waits 10 seconds, so that you can stop it or pick something else.
+- Every step gets a commit of its own, on Teletraan I's own branch. Nothing gets into yours before you merge.
+- It never approves anything. A request that waits for 5 minutes is refused. Teletraan I then goes on without it, and tells you what it left for you.
+- When the plan of one tool is used up, it goes on with the other tool, or waits until there is something left again.
+
+### Commands
+
+Anything that starts with a slash is a command. The app has them too, under **Command**:
 
 | Command | What it does |
 | --- | --- |
+| `/next` | What you can do now |
+| `/auto [steps]` or `/auto off` | Turns autopilot on or off |
 | `/approve <number>` | Allows one request, once. If it looks hard to undo, it asks again. |
 | `/refuse <number> [why]` | Says no. The agent is told why. |
 | `/status` | Every agent, and what needs you |
@@ -105,13 +135,15 @@ You can write to Teletraan I at any time, also while it works. Anything that sta
 | `/resume` | Carries on with what you did here last time, also after a crash |
 | `/clean` | Deletes old copies whose changes you kept |
 | `/log [words]` | Searches everything that happened |
-| `/tools` | Which tools are installed, and what each is signed in with |
-| `/use <tool>` | Runs Teletraan I and new agents on this tool |
+| `/tools` | Which tools are installed, what each is signed in with, and how much is left of your plan |
+| `/use <tool>` | Runs Teletraan I and new agents on this tool. What it is working on goes along. |
+| `/install [tool]` | Gets a tool, with its maker's own installer |
 | `/login [tool]` | Signs in, in each tool's own program |
+| `/begin` | Gets a folder ready for agents, if Git doesn't keep it yet |
 
 You can also give a goal or a command straight away, such as `teletraan "Fix the failing tests"` or `teletraan log npm`.
 
-Four agents work at once, and the rest wait in line. Each may work for an hour on one message, not counting the time it waits for you. Change this with `teletraan --agents 6 --minutes 90`. After 20 tasks and messages to its agents, Teletraan I stops handing out work until you write again, so it can't use up your plan by going in circles.
+Four agents work at once, and the rest wait in line. Each may work for an hour on one message, not counting the time it waits for you. Change this with `teletraan --agents 6 --minutes 90`. After 20 tasks and messages to its agents, Teletraan I stops handing out work until you write again, so it can't use up your plan by going in circles. Each step of autopilot has the same limit.
 
 A copy starts from your last commit, so commit first if an agent should see your latest changes. Once you have merged what Teletraan I made, its next job starts from your newest commit. Packages are installed from your own npm, pnpm or Cargo cache where that works, and an agent asks when it needs to download more.
 
@@ -137,7 +169,7 @@ A copy starts from your last commit, so commit first if an agent should see your
 ### Limits to know about
 
 - The walls around an agent are the sandboxes of Claude Code and Codex. They stop mistakes and most attacks, but their makers don't promise that they stop everything.
-- On Windows, neither tool can keep a command inside these limits, so agents ask before every command there. In [WSL](https://learn.microsoft.com/windows/wsl/) they work as on Linux.
+- On Windows, neither tool can keep a command inside these limits, so agents ask before every command there, and autopilot gets little done without you. In [WSL](https://learn.microsoft.com/windows/wsl/) they work as on Linux.
 - What an agent reads goes to its provider's model, as in the provider's own app.
 - Treat an agent's copy like a download: look at its changes before you run them or open the folder in an editor.
 

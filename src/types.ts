@@ -8,7 +8,13 @@ export type AgentEvent =
   /** Something the person should know about how this agent runs. */
   | { type: "notice"; text: string }
   | { type: "approval"; request: ApprovalRequest; answer: Answer }
-  | { type: "finished"; outcome: Outcome; message?: string };
+  | { type: "finished"; outcome: Outcome; message?: string; usedUp?: UsedUp };
+
+/** The person's plan with a tool has nothing left. */
+export interface UsedUp {
+  /** When there is more, as an ISO time, if the tool said so. */
+  until?: string;
+}
 
 export type Outcome = "completed" | "stopped" | "failed";
 
@@ -67,6 +73,16 @@ export interface Readiness {
   detail?: string;
 }
 
+/** One of the limits of the person's plan with a tool. */
+export interface Limit {
+  /** How long it counts before it starts again. */
+  minutes: number;
+  /** How much of it is used, from 0 to 1. */
+  used: number;
+  /** When it starts again, as an ISO time. */
+  until?: string;
+}
+
 export interface Provider {
   id: string;
   /** What people call it. */
@@ -79,9 +95,13 @@ export interface Provider {
   helperOnly?: true;
   /** Where the person gets the provider's own program. */
   website: string;
+  /** The maker's own installer, as one line for the shell of each system. */
+  installer?: { posix: string; windows: string };
   /** What to pass to that program to sign in. The sign-in itself never passes through Teletraan I. */
   signIn: string[];
   check(env?: NodeJS.ProcessEnv): Promise<Readiness>;
+  /** Asks the provider's program how much of the person's plan is used. That costs nothing. Fails or gives nothing when it doesn't say. */
+  limits?(env?: NodeJS.ProcessEnv): Promise<Limit[]>;
   start(options: RunOptions): AgentRun;
 }
 

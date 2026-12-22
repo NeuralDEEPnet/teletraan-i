@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, readFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 import { describe, test, type TestContext } from "node:test";
-import { changeCounts, changedFiles, changesTo, changeSummary, createWorkspace, keepChanges, mergeBranch } from "../src/workspace.ts";
+import { beginProject, changeCounts, changedFiles, changesTo, changeSummary, createWorkspace, keepChanges, mergeBranch, problemWith } from "../src/workspace.ts";
 import { git, putFiles, setup } from "./setup.ts";
 
 describe("an agent's copy", { concurrency: 4, timeout: 60_000 }, () => {
@@ -14,6 +15,30 @@ describe("an agent's copy", { concurrency: 4, timeout: 60_000 }, () => {
     git(repo, "add", "-A");
     git(repo, "commit", "-q", "-m", "my own work");
   };
+
+  test("any folder of a single project can be made ready, and keys stay out of it", async (t) => {
+    const { home, repo } = setup(t);
+    const folder = join(home, "ideas", "shop");
+    putFiles(folder, { "index.html": "<h1>Shop</h1>\n", ".env": "KEY=secret\n", "node_modules/a/index.js": "1\n" });
+    assert.match((await problemWith(folder))!, /not a Git repository/);
+    await beginProject(folder);
+    assert.equal(await problemWith(folder), undefined);
+    assert.deepEqual(git(folder, "ls-files").split("\n"), [".gitignore", "index.html"]);
+    assert.equal(git(folder, "status", "--porcelain"), "");
+    await createWorkspace(folder, "first", join(home, "copies"));
+
+    // A repo without a commit keeps its own list.
+    const started = join(home, "ideas", "started");
+    putFiles(started, { ".gitignore": "*.log\n", "a.log": "", "a.txt": "a\n" });
+    git(started, "init", "-q");
+    assert.match((await problemWith(started))!, /no commit yet/);
+    await beginProject(started);
+    assert.deepEqual(git(started, "ls-files").split("\n"), [".gitignore", "a.txt"]);
+    assert.equal(readFileSync(join(started, ".gitignore"), "utf8"), "*.log\n");
+
+    for (const tooMuch of [homedir(), dirname(homedir())]) await assert.rejects(beginProject(tooMuch), /more than one project/);
+    assert.equal(await problemWith(repo), undefined);
+  });
 
   test("many can be made at the same moment", async (t) => {
     const { repo, worktrees } = setup(t, { "a.txt": "a\n" });

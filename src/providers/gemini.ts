@@ -9,6 +9,7 @@ export const gemini = acpProvider({
   name: "Gemini",
   program: "agy",
   website: "https://antigravity.google/docs/getting-started?tab=cli",
+  installer: { posix: "curl -fsSL https://antigravity.google/cli/install.sh | bash", windows: "irm https://antigravity.google/cli/install.ps1 | iex" },
   // Settings of its own, but the same sign-in. What the person allows Antigravity elsewhere does not count here.
   args: ["acp", "--sandbox", "--disable-telemetry", "--cli_dir_name", "teletraan"],
   signIn: ["login"],

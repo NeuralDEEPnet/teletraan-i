@@ -15,7 +15,9 @@ export type Action =
   /** Use one of Teletraan I's own tools. */
   | { use: string; with: object }
   /** Start a reply and never finish it. */
-  | "hang";
+  | "hang"
+  /** Say that the person's plan has nothing left. */
+  | "used up";
 
 /** What to do, which can depend on the last message from the person. */
 export type Script = Action | ((prompt: string) => Action);
@@ -47,7 +49,6 @@ async function serve(path: RegExp, reply: Reply): Promise<FakeModel> {
     }
     requests.push(Buffer.concat(chunks).toString());
     paths.push(request.url!);
-    response.writeHead(200, { "content-type": "text/event-stream" });
     reply(JSON.parse(requests.at(-1)!), response);
     markCalled();
   });
@@ -64,14 +65,24 @@ async function serve(path: RegExp, reply: Reply): Promise<FakeModel> {
   };
 }
 
-const event = (response: ServerResponse, data: { type: string } & Record<string, unknown>) =>
+function event(response: ServerResponse, data: { type: string } & Record<string, unknown>): void {
+  if (!response.headersSent) response.writeHead(200, { "content-type": "text/event-stream" });
   response.write(`event: ${data.type}\ndata: ${JSON.stringify(data)}\n\n`);
+}
 
+/** When a used up plan has something left again, in seconds. */
+const fullAgain = Math.floor(Date.now() / 1000) + 7200;
+export const fullAgainAt = new Date(fullAgain * 1000).toISOString();
+/** Answers as the real services do when a plan is used up. */
+const refuse = (response: ServerResponse, headers: Record<string, string>, error: object) =>
+  void response.writeHead(429, { "content-type": "application/json", ...headers }).end(JSON.stringify({ type: "error", error }));
+
+type Doing = Exclude<Action, string>;
 const forHelper = "You are the helper.";
 let lastId = 0;
 
 /** What Claude Code's model would send to take an action. */
-function claudeTool(action: Exclude<Action, "hang">): [name: string, input: object] {
+function claudeTool(action: Doing): [name: string, input: object] {
   if ("helper" in action) return ["Agent", { description: "Get help", prompt: forHelper, subagent_type: "general-purpose" }];
   if ("use" in action) return [`mcp__teletraan__${action.use}`, action.with];
   if ("write" in action) return ["Write", { file_path: action.write, content: action.content }];
@@ -80,6 +91,16 @@ function claudeTool(action: Exclude<Action, "hang">): [name: string, input: obje
 
 export const fakeAnthropic = (script: Script) =>
   serve(/^\/v1\/messages$/, (body, response) => {
+    // Only what came after the last message from the person counts as an answer.
+    const texts = ({ content }: any): string[] => (typeof content === "string" ? [content] : content.flatMap((part: any) => part.text ?? []));
+    const isPrompt = (message: any) => message.role === "user" && texts(message).some((text) => !text.startsWith("<"));
+    const sincePrompt = body.messages.slice(body.messages.findLastIndex(isPrompt));
+    const isAnswer = JSON.stringify(sincePrompt).includes('"tool_result"');
+    const action = typeof script === "function" ? script(texts(sincePrompt[0]).join("\n")) : script;
+    if (action === "used up") {
+      const limit = { "unified-status": "rejected", "unified-reset": String(fullAgain), "unified-representative-claim": "five_hour" };
+      return refuse(response, Object.fromEntries(Object.entries(limit).map(([name, value]) => [`anthropic-ratelimit-${name}`, value])), { type: "rate_limit_error", message: "Too many requests" });
+    }
     event(response, {
       type: "message_start",
       message: {
@@ -87,15 +108,9 @@ export const fakeAnthropic = (script: Script) =>
         stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 },
       },
     });
-    // Only what came after the last message from the person counts as an answer.
-    const texts = ({ content }: any): string[] => (typeof content === "string" ? [content] : content.flatMap((part: any) => part.text ?? []));
-    const isPrompt = (message: any) => message.role === "user" && texts(message).some((text) => !text.startsWith("<"));
-    const sincePrompt = body.messages.slice(body.messages.findLastIndex(isPrompt));
-    const isAnswer = JSON.stringify(sincePrompt).includes('"tool_result"');
-    const action = typeof script === "function" ? script(texts(sincePrompt[0]).join("\n")) : script;
     if (action === "hang") return;
     const mine = "helper" in action && JSON.stringify(body.messages[0]).includes(forHelper) ? action.helper : action;
-    const [name, input] = claudeTool(mine as Exclude<Action, "hang">);
+    const [name, input] = claudeTool(mine as Doing);
     const canAct = body.tools?.some((tool: any) => tool.name === name);
     const block = isAnswer || !canAct ? { type: "text", text: "" } : { type: "tool_use", id: `toolu_${++lastId}`, name, input: {} };
     const delta =
@@ -115,7 +130,7 @@ export const fakeAnthropic = (script: Script) =>
   });
 
 /** What Codex's model would send to take an action. It writes JavaScript that calls the tools. */
-function codexTool(action: Exclude<Action, "hang">, step: number): object | undefined {
+function codexTool(action: Doing, step: number): object | undefined {
   const call = { id: `call_${++lastId}`, call_id: `call_${lastId}` };
   const code = (input: string) => ({ ...call, type: "custom_tool_call", namespace: "functions", name: "exec", input });
   const helper = (name: string, args: object) => ({ ...call, type: "function_call", namespace: "collaboration", name, arguments: JSON.stringify(args) });
@@ -135,7 +150,6 @@ function codexTool(action: Exclude<Action, "hang">, step: number): object | unde
 export function fakeOpenAI(script: Script) {
   let mainThread: string | undefined;
   return serve(/^\/v1\/responses$/, (body, response) => {
-    event(response, { type: "response.created", response: { id: "resp_1" } });
     // A helper also sees everything its parent did, up to its own task. The reason for a no is not a new task.
     const isPrompt = (item: any) => {
       const text = JSON.stringify(item);
@@ -143,12 +157,17 @@ export function fakeOpenAI(script: Script) {
     };
     const sincePrompt = body.input.slice(body.input.findLastIndex(isPrompt));
     const action = typeof script === "function" ? script(sincePrompt[0].content.map((part: any) => part.text).join("\n")) : script;
+    if (action === "used up") {
+      const limit = { "x-codex-primary-used-percent": "100", "x-codex-primary-window-minutes": "300", "x-codex-primary-reset-at": String(fullAgain) };
+      return refuse(response, limit, { type: "usage_limit_reached", plan_type: "plus", resets_at: fullAgain });
+    }
+    event(response, { type: "response.created", response: { id: "resp_1" } });
     if (action === "hang") return;
     const thread = JSON.parse(body.client_metadata["x-codex-turn-metadata"]).thread_id;
     mainThread ??= thread;
     const mine = "helper" in action && thread !== mainThread ? action.helper : action;
     const step = sincePrompt.filter((item: any) => /_call_output$/.test(item.type)).length;
-    const item = codexTool(mine as Exclude<Action, "hang">, step) ?? {
+    const item = codexTool(mine as Doing, step) ?? {
       type: "message", id: `msg_${++lastId}`, role: "assistant", content: [{ type: "output_text", text: "All done." }],
     };
     event(response, { type: "response.output_item.done", output_index: 0, item });
@@ -164,7 +183,7 @@ export function fakeOpenAI(script: Script) {
 }
 
 /** What Antigravity's model would send to take an action. It can only leave the sandbox where there is one. */
-function googleTool(action: Exclude<Action, "hang">, hasSandbox: boolean): [name: string, args: object] {
+function googleTool(action: Doing, hasSandbox: boolean): [name: string, args: object] {
   if ("helper" in action) return ["invoke_subagent", { TypeName: "self", Role: "Helper", Prompt: forHelper }];
   if ("use" in action) return [action.use, action.with];
   if ("write" in action) return ["write_file", { Path: action.write, Content: action.content, Overwrite: true }];
@@ -183,7 +202,7 @@ export const fakeGoogle = (script: Script) =>
     const names: string[] = (body.tools ?? []).flatMap((tool: any) => (tool.functionDeclarations ?? []).map(({ name }: any) => name));
     if (action === "hang" && names.length > 0) return;
     const mine = typeof action === "object" && "helper" in action && JSON.stringify(body.contents).includes(forHelper) && !JSON.stringify(body.contents).includes("invoke_subagent") ? action.helper : action;
-    const [name, args] = googleTool(mine === "hang" ? { run: "exit" } : (mine as Exclude<Action, "hang">), JSON.stringify(body.tools ?? []).includes("BypassSandbox"));
+    const [name, args] = googleTool(typeof mine === "string" ? { run: "exit" } : (mine as Doing), JSON.stringify(body.tools ?? []).includes("BypassSandbox"));
     const acts = names.includes(name) && !JSON.stringify(sincePrompt).includes('"functionResponse"');
     const part = acts ? { functionCall: { id: `call_${++lastId}`, name, args }, thoughtSignature: "AAAA" } : { text: "All done." };
     const reply = {

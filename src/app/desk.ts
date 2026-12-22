@@ -2,6 +2,7 @@ import { basename } from "node:path";
 import { clean, describe, matching, readLine } from "../console.ts";
 import { isBusy, type Agent, type Entry } from "../core.ts";
 import { lastEntries } from "../log.ts";
+import type { Situation } from "../next.ts";
 import { logFile, openRoom } from "../room.ts";
 import { changeCounts, changesTo, standing } from "../workspace.ts";
 import type { AgentView, DeskCalls, DeskView } from "./view.ts";
@@ -13,6 +14,8 @@ export interface Desk {
   trail: Entry[];
   /** How many agents have work to do. */
   busy(): number;
+  /** Looks again what the person can do next. */
+  refresh(): Promise<void>;
   /** Stops every agent, and lets go of the project. */
   close(): Promise<void>;
 }
@@ -32,16 +35,18 @@ const most = 4000;
 const cleaned = <T>(value: T): T => JSON.parse(JSON.stringify(value), (_, part) => (typeof part === "string" ? clean(part) : part));
 
 /** Runs one project for one window. Knows nothing about windows. */
-export function openDesk(repo: string, { onEntry, onCall, onChange }: Listener): Desk {
-  const { room, console, close } = openRoom({
+export function openDesk(repo: string, tools: () => Situation["tools"], { onEntry, onCall, onChange }: Listener): Desk {
+  const { room, console, autopilot, close } = openRoom({
     repo,
     attended: true,
+    onPlan: () => onChange(),
     onEvent(entry) {
       const shown = cleaned(entry);
       trail.push(shown);
       if (trail.length > most) trail.shift();
       onEntry(shown);
       if (shown.type === "asked") onCall(`${shown.name} needs you`, shown.request.detail);
+      if (shown.type === "launched" || shown.type === "told") void refresh();
       if (shown.type === "finished") {
         void lookAtChanges([shown.agent]);
         // The coordinator hears about its agents just after this, and then goes on.
@@ -56,7 +61,7 @@ export function openDesk(repo: string, { onEntry, onCall, onChange }: Listener):
   const trail: Entry[] = [];
   const changes = new Map<string, Pick<AgentView, "changes" | "files">>();
   let clashes: DeskView["clashes"] = [];
-  let lastTime: string | undefined;
+  let next: DeskView["next"] = [];
 
   const viewOf = (agent: Agent): AgentView => {
     const { id, name, provider, task, coordinates, onTeam, message, workspace } = cleaned(agent);
@@ -78,6 +83,11 @@ export function openDesk(repo: string, { onEntry, onCall, onChange }: Listener):
       changes.set(id, { files, changes: ({ "no changes": "none", "only here": "to look over", "on its branch": "kept", merged: "merged" } as const)[where] });
     }));
     clashes = cleaned(await room.clashes());
+    await refresh();
+  }
+
+  async function refresh(): Promise<void> {
+    next = cleaned(await console.next(tools()));
     onChange();
   }
 
@@ -89,7 +99,7 @@ export function openDesk(repo: string, { onEntry, onCall, onChange }: Listener):
       onChange(true);
     }
     if (["resume", "keep", "merge"].includes(words[0]!)) await lookAtChanges();
-    onChange();
+    else await refresh();
     return text;
   }
 
@@ -99,18 +109,16 @@ export function openDesk(repo: string, { onEntry, onCall, onChange }: Listener):
     return text;
   }
 
-  console.lastTime().then((task) => {
-    lastTime = task && clean(task);
-    onChange();
-  }, () => {});
+  void refresh();
 
   return {
     view: () => ({
       project: { name: basename(repo), path: repo },
       agents: room.agents.toSorted((a, b) => Number(b.coordinates) - Number(a.coordinates)).map(viewOf),
-      requests: room.pending.map(({ number, risks, agent, request }) => ({ number, risks, agent: agent.id, ...cleaned(request) })),
+      requests: room.pending.map(({ number, risks, agent, request }) => ({ number, risks, agent: agent.id, until: autopilot.patience(number), ...cleaned(request) })),
       clashes,
-      lastTime: room.agents.length === 0 ? lastTime : undefined,
+      next,
+      autopilot: autopilot.isOn ? cleaned({ left: autopilot.left, plan: autopilot.plan }) : undefined,
       tool: console.tool,
     }),
     calls: {
@@ -122,6 +130,8 @@ export function openDesk(repo: string, { onEntry, onCall, onChange }: Listener):
       },
       async changes(id) {
         const workspace = copyOf(id);
+        console.look(room.agents.find((agent) => agent.id === id)!);
+        void refresh();
         return { branch: workspace.branch, files: cleaned(await changeCounts(workspace)) };
       },
       async diff(id, file) {
@@ -135,7 +145,9 @@ export function openDesk(repo: string, { onEntry, onCall, onChange }: Listener):
     },
     trail,
     busy: () => room.agents.filter(isBusy).length,
+    refresh,
     async close() {
+      autopilot.stop();
       await room.close();
       close();
     },

@@ -12,7 +12,7 @@ declare global {
 }
 
 /** The app as it is now. */
-export let view: View = { tools: [], recent: [] };
+export let view: View = { tools: [], recent: [], speaks: false };
 
 /** What every agent did, oldest first. */
 export const trails = new Map<string, Entry[]>();
@@ -34,6 +34,9 @@ export const ui = {
   /** The command line's lines. */
   lines: [] as { typed: boolean; text: string }[],
 };
+
+/** How long something new must be on screen before a key or a click can do it, in milliseconds. Protects against what appears under the finger. */
+export const settling = 700;
 
 let draw = () => {};
 let isDrawing = false;
@@ -91,6 +94,8 @@ export const requestsOf = (agent: AgentView | undefined): RequestView[] => view.
 /** The tools that Teletraan I itself can run on now. */
 export const mainTools = () => view.tools.filter(({ state, helperOnly }) => state === "ready" && !helperOnly);
 export const isAnyReady = () => mainTools().length > 0;
+/** Whether a sign-in is all that is missing. */
+export const canSignIn = () => view.tools.some(({ state, helperOnly }) => state === "signed out" && !helperOnly);
 export const toolName = (id: string) => view.tools.find((tool) => tool.id === id)?.name ?? id;
 
 /** Agents that need the person, the most urgent first. */

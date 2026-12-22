@@ -1,8 +1,8 @@
 import { randomBytes } from "node:crypto";
-import { forAgent, forCoordinator, report, type Report } from "./briefing.ts";
+import { forAgent, forCoordinator, handOver, report, type Line, type Report } from "./briefing.ts";
 import { teamTools, type Team } from "./coordinator.ts";
 import { risks, type Risk } from "./risk.ts";
-import type { AgentEvent, AgentRun, Answer, ApprovalRequest, Outcome, Provider, Readiness, RunOptions } from "./types.ts";
+import type { AgentEvent, AgentRun, Answer, ApprovalRequest, Outcome, Provider, Readiness, RunOptions, UsedUp } from "./types.ts";
 import { catchUp, changedFiles, changeSummary, countUncommitted, createWorkspace, takeSnapshot, type Workspace } from "./workspace.ts";
 
 const names = [
@@ -21,6 +21,7 @@ export interface Agent {
   /** Unique for good. Also names its folder and branch. */
   id: string;
   provider: string;
+  /** What it works on. Changes when the person comes up with something new, after they merged the last thing. */
   task: string;
   repo: string;
   model?: string;
@@ -31,6 +32,10 @@ export interface Agent {
   state: State;
   /** Why it stopped or failed. */
   message?: string;
+  /** It failed because the person's plan with its tool has nothing left. */
+  usedUp?: UsedUp;
+  /** What the coordinator could do next, in its own words. */
+  ideas?: string[];
   workspace?: Workspace;
   sessionId?: string;
 }
@@ -75,8 +80,8 @@ export interface Saved {
   agent: Agent;
   /** Messages it has not read yet. */
   inbox: string[];
-  /** The last thing it said. */
-  said?: string;
+  /** What was said to it and by it, oldest first. */
+  talk: Line[];
   /** What its copy held at its last report to the coordinator. */
   reported?: string;
 }
@@ -154,6 +159,8 @@ export class ControlRoom {
   standing(agent: Agent): Standing {
     if (this.pending.some((pending) => pending.agent === agent)) return "needs you";
     if (agent.coordinates && agent.state === "completed" && this.busyTeam.length > 0) return "leading";
+    // Its agents were cut off, and it has not heard about that yet.
+    if (agent.state === "completed" && this.#job(agent).inbox.length > 0) return "stopped";
     return ({ waiting: "in line", working: "working", completed: "finished", stopped: "stopped", failed: "stuck" } as const)[agent.state];
   }
 
@@ -173,25 +180,48 @@ export class ControlRoom {
     return this.#add(task, options).agent;
   }
 
-  /** Sends an agent another message. It gets the message when it finishes what it is doing. */
-  tell(agent: Agent, text: string): void {
+  /**
+   * Sends an agent another message, from the person unless "by" says something else. It gets the message when it
+   * finishes what it is doing. A task given here becomes what it works on.
+   */
+  tell(agent: Agent, text: string, { by, task }: { by?: string; task?: string } = {}): void {
     const job = this.#job(agent);
     job.steps = 0;
     job.catchUp = true;
-    this.#tell(job, text);
+    if (task) agent.task = task;
+    this.#tell(job, text, by);
     this.#queue(job);
+  }
+
+  /** Tells the person something about an agent. The agent doesn't hear it. */
+  notice(agent: Agent, text: string): void {
+    this.#record(this.#job(agent), { type: "notice", text });
+  }
+
+  /** Has an agent work on another tool from its next message on. It keeps its copy, and reads what was said so far. */
+  move(agent: Agent, provider: string): void {
+    if (agent.state === "working") throw new Error(`${agent.name} is working. Wait until it is finished, or stop it first.`);
+    const target = this.#provider(provider);
+    if (agent.coordinates && target.helperOnly) throw new Error(cannotLead(target));
+    // Sessions and models belong to one tool.
+    Object.assign(agent, { provider, sessionId: undefined, model: undefined, usedUp: undefined });
+    this.#save(this.#job(agent));
   }
 
   /** Takes in the agents of an earlier run. They do nothing until someone writes to them. */
   restore(agents: Saved[]): void {
-    const jobs = agents.map((saved): Job => ({ ...saved, steps: 0, stopping: {} }));
+    const jobs = agents.map((saved): Job => ({ ...saved, talk: saved.talk ?? [], steps: 0, stopping: {} }));
     this.#jobs.push(...jobs);
     // Without a proper goodbye, nobody told the coordinator.
     const cutOff = jobs.filter(({ agent }) => isBusy(agent));
     for (const { agent } of cutOff) Object.assign(agent, { state: "stopped", message: closed });
     const lost = cutOff.filter(({ agent }) => agent.onTeam).map(({ agent }) => agent.name);
     const lead = jobs.find(({ agent }) => agent.coordinates);
-    if (lost.length > 0) lead?.inbox.push(`Teletraan I was closed while these agents were working: ${lost.join(", ")}. Their copies are as they left them. Send one a message to have it carry on.`);
+    if (lost.length > 0 && lead) {
+      const text = `Teletraan I was closed while these agents were working: ${lost.join(", ")}. Their copies are as they left them. Send one a message to have it carry on.`;
+      lead.inbox.push(text);
+      this.#hear(lead, "Teletraan I", text);
+    }
     jobs.forEach((job) => this.#save(job));
   }
 
@@ -252,7 +282,7 @@ export class ControlRoom {
     const name = coordinates ? "Teletraan" : this.#freeName();
     const id = `${name.toLowerCase()}-${randomBytes(4).toString("hex")}`;
     const agent: Agent = { name, id, provider, task, repo, model, coordinates, onTeam: by !== undefined, state: "waiting" };
-    const job: Job = { agent, from, inbox: [], steps: 0 };
+    const job: Job = { agent, from, inbox: [], talk: [], steps: 0 };
     this.#jobs.push(job);
     this.#record(job, { type: "launched", task, repo, by });
     this.#fill();
@@ -290,17 +320,26 @@ export class ControlRoom {
   #record(job: Job, event: RoomEvent): void {
     const { agent } = job;
     if (event.type === "started") agent.sessionId = event.sessionId;
-    if (event.type === "text") job.said = event.text;
+    if (event.type === "launched") this.#hear(job, event.by, event.task);
+    if (event.type === "told") this.#hear(job, event.by, event.text);
+    if (event.type === "text") this.#hear(job, agent.name, event.text);
     if (event.type === "finished") {
       agent.state = event.outcome;
       agent.message = event.message;
+      agent.usedUp = event.usedUp;
     }
     this.#options.record({ at: new Date().toISOString(), agent: agent.id, name: agent.name, provider: agent.provider, ...event });
     if (["told", "working", "started", "finished"].includes(event.type)) this.#save(job);
   }
 
-  #save({ agent, inbox, said, reported }: Job): void {
-    if (agent.workspace) this.#options.save?.({ agent, inbox, said, reported });
+  /** Keeps the first message, which is the goal, and as many of the latest as another tool could use. */
+  #hear({ talk }: Job, from = "The person", text: string): void {
+    talk.push({ from, text });
+    if (talk.length > 60) talk.splice(1, 1);
+  }
+
+  #save({ agent, inbox, talk, reported }: Job): void {
+    if (agent.workspace) this.#options.save?.({ agent, inbox, talk, reported });
   }
 
   /** Starts waiting agents while there is room. The coordinator always has room, so that the person never waits for it. */
@@ -320,13 +359,16 @@ export class ControlRoom {
     let end: Finished = { type: "finished", outcome: "stopped" };
     let clock: NodeJS.Timeout | undefined;
     try {
+      agent.ideas = undefined;
       const news = await this.#prepareCopy(job);
       const { path, branch, commonDir } = agent.workspace!;
       this.#record(job, { type: "working", path, branch });
       const role = agent.coordinates ? await this.#lead(job) : { instructions: forAgent };
       if (!job.stopping) {
+        const isKnown = agent.sessionId || job.talk.length <= job.inbox.length + 1;
+        const messages = [...(agent.sessionId ? [] : [agent.task]), ...job.inbox.splice(0)];
         job.run = this.#provider(agent.provider).start({
-          prompt: [...(agent.sessionId ? [] : [agent.task]), ...job.inbox.splice(0), ...news].join("\n\n"),
+          prompt: [...(isKnown ? messages : [handOver(job.talk)]), ...news].join("\n\n"),
           resume: agent.sessionId,
           ...role,
           cwd: path,
@@ -359,7 +401,11 @@ export class ControlRoom {
     agent.workspace ??= await createWorkspace(agent.repo, agent.id, this.#options.worktrees, job.from);
     if (agent.onTeam) return [];
     const teamIsBusy = agent.coordinates && this.busyTeam.length > 0;
+    const { base } = agent.workspace;
     const moved = !isNew && job.catchUp && !teamIsBusy && (await catchUp(agent.workspace, agent.repo).catch(() => false));
+    const latest = job.inbox.at(-1)?.trim() ?? "";
+    // What came before is merged, so this is something new. Unless it is only a word or two, such as "yes, please".
+    if (agent.workspace.base !== base && latest.split(/\s+/).length > 2) agent.task = latest;
     job.catchUp = false;
     if (!isNew && !moved) return [];
     const missing = await countUncommitted(agent.repo).catch(() => 0);
@@ -405,6 +451,10 @@ export class ControlRoom {
         await this.#stop(job, `${lead.agent.name} stopped it.`, true);
         return `${job.agent.name} was stopped.`;
       },
+      suggest: async (ideas) => {
+        lead.agent.ideas = ideas.map((idea) => idea.replace(/\s+/g, " ").trim().slice(0, 200)).filter(Boolean);
+        return "The person sees them when you end your turn.";
+      },
     };
   }
 
@@ -423,7 +473,7 @@ export class ControlRoom {
     const lead = this.#jobs.find(({ agent }) => agent.coordinates)!;
     const busy = this.busyTeam.map((agent) => agent.name);
     job.reported = changes?.now;
-    this.#tell(lead, report({ name: job.agent.name, outcome, message, said: job.said, changes, busy }), job.agent.name);
+    this.#tell(lead, report({ name: job.agent.name, outcome, message, said: job.talk.findLast(({ from }) => from === job.agent.name)?.text, changes, busy }), job.agent.name);
     if (!lead.stopping) this.#queue(lead);
   }
 

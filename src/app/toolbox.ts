@@ -1,8 +1,9 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { homedir } from "node:os";
 import { clean } from "../console.ts";
+import { askWhatIsLeft } from "../plan.ts";
 import { canMakeSandbox, providers, sandboxStep } from "../room.ts";
-import { commandFor } from "../which.ts";
+import { commandFor, installWith } from "../which.ts";
 import type { ToolCalls, ToolsView, ToolView } from "./view.ts";
 
 export interface Toolbox {
@@ -10,6 +11,8 @@ export interface Toolbox {
   calls: ToolCalls;
   /** Looks again which tools can be used. */
   look(): Promise<void>;
+  /** Asks the tools how much is left of the person's plans, if that was more than a minute ago. */
+  measure(): Promise<void>;
   /** Where a person signs in to a tool, if its program gave a link. */
   signInPage(tool: string): string | undefined;
   /** Ends every sign-in that was not finished. */
@@ -20,14 +23,33 @@ export interface Toolbox {
 export function openToolbox(onChange: () => void): Toolbox {
   let tools: ToolView[] = providers.map(({ id, name, helperOnly }) => ({ id, name, helperOnly, state: "looking" }));
   let missingStep: string | undefined;
+  let measuredAt = 0;
   const signIns = new Map<string, { child: ChildProcess; link?: string }>();
+  /** The last thing that each installer said. */
+  const installs = new Map<string, string>();
+
+  const toolOf = (id: string) => tools.find((tool) => tool.id === id);
 
   async function look(): Promise<void> {
     tools = await Promise.all(providers.map(async (provider) => {
       const { state, detail } = await provider.check();
-      return { id: provider.id, name: provider.name, helperOnly: provider.helperOnly, state, detail: detail && clean(detail) };
+      const installLine = state === "not installed" && provider.installer ? installWith(provider.installer).line : undefined;
+      return { id: provider.id, name: provider.name, helperOnly: provider.helperOnly, state, installLine, detail: detail && clean(detail), left: state === "ready" ? toolOf(provider.id)?.left : undefined };
     }));
     missingStep = (await canMakeSandbox()) ? undefined : sandboxStep;
+    onChange();
+    void measure();
+  }
+
+  async function measure(): Promise<void> {
+    if (Date.now() - measuredAt < 60_000 || !tools.some(({ state }) => state === "ready")) return;
+    measuredAt = Date.now();
+    await Promise.all(providers.map(async (provider) => {
+      if (toolOf(provider.id)?.state !== "ready") return;
+      const left = await askWhatIsLeft(provider);
+      const tool = toolOf(provider.id);
+      if (tool) tool.left = left && { ...left, about: clean(left.about) };
+    }));
     onChange();
   }
 
@@ -50,6 +72,7 @@ export function openToolbox(onChange: () => void): Toolbox {
     child.stderr.on("data", listen);
     const end = () => {
       signIns.delete(id);
+      measuredAt = 0;
       onChange();
       void look();
     };
@@ -58,14 +81,42 @@ export function openToolbox(onChange: () => void): Toolbox {
     onChange();
   }
 
+  /** Runs the maker's own installer. Which one that is comes from the plug-in, never from the page. */
+  function install(id: string): void {
+    const installer = providers.find((provider) => provider.id === id)?.installer;
+    if (!installer || installs.has(id)) return;
+    const [program, ...args] = installWith(installer).command;
+    installs.set(id, "Starting");
+    const child = spawn(program, args, { cwd: homedir(), stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+    const listen = (chunk: Buffer) => {
+      const last = clean(String(chunk)).trim().split("\n").at(-1);
+      if (last) installs.set(id, last.slice(0, 200));
+      onChange();
+    };
+    child.stdout.on("data", listen);
+    child.stderr.on("data", listen);
+    const end = async () => {
+      const said = installs.get(id)!;
+      await look();
+      installs.delete(id);
+      const tool = toolOf(id);
+      if (tool?.state === "not installed") tool.detail = `That did not work: ${said}`;
+      onChange();
+    };
+    child.once("exit", () => void end()).once("error", () => void end());
+    onChange();
+  }
+
   return {
-    view: () => ({ tools: tools.map((tool) => ({ ...tool, signingIn: signIns.has(tool.id) })), missingStep }),
+    view: () => ({ tools: tools.map((tool) => ({ ...tool, signingIn: signIns.has(tool.id), installing: installs.get(tool.id) })), missingStep }),
     calls: {
       signIn,
+      install,
       // Only this one program, because the person's browser can be among those it started.
       cancelSignIn: (id) => void signIns.get(id)?.child.kill(),
     },
     look,
+    measure,
     signInPage: (id) => signIns.get(id)?.link,
     close: () => signIns.forEach(({ child }) => child.kill()),
   };

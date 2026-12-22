@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 import { homeOf, isInside, pathOf, secretNames, showPath, toolFolders, agentEnv } from "../reach.ts";
 import { connect, type Handlers, type Request } from "../rpc.ts";
-import { ask, type AgentRun, type ApprovalRequest, type Outcome, type Provider, type Readiness, type RunOptions } from "../types.ts";
+import { ask, type AgentRun, type ApprovalRequest, type Limit, type Outcome, type Provider, type Readiness, type RunOptions, type UsedUp } from "../types.ts";
 import { commandFor, findExecutable } from "../which.ts";
 
 const system = (env: NodeJS.ProcessEnv): string[] => process.platform === "win32" ? [env.SystemRoot, env.ProgramFiles, env["ProgramFiles(x86)"], env.ProgramData].filter((path) => path !== undefined) : [
@@ -102,6 +102,8 @@ export const codex: Provider = {
   id: "codex",
   name: "Codex",
   website: "https://learn.chatgpt.com/docs",
+  // Without this setting, it asks whether to start Codex right away.
+  installer: { posix: "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh", windows: "$env:CODEX_NON_INTERACTIVE=1; irm https://chatgpt.com/codex/install.ps1 | iex" },
   signIn: ["login"],
 
   async check(from): Promise<Readiness> {
@@ -117,6 +119,21 @@ export const codex: Provider = {
     }
   },
 
+  async limits(from): Promise<Limit[]> {
+    const env = ownEnv(from);
+    const server = open(findExecutable("codex", pathOf(env)), homeOf(env), env);
+    const deadline = setTimeout(() => void server.close(), 15_000);
+    try {
+      await server.signedIn();
+      const { rateLimits: { primary, secondary } } = await server.call("account/rateLimits/read", { excludeResetCreditDetails: true });
+      return [primary, secondary].flatMap((limit) =>
+        limit ? { minutes: limit.windowDurationMins ?? 300, used: limit.usedPercent / 100, until: limit.resetsAt ? new Date(limit.resetsAt * 1000).toISOString() : undefined } : []);
+    } finally {
+      clearTimeout(deadline);
+      await server.close();
+    }
+  },
+
   start(options: RunOptions): AgentRun {
     const env = ownEnv(options.env);
     const executable = options.executable ?? findExecutable("codex", pathOf(env));
@@ -124,18 +141,20 @@ export const codex: Provider = {
     const fileChanges = new Map<string, string>();
     let threadId: string | undefined;
     let turnId: string | undefined;
+    /** When a used up plan has something left again, as an ISO time. */
+    let fullAgain: string | undefined;
     let stopping = false;
     let settled = false;
     let settle!: (outcome: Outcome) => void;
     const done = new Promise<Outcome>((resolve) => (settle = resolve));
 
-    const finish = async (outcome: Outcome, message?: string) => {
+    const finish = async (outcome: Outcome, message?: string, usedUp?: UsedUp) => {
       if (settled) return;
       settled = true;
       abort.abort();
       await server.close();
       const result = stopping ? "stopped" : outcome;
-      options.onEvent({ type: "finished", outcome: result, message: stopping ? undefined : message });
+      options.onEvent({ type: "finished", outcome: result, message: stopping ? undefined : message, usedUp });
       settle(result);
     };
 
@@ -168,8 +187,8 @@ export const codex: Provider = {
       const answer = await ask({ ...options, approve }, request, abort.signal);
       if (!answer.allow && answer.reason) {
         const input = [{ type: "text", text: `The person said no: ${answer.reason}` }];
-        // Sent once Codex has the answer itself.
-        setImmediate(() => server.call("turn/steer", { threadId: params.threadId, expectedTurnId: params.turnId, input }).catch(() => {}));
+        // Before the answer itself, because the turn can be over soon after that. The agent reads both together.
+        await server.call("turn/steer", { threadId: params.threadId, expectedTurnId: params.turnId, input }).catch(() => {});
       }
       return { decision: answer.allow ? "accept" : "decline" };
     };
@@ -192,7 +211,13 @@ export const codex: Provider = {
         turnId = params.turn.id;
       } else if (method === "turn/completed" && isMain) {
         const { status, error } = params.turn;
-        void finish(status === "completed" ? "completed" : status === "interrupted" ? "stopped" : "failed", error?.message);
+        const usedUp = error?.codexErrorInfo === "usageLimitExceeded" ? { until: fullAgain } : undefined;
+        void finish(status === "completed" ? "completed" : status === "interrupted" ? "stopped" : "failed", error?.message, usedUp);
+      } else if (method === "account/rateLimits/updated") {
+        // A plan can have two limits, such as for five hours and for a week. The later one counts.
+        const { primary, secondary } = params.rateLimits;
+        const ends = [primary, secondary].flatMap((limit) => (limit?.usedPercent >= 100 && limit.resetsAt ? limit.resetsAt : []));
+        fullAgain = ends.length > 0 ? new Date(Math.max(...ends) * 1000).toISOString() : undefined;
       }
     };
 
