@@ -3,8 +3,9 @@ import { createReadStream, createWriteStream, type Stats } from "node:fs";
 import { chmod, lstat, mkdir, open, readdir, readlink, rm, rmdir, symlink, truncate, unlink, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
-import { forAll, gitIn, isKey, isOurs, most, otherLetters, type Plain } from "./folder.ts";
+import { forAll, gitIn, isKey, isOurs, letters, most, otherLetters, type Plain } from "./folder.ts";
 import { asNames, contentOf, git, namesIn, noPrograms } from "./git.ts";
+import { isInside, realTarget } from "./reach.ts";
 import { advance, commit, entriesIn, entriesOf, inTurn, own, putEntries, stage, tipOf, treeOf, withIndex, type Entry } from "./store.ts";
 
 // Puts an agent's work into a folder that Git doesn't keep. Git's own merge is no help there: it stops halfway when a
@@ -71,6 +72,20 @@ export async function inTheWay(top: string, name: string, goes: Set<string>): Pr
   return (await inside(name)).filter((file) => !goes.has(file));
 }
 
+/**
+ * Files that would come into a place that is for Teletraan I or for Git, or one that the system has another name for.
+ * Windows knows `.teletraan` as `TELETR~1` too, and drops a dot at the end of a name.
+ */
+export async function misplaced(top: string, names: string[]): Promise<string[]> {
+  const [real, isElsewhere] = [realTarget(top), new Map<string, boolean>()];
+  for (const name of names) {
+    const folder = dirname(name);
+    // A link on the way is something else, and either goes or is in the way.
+    if (!isElsewhere.has(folder)) isElsewhere.set(folder, (await onTheWay(top, name)) === undefined && letters(realTarget(join(top, folder))) !== letters(join(real, folder)));
+  }
+  return names.filter((name) => isOurs(name) || /(^|\/)\.git(\/|$)/i.test(name) || isElsewhere.get(dirname(name)));
+}
+
 /** What Git would call the content of a file. Keeps nothing of it. */
 async function blobOf(project: Plain, place: string, about: Stats): Promise<string> {
   const said = about.isSymbolicLink() ? gitIn(project, ["hash-object", "--stdin"], {}, await readlink(place)) : gitIn(project, ["hash-object", "--no-filters", "--", place]);
@@ -91,11 +106,15 @@ async function mergeText({ store }: Plain, work: string, was: Entry, now: Entry,
   return fits ? { mode: now.mode, blob: (await git(["--git-dir", store, ...noPrograms, "hash-object", "-w", "--no-filters", "--", versions[0]!])).trim() } : undefined;
 }
 
+/** The rights of files that a merge took away, if not everyone may read them, and of folders, which have a slash at the end. */
+export type Rights = Record<string, number>;
+
 /**
  * Brings a commit into the folder itself, and into its branch. If anything is in the way, nothing changes. `before` is
- * the folder as it was right before that.
+ * the folder as it was right before that. What comes back after an earlier merge took it away gets the `rights` that it
+ * had, and what goes now has its own in the answer.
  */
-export const bringInto = (project: Plain, theirs: string): Promise<{ before: string; after: string; files: string[] }> =>
+export const bringInto = (project: Plain, theirs: string, rights: Rights = {}): Promise<{ before: string; after: string; files: string[]; rights: Rights }> =>
   inTurn(project.store, async () => {
     const { top, store } = project;
     const tip = (await tipOf(project))!;
@@ -104,7 +123,7 @@ export const bringInto = (project: Plain, theirs: string): Promise<{ before: str
     const none = (names: string[], why: (files: string) => string) => {
       if (names.length > 0) throw new Error(`Nothing was changed, because ${why(listed(names))}`);
     };
-    none(changes.map(({ name }) => name).filter((name) => isOurs(name) || /(^|\/)\.git(\/|$)/i.test(name)), (files) => `the work has files in a place that is for Teletraan I or for Git: ${files}.`);
+    none(await misplaced(top, changes.map(({ name }) => name)), (files) => `the work has files in a place that is for Teletraan I or for Git, or that leads somewhere else: ${files}.`);
 
     const goes = new Set(changes.filter(({ will }) => !will).map(({ name }) => name));
     const inWay = await forAll(changes.filter(({ will }) => will), 16, ({ name }) => inTheWay(top, name, goes));
@@ -160,8 +179,8 @@ export const bringInto = (project: Plain, theirs: string): Promise<{ before: str
         await putEntries(project, index, steps.filter(({ next }) => next).map(({ name, next }) => [name, next]));
         await copyOut("new", steps.filter(({ next }) => next).map(({ name }) => name));
         const after = await commit(project, await treeOf(project, index), [before, theirs], "The folder with the work of an agent");
-        await change(top, steps, work, () => gitIn(project, ["update-ref", own, after, before]));
-        return { before, after, files: steps.map(({ name }) => name) };
+        const taken = await change(top, steps, work, rights, () => gitIn(project, ["update-ref", own, after, before]));
+        return { before, after, files: steps.map(({ name }) => name), rights: taken };
       });
     } catch (error) {
       keepsWork = error instanceof HalfDone;
@@ -175,13 +194,34 @@ export const bringInto = (project: Plain, theirs: string): Promise<{ before: str
 /** Something went wrong, and then not everything could be put back. */
 class HalfDone extends Error {}
 
-/** Takes all steps, or none. The old and new versions of all files are in `work`. */
-async function change(top: string, steps: Step[], work: string, finish: () => Promise<unknown>): Promise<void> {
+/**
+ * Takes all steps, or none. The old and new versions of all files are in `work`. A file that moves is one that goes and
+ * one that comes, and it stays as private as it was, together with a new folder around it. Returns the rights of what is gone.
+ */
+async function change(top: string, steps: Step[], work: string, rights: Rights, finish: () => Promise<unknown>): Promise<Rights> {
   const [made, begun]: [Set<string>, Step[]] = [new Set(), []];
-  const makeRoom = async (name: string) => {
+  const [gone, folders]: [Rights, Map<string, number>] = [{}, new Map()];
+  /** The rights of the files that go, and of all folders around them, by what is in them. */
+  const moves = new Map<string, { file: number; around: number }>();
+  const isNew = (folder: string) => folder !== "." && [...made].some((place) => place === join(top, folder) || isInside(place, join(top, folder)));
+  /** Makes the folders around a file. Returns whether the one that it is in is new. */
+  const makeRoom = async (name: string, around = 0o777) => {
     const first = await mkdir(dirname(join(top, name)), { recursive: true });
     if (first) made.add(first);
+    for (let [folder, limit] = [dirname(name), around]; isNew(folder); [folder, limit] = [dirname(folder), 0o777]) {
+      const allowed = rights[`${folder}/`] ?? limit;
+      // The person must still be able to use it.
+      if (isPrivate(allowed)) await chmod(join(top, folder), (await lstat(join(top, folder))).mode & (allowed | 0o700)).catch(() => {});
+    }
     await removeEmpty(join(top, name));
+    return isNew(dirname(name));
+  };
+  const rightsAround = new Map<string, Promise<number>>();
+  const allAround = (folder: string): Promise<number> => {
+    const known = folder === "." ? Promise.resolve(0o777) : rightsAround.get(folder);
+    const found = known ?? Promise.all([lstat(join(top, folder)), allAround(dirname(folder))]).then(([{ mode }, above]) => mode & above);
+    rightsAround.set(folder, found);
+    return found;
   };
   const begin = async (step: Step) => {
     // The person can have saved it a moment ago.
@@ -194,18 +234,31 @@ async function change(top: string, steps: Step[], work: string, finish: () => Pr
     // Such as when Word has it open. It's better to know that before the first one changes.
     await forAll(steps.filter(({ about }) => about?.isFile()), 16, async ({ name, about }) => (await open(join(top, name), about!.mode & 0o200 ? "r+" : "r")).close());
     const [going, coming] = [steps.filter(({ next }) => !next), steps.filter(({ next }) => next)];
+    for (const { name, now, about } of going) {
+      const [file, around, same] = [about?.mode ?? 0o777, await allAround(dirname(name)), moves.get(now!.blob)];
+      moves.set(now!.blob, { file: file & (same?.file ?? 0o777), around: around & (same?.around ?? 0o777) });
+      if (isPrivate(file)) gone[name] = file & 0o777;
+    }
     await forAll(going, 16, async (step) => {
       await begin(step);
       await unlink(join(top, step.name));
     });
-    for (const { name } of going) await removeEmptied(top, name);
-    await forAll(coming, 16, async (step) => {
-      const { name, now, next, about } = step;
-      await makeRoom(name);
-      await begin(step);
-      await put(join(work, "new", name), join(top, name), about, now && runs(now) !== runs(next!) ? runs(next!) : undefined);
-    });
+    for (const { name } of going) for (const [folder, mode] of await removeEmptied(top, name)) folders.set(folder, mode);
+    for (const [folder, mode] of folders) gone[`${folder}/`] = mode & 0o777;
+    // Links come last, one by one. Where capitals don't count, one of them could lead away what comes after it.
+    for (const [group, atOnce] of [[coming.filter(({ next }) => !isLink(next!)), 16], [coming.filter(({ next }) => isLink(next!)), 1]] as const) {
+      await forAll(group, atOnce, async (step) => {
+        const { name, now, next, about } = step;
+        const around = await onTheWay(top, name);
+        if (around) throw new Error(`${around} is in the way of ${name}.`);
+        const known = moves.get(next!.blob) ?? { file: 0o777, around: 0o777 };
+        const inNewFolder = await makeRoom(name, known.around);
+        await begin(step);
+        await put(join(work, "new", name), join(top, name), about, { isProgram: now && runs(now) !== runs(next!) ? runs(next!) : undefined, rights: rights[name] ?? (inNewFolder ? known.file : known.file & known.around) });
+      });
+    }
     await finish();
+    return gone;
   } catch (error) {
     const lost: string[] = [];
     for (const { name, now } of begun) if (!now) await unlink(join(top, name)).catch(isGone).catch(() => lost.push(name));
@@ -220,6 +273,7 @@ async function change(top: string, steps: Step[], work: string, finish: () => Pr
       };
       await putBack().catch(() => lost.push(name));
     }
+    for (const [folder, mode] of folders) await chmod(join(top, folder), mode & 0o7777).catch(() => {});
     const { message, code } = error as NodeJS.ErrnoException;
     if (lost.length > 0) throw new HalfDone(`Something went wrong, and these files could not be put back: ${listed(lost)}. As they were before, they are in ${join(work, "old")}.\n${message}`);
     const why = /^(EBUSY|EPERM|EACCES|ETXTBSY)$/.test(code ?? "") ? " Another program may have a file open, or it is not yours to change." : "";
@@ -227,15 +281,21 @@ async function change(top: string, steps: Step[], work: string, finish: () => Pr
   }
 }
 
-/** Puts a version of a file in its place. What was there keeps its rights and its other properties, because only the content changes. */
-async function put(from: string, place: string, about: Stats | undefined, isProgram?: boolean): Promise<void> {
+/** Whether not everyone on this computer may read it. Windows has no such rights. */
+const isPrivate = (mode: number) => (mode & 0o044) !== 0o044;
+
+/**
+ * Puts a version of a file in its place. What was there keeps its rights and its other properties, because only the
+ * content changes. A new one gets no more than these `rights`.
+ */
+async function put(from: string, place: string, about: Stats | undefined, { isProgram, rights = 0o777 }: { isProgram?: boolean; rights?: number } = {}): Promise<void> {
   const [version, old] = await Promise.all([lstat(from), look(place)]);
   // Another name for the same file can be outside of this folder.
   const stays = !version.isSymbolicLink() && old?.isFile() && old.nlink === 1;
   if (old && !stays) await unlink(place);
   if (version.isSymbolicLink()) return symlink(await readlink(from), place);
   if (stays && old && !(old.mode & 0o200)) await chmod(place, old.mode | 0o200);
-  await pipeline(createReadStream(from), createWriteStream(place, { flags: stays ? "r+" : "wx", mode: version.mode & 0o100 ? 0o777 : 0o666 }));
+  await pipeline(createReadStream(from), createWriteStream(place, { flags: stays ? "r+" : "wx", mode: (version.mode & 0o100 ? 0o777 : 0o666) & (rights | 0o600) }));
   if (stays) await truncate(place, version.size);
   if (!about?.isFile()) return;
   const wanted = isProgram === undefined ? about.mode : isProgram ? about.mode | ((about.mode & 0o444) >> 2) : about.mode & ~0o111;
@@ -250,9 +310,13 @@ async function removeEmpty(folder: string): Promise<void> {
   await rmdir(folder);
 }
 
-/** Removes the folders around a file that is gone, if nothing else is in them. */
-async function removeEmptied(top: string, name: string): Promise<void> {
+/** Removes the folders around a file that is gone, if nothing else is in them. Returns the rights that they had. */
+async function removeEmptied(top: string, name: string): Promise<[folder: string, mode: number][]> {
+  const removed: [string, number][] = [];
   for (let folder = dirname(name); folder !== "."; folder = dirname(folder)) {
-    if (!(await rmdir(join(top, folder)).then(() => true, () => false))) return;
+    const about = await lstat(join(top, folder)).catch(() => undefined);
+    if (!about || !(await rmdir(join(top, folder)).then(() => true, () => false))) break;
+    removed.push([folder, about.mode]);
   }
+  return removed;
 }

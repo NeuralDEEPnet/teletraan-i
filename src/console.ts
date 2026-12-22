@@ -9,7 +9,7 @@ import { removeRecord, type EarlierRoom } from "./records.ts";
 import { nameOf, push, pushCommand, PushProblem, targetOf, unsentOf, type Target } from "./remote.ts";
 import { problemWith, projectAt } from "./folder.ts";
 import type { Answer } from "./types.ts";
-import { adviceOn, branchOf, changedFiles, changesTo, changeSummary, headOf, isRepo, keepChanges, mergeBranch, removeWorkspace, standing, undoMerge, type Workspace } from "./workspace.ts";
+import { adviceFor, branchOf, changedFiles, changesTo, changeSummary, headOf, isRepo, keepChanges, mergeBranch, removeWorkspace, standing, undoMerge, type Workspace } from "./workspace.ts";
 
 export const help = `/next                      what you can do now. To do one of these, type its number
 /approve <number>          allow one request, once. With --always, the same command every time
@@ -374,7 +374,7 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
       const { agent, workspace } = withCopy(name);
       seen.add(agent);
       if (file) return clean(await changesTo(workspace, file)).trimEnd() || `${agent.name} did not change ${file}.`;
-      const advice = adviceOn(await changedFiles(workspace));
+      const advice = await adviceFor(workspace, await changedFiles(workspace));
       return clean([await changeSummary(workspace), advice].filter(Boolean).join("\n")).trimEnd() || `${agent.name} has not changed anything.`;
     },
 

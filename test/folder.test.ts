@@ -12,7 +12,7 @@ import { ControlRoom, type Entry } from "../src/core.ts";
 import { findName, holdsHome, isHome, most, nameOf, namesOf, nothingLeft, problemWith, projectAt, storeOf } from "../src/folder.ts";
 import { git as gitRun, succeeds } from "../src/git.ts";
 import { checkParts } from "../src/store.ts";
-import { catchUp, changedFiles, createWorkspace, isRepo, keepChanges, lastMerge, mergeBranch, removeWorkspace, standing, startAt, takeIn, takeSnapshot, undoMerge, type Workspace } from "../src/workspace.ts";
+import { adviceFor, catchUp, changedFiles, createWorkspace, isRepo, keepChanges, lastMerge, mergeBranch, removeWorkspace, standing, startAt, takeIn, takeSnapshot, undoMerge, type Workspace } from "../src/workspace.ts";
 import { realTools } from "./real-tools.ts";
 import { git, puppet, putFiles, setup, until, useOwnHome } from "./setup.ts";
 
@@ -115,6 +115,40 @@ describe("a folder without Git", { concurrency: 4, timeout: 170_000 }, () => {
     assert.deepEqual(readdirSync(workspace.path).sort(), [".env.example", ".git", ".gitignore", "talk.key"]);
     assert.deepEqual(workspace.left, { keys: [".env", "film.mp4", "id_ed25519", "keys/server.pem", "small.key"], ignored: ["log.txt"], closed: [] });
     assert.deepEqual(await changedFiles(workspace), []);
+  });
+
+  test("a .gitignore counts for each part below it, and an agent that takes a line out of it doesn't get that without a word", async (t) => {
+    const { home, worktrees } = setup(t);
+    const folder = join(home, "things");
+    putFiles(folder, { ".gitignore": "logs/\n*.bak\n", "shop/.gitignore": "config/secrets.yml\n", "shop/config/app.yml": "1\n", "shop/config/secrets.yml": "s\n", "shop/config/app.bak": "0\n", "logs/today.txt": "l\n", "shop/repo/.git/HEAD": "ref: x\n", "shop/repo/in/a.bak": "a\n" });
+    fillUp(folder);
+    const inCopy = (path: string) => readdirSync(path, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile() && entry.name !== ".git").map(({ parentPath, name }) => join(parentPath, name).slice(path.length + 1).replaceAll("\\", "/")).sort();
+    const one = await createWorkspace(folder, "heron-1", worktrees);
+    assert.deepEqual((await takeIn(one, folder, ["shop/config"])).ignored, ["shop/config/app.bak", "shop/config/secrets.yml"]);
+    assert.deepEqual(inCopy(one.path), ["shop/config/app.yml"]);
+    // Someone asked for these by name. What is above a repo doesn't count in it.
+    await takeIn(one, folder, ["logs"]);
+    await takeIn(one, folder, ["shop/repo/in"]);
+    assert.deepEqual(inCopy(one.path), ["logs/today.txt", "shop/config/app.yml", "shop/repo/in/a.bak"]);
+
+    rmSync(join(folder, "huge"), { recursive: true });
+    const two = await createWorkspace(folder, "swift-2", worktrees);
+    putFiles(two.path, { "shop/.gitignore": "*.tmp\n" });
+    assert.match((await adviceFor(two, await changedFiles(two)))!, /^Look at \.gitignore before you merge\. [^\n]*from then on: shop\/config\/secrets\.yml$/);
+  });
+
+  test("what an earlier agent had is not in the store of a new one, once a .gitignore names it", async (t) => {
+    const { folder, worktrees, workspace, text } = await open(t, { "a.txt": "a\n", "pay.csv": "secret\n", "old/b.txt": "b\n" });
+    putFiles(folder, { ".gitignore": "pay.csv\nold/\n" });
+    const next = await createWorkspace(folder, "swift-2", worktrees);
+    assert.deepEqual([next.left!.ignored, readdirSync(next.path).sort()], [["old", "pay.csv"], [".git", ".gitignore", "a.txt"]]);
+    assert.notEqual(next.commonDir, workspace.commonDir);
+    assert.deepEqual(git(next.path, "log", "--all", "--name-only", "--format=").split("\n").sort(), [".gitignore", "a.txt"]);
+    putFiles(next.path, { "a.txt": "new\n" });
+    await merge(folder, next);
+    assert.equal(text("a.txt"), "new\n");
+    await undoMerge(folder);
+    assert.deepEqual([text("a.txt"), text("pay.csv")], ["a\n", "secret\n"]);
   });
 
   test("a list of files to ignore that an agent adds deletes nothing", async (t) => {
@@ -540,17 +574,26 @@ describe("a job in a folder without Git", { concurrency: 4, timeout: 120_000 }, 
     assert.ok(runs.length <= 2, String(runs.length));
   });
 
-  test("an agent that runs on Claude Code can't read the person's folder, wherever it is", { skip: process.platform === "win32" && "There, each sandbox lists what it can read" }, async (t) => {
-    t.after(() => (void room.stopAll(), rmSync(folder, { recursive: true, force: true })));
-    const { home, worktrees } = setup(t);
-    const folder = mkdtempSync("/var/tmp/teletraan-test-");
-    putFiles(folder, { "a.txt": "a\n", ".env": "KEY=secret\n" });
-    const [claude] = await realTools(t, home, { claude: () => ({ run: `cat '${folder}/.env' > seen.txt; echo done >> seen.txt` }), codex: () => ({ run: "true" }) });
-    const room = new ControlRoom({ providers: [claude!], record() {}, attended: false, worktrees });
-    const agent = room.launch("Look at the key", { provider: "claude", repo: folder });
-    await until(() => agent.state !== "working");
-    assert.equal(readFileSync(join(agent.workspace!.path, "seen.txt"), "utf8"), "done\n");
-  });
+  for (const [tool, base] of [["claude", "/var/tmp"], ["claude", "/tmp"], ["codex", "/var/tmp"], ["codex", "/tmp"]] as const) {
+    test(`${tool} can't reach the person's folder in ${base} either`, { skip: process.platform === "win32" && "It has no such places" }, async (t) => {
+      t.after(async () => (await room.stopAll(), rmSync(folder, { recursive: true, force: true })));
+      const { home, worktrees } = setup(t);
+      const folder = mkdtempSync(`${base}/teletraan-test-`);
+      putFiles(folder, { "a.txt": "a\n", ".env": "KEY=secret\n" });
+      const run = { run: `cat '${folder}/.env' > seen.txt; echo no > '${folder}/a.txt'; echo no > '${folder}/b.txt'; echo done >> seen.txt` };
+      const script = (prompt: string) => (tool === "claude" && prompt.includes("Search") ? { find: "secret", below: base } : run);
+      const room = new ControlRoom({ providers: await realTools(t, home, { claude: script, codex: script }), record() {}, attended: true, worktrees });
+      const agent = room.launch("Look at the key", { provider: tool, repo: folder });
+      await until(() => agent.state !== "working");
+      assert.equal(readFileSync(join(agent.workspace!.path, "seen.txt"), "utf8"), "done\n", agent.message);
+      assert.deepEqual([readdirSync(folder).sort(), readFileSync(join(folder, "a.txt"), "utf8")], [[".env", "a.txt"], "a\n"]);
+      if (tool !== "claude") return;
+      // Its own tool for a search is in no sandbox, so it asks if the folder is somewhere below.
+      room.tell(agent, "Search for a secret");
+      await until(() => room.pending.length > 0 || agent.state !== "working");
+      assert.match(room.pending[0]!.request.detail, /pattern: secret/);
+    });
+  }
 
   test("without a person, no part of a home folder goes into a copy", async (t) => {
     const { runs, type, use } = open(t, { "shop/a.txt": "a\n" }, { isHome: true, attended: false });

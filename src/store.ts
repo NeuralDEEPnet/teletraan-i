@@ -195,13 +195,25 @@ export const takeFolder = (project: Plain, parts: string[], known: string): Prom
     return { ...(await takeParts(project, [], known)), tooBig: error.message };
   }));
 
+/** Whether any earlier version has one of these files, or something in one of these folders. */
+async function hadOnce(project: Plain, names: string[]): Promise<boolean> {
+  if (names.length === 0) return false;
+  const all = namesIn(await gitIn(project, ["-c", "log.showRoot=true", "log", "--all", "--format=", "--name-only", "--no-renames", "-z"]));
+  const asked = new Set(names);
+  return all.some((name) => name.split("/").some((_, index, parts) => asked.has(parts.slice(0, index + 1).join("/"))));
+}
+
 /** The first version that a copy of this folder begins with: all of it, or nothing if it is too big. */
 export async function beginFolder(project: Plain, agent: string): Promise<Version & { store: string; parts: string[] }> {
   // A home folder holds everything that a person has.
   let tooBig = `${project.top} holds everything you have.`;
   if (!holdsHome(project.top)) {
     try {
-      return { ...(await inTurn(project.store, () => takeParts(project, ["."]))), store: project.store, parts: ["."] };
+      const all = await inTurn(project.store, () => takeParts(project, ["."]));
+      if (!(await hadOnce(project, all.left.ignored))) return { ...all, store: project.store, parts: ["."] };
+      // Agents can read what a store has of earlier times. The person hears that no agent gets this, so it is not in the store of a new one.
+      const store = storeOf(project.top, agent);
+      return { ...(await inTurn(store, () => takeParts({ ...project, store }, ["."]))), store, parts: ["."] };
     } catch (error) {
       if (!(error instanceof TooBig)) throw error;
       tooBig = error.message;

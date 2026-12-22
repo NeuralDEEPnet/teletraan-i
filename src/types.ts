@@ -71,6 +71,8 @@ export interface RunOptions {
   cwd: string;
   /** The person's own folder, which the copy was made of. Closed, also where it is outside of their home folder. */
   origin?: string;
+  /** What stays out of the copy, such as files with keys. The person was told that no agent gets it, so it is closed also where programs are. */
+  kept?: string[];
   /** Paths outside the copy that its commands may read, but never change. */
   readOnly: string[];
   tools?: HostTool[];

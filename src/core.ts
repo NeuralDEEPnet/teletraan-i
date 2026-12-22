@@ -1,9 +1,11 @@
 import { randomBytes } from "node:crypto";
-import { relative, resolve } from "node:path";
+import { existsSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
 import { commandsIn, forAgent, forCoordinator, handOver, report, short, type Line, type Place, type Report } from "./briefing.ts";
 import { shelfTools, teamTools, type Shelf, type Team } from "./coordinator.ts";
-import { findName, namesOf, type LeftOut } from "./folder.ts";
+import { findName, namesOf, nothingLeft, type LeftOut } from "./folder.ts";
 import { openGate, type Gate } from "./gate.ts";
+import { isInside, programsAround } from "./reach.ts";
 import { risks, type Risk } from "./risk.ts";
 import { checkParts } from "./store.ts";
 import { ask, type AgentEvent, type AgentRun, type Answer, type ApprovalRequest, type Outcome, type Packages, type Provider, type Readiness, type RunOptions, type UsedUp } from "./types.ts";
@@ -443,6 +445,7 @@ export class ControlRoom {
         // Nothing may wait from here to the start, or a stop or a message in between would get lost.
         if (job.stopping) break;
         const isKnown = agent.sessionId || job.talk.length <= job.inbox.length + 1;
+        const { left = nothingLeft } = agent.workspace!;
         const messages = [...(agent.sessionId ? [] : [agent.task]), ...job.inbox.splice(0)];
         // It reads everything that arrived until now.
         job.again = false;
@@ -452,6 +455,7 @@ export class ControlRoom {
           ...role,
           cwd: path,
           origin,
+          kept: [...left.keys, ...left.ignored].map((name) => join(origin, name)),
           readOnly: [commonDir],
           packages,
           model: agent.model,
@@ -494,7 +498,13 @@ export class ControlRoom {
     }
     job.catchUp = false;
     if (!isNew && !moved) return [];
-    if (isNew && parts?.length === 0) this.#record(job, { type: "notice", text: `${agent.repo} is too big to copy. ${agent.name} sees only names in there, and asks you for the parts that the work needs.` });
+    if (isNew && parts?.length === 0) {
+      const { system, tools } = programsAround(process.env, {});
+      const inThere = [...system, ...tools].filter((place) => (place === resolve(agent.repo) || isInside(resolve(agent.repo), place)) && existsSync(place));
+      const readable = inThere.filter((place) => !inThere.some((other) => isInside(other, place)));
+      const also = readable.length > 0 ? ` Its commands can also read where programs are: ${short(readable)}` : "";
+      this.#record(job, { type: "notice", text: `${agent.repo} is too big to copy. ${agent.name} sees only names in there, and asks you for the parts that the work needs.${also}` });
+    }
     if (isNew && left) this.#leftOut(job, left);
     const missing = await countUncommitted(agent.repo).catch(() => 0);
     if (missing > 0) this.#record(job, { type: "notice", text: `${missing === 1 ? "1 file" : `${missing} files`} in your own checkout changed since your last commit. ${agent.name} works from that commit and doesn't see this.` });

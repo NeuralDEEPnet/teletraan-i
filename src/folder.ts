@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { lstat, readdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { asNames, git, GitError, namesIn, noPrograms, succeeds } from "./git.ts";
 import { homeOf, isInside, realTarget } from "./reach.ts";
 
@@ -182,20 +182,47 @@ async function onlyWanted(store: string, repos: string[]): Promise<string[]> {
   return repos.filter((repo) => !isOut(repo));
 }
 
-/** The files in a folder and in the repos inside it, without what the .gitignore files there leave out. */
-export async function filesIn({ top, store }: Plain, root = top, limit = Infinity): Promise<{ files: string[]; repos: string[]; closed: string[] }> {
-  const { repos: all, closed } = await reposIn(root, limit);
-  const repos = await onlyWanted(store, all);
-  // Git takes a repo inside another folder for one thing, and doesn't look into it. None of its own settings count here.
-  const found = await forAll(repos, 8, async (repo) =>
-    namesIn(await gitIn({ top: repo, store }, [...rules, "ls-files", "-z", "--others", "--exclude-standard"], nothingKnown(store))).filter((name) => !name.endsWith("/")).map((name) => join(repo, name)));
-  return { files: [...new Set(found.flat().map((path) => nameIn(top, path)))].filter((name) => !isOurs(name)), repos, closed: closed.map((path) => nameIn(top, path)) };
+/**
+ * The folder whose .gitignore files count for this part: the repo that it is in, or the top. If one of them names the
+ * part itself, it is there because someone asked for it by name. Then only the rules below that count.
+ */
+async function ruledFrom({ top, store }: Plain, part: string): Promise<string> {
+  let from = part;
+  for (let around = dirname(part); from !== top && (around === top || isInside(top, around)); around = dirname(around)) {
+    if (await succeeds(lstat(join(from, ".git")))) break;
+    const isNamed = await succeeds(gitIn({ top: around, store }, [...rules, "check-ignore", "--quiet", "--no-index", "--", nameIn(around, part)], nothingKnown(store)));
+    if (isNamed) break;
+    from = around;
+  }
+  return from;
 }
 
-/** What the .gitignore files in these repos leave out. */
-export async function ignoredIn({ top, store }: Plain, repos: string[]): Promise<string[]> {
-  const found = await forAll(repos, 8, async (repo) =>
-    namesIn(await gitIn({ top: repo, store }, ["ls-files", "-z", "--others", "--ignored", "--exclude-per-directory=.gitignore", "--directory"], nothingKnown(store))).map((name) => nameIn(top, join(repo, name))));
+/** A folder whose .gitignore files count, and the part of it that this is about. */
+interface Ruled {
+  from: string;
+  part: string;
+}
+const only = ({ from, part }: Ruled) => (part === from ? [] : ["--", `:(literal)${nameIn(from, part)}`]);
+
+/** The files in a folder and in the repos inside it, without what the .gitignore files there leave out. */
+export async function filesIn({ top, store }: Plain, root = top, limit = Infinity): Promise<{ files: string[]; ruled: Ruled[]; closed: string[] }> {
+  const { repos: [, ...inside], closed } = await reposIn(root, limit);
+  const from = await ruledFrom({ top, store }, root);
+  const [, ...repos] = await onlyWanted(store, [from, ...inside]);
+  const ruled = [{ from, part: root }, ...repos.map((repo) => ({ from: repo, part: repo }))];
+  // Git takes a repo inside another folder for one thing, and doesn't look into it. None of its own settings count here.
+  const found = await forAll(ruled, 8, async (one) =>
+    namesIn(await gitIn({ top: one.from, store }, [...rules, "ls-files", "-z", "--others", "--exclude-standard", ...only(one)], nothingKnown(store))).filter((name) => !name.endsWith("/")).map((name) => join(one.from, name)));
+  return { files: [...new Set(found.flat().map((path) => nameIn(top, path)))].filter((name) => !isOurs(name)), ruled, closed: closed.map((path) => nameIn(top, path)) };
+}
+
+/** What the .gitignore files leave out there. */
+export async function ignoredIn({ top, store }: Plain, ruled: Ruled[]): Promise<string[]> {
+  const found = await forAll(ruled, 8, async (one) =>
+    namesIn(await gitIn({ top: one.from, store }, ["ls-files", "-z", "--others", "--ignored", "--exclude-per-directory=.gitignore", "--directory", ...only(one)], nothingKnown(store))).map((name) => resolve(one.from, name))
+      // A repo in there has rules of its own.
+      .filter((path) => !ruled.some(({ from }) => isInside(one.from, from) && (path === from || isInside(from, path) || isInside(path, from))))
+      .map((path) => nameIn(top, path)));
   return found.flat().filter((name) => !isNoPart(name) && !clutter.includes(basename(name))).sort();
 }
 
@@ -221,7 +248,8 @@ export interface Listing {
   sealed: string[];
 }
 
-const letters = (name: string) => name.normalize("NFC").toLowerCase();
+/** A name as a system sees it that doesn't care for capitals. */
+export const letters = (name: string): string => name.normalize("NFC").toLowerCase();
 /** Finds the name of the same file in other letters, such as after a change of capitals. Most Windows computers and Macs give a file for either. */
 export function otherLetters(top: string, names: Iterable<string>): (name: string) => Promise<string | undefined> {
   const all = new Map([...names].map((name) => [letters(name), name]));
@@ -241,8 +269,8 @@ export async function listParts(project: Plain, parts: string[], had: string[] =
     // The folder itself can be a link.
     const isFolder = place === resolve(top) || (await lstat(place).catch(() => undefined))?.isDirectory();
     if (!isFolder) return { files: [nameIn(top, place)], ignored: [], closed: [] };
-    const { files, repos, closed } = await filesIn(project, place, most.entries);
-    return { files, closed, ignored: await ignoredIn(project, repos) };
+    const { files, ruled, closed } = await filesIn(project, place, most.entries);
+    return { files, closed, ignored: await ignoredIn(project, ruled) };
   }));
   const listed = found.flatMap(({ files }) => files);
   const newNameOf = otherLetters(top, listed);

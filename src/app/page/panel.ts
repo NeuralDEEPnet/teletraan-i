@@ -228,7 +228,7 @@ function limitsTab(agent: AgentView): ComponentChild {
     h("h4", null, "It must ask you before it"),
     h("ul", null, asksFirst && h("li", null, "Runs any command"), h("li", null, downloads ? "Uses the network for anything else" : "Uses the network"), agent.seesNames && h("li", null, "Gets a copy of something in your folder"), h("li", null, "Does anything outside its copy")),
     h("h4", null, "It can’t"),
-    h("ul", null, h("li", null, view.desk?.project.isPlain ? "Change your own files" : "Change your own files or your Git branches"), !asksFirst && h("li", null, agent.seesNames ? "Read the rest of your files" : "Look into the rest of your home folder"), h("li", null, "See the keys of other services")),
+    h("ul", null, h("li", null, view.desk?.project.isPlain ? "Change your own files" : "Change your own files or your Git branches"), !asksFirst && h("li", null, agent.seesNames ? "Read the rest of your files, apart from places where programs are" : "Look into the rest of your home folder"), h("li", null, "See the keys of other services")),
     h("h4", null, "Sign-in"),
     h("p", null, `It uses your own ${toolName(agent.provider)}${tool?.detail ? ` (${tool.detail})` : ""}. Teletraan I never sees the password.`));
 }

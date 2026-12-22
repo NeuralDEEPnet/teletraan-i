@@ -1,8 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { cp, lstat, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { userInfo } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { bringInto, inTheWay } from "./bring.ts";
+import { basename, dirname, join, resolve } from "node:path";
+import { short } from "./briefing.ts";
+import { bringInto, inTheWay, misplaced, type Rights } from "./bring.ts";
 import { addLeft, filesIn, forAll, gitIn, ignoredIn, isOfAgent, nothingLeft, otherLetters, plainNameOf, projectAt, storesOf, type LeftOut, type Plain, type Project } from "./folder.ts";
 import type { Gate } from "./gate.ts";
 import { asNames, git, GitError, namesIn, noPrograms, succeeds } from "./git.ts";
@@ -95,7 +96,7 @@ const copyIn = ({ path, gitDir }: Workspace): Plain => ({ top: path, store: gitD
 export async function ignoredBy(workspace: Workspace): Promise<string[]> {
   if (!workspace.parts) return [];
   const copy = copyIn(workspace);
-  return ignoredIn(copy, (await filesIn(copy)).repos);
+  return ignoredIn(copy, (await filesIn(copy)).ruled);
 }
 
 /** Lets Git see the copy as it is now, and leaves the copy's own index alone. */
@@ -139,6 +140,25 @@ export function adviceOn(files: string[]): string | undefined {
     return found.length > 0 ? `Look at ${new Intl.ListFormat("en").format(shown)} before you merge. ${why}` : [];
   });
   return advice.join("\n") || undefined;
+}
+
+/** What agents would get from now on if this work comes in, because it changes a .gitignore that named it until now. */
+async function freedBy(workspace: Workspace, files: string[]): Promise<string[]> {
+  const ignored = workspace.left?.ignored ?? [];
+  if (ignored.length === 0 || !files.some((file) => basename(file) === ".gitignore")) return [];
+  // They are not in the copy, so Git can't see which of them are folders. A name with something in it is one.
+  const asked = new Map(ignored.map((name) => [`${name}/x`, name]));
+  const { path, gitDir } = workspace;
+  const said = await git(["-C", path, "--git-dir", gitDir, "--work-tree", path, ...noPrograms, "-c", "core.excludesFile=", "check-ignore", "-z", "--no-index", "--stdin"], {}, asNames([...asked.keys()])).catch((error) => (error instanceof GitError ? error.said : ""));
+  for (const name of namesIn(said)) asked.delete(name);
+  return [...asked.values()];
+}
+
+/** What to look at before the person merges these changes of an agent. */
+export async function adviceFor(workspace: Workspace, files: string[]): Promise<string | undefined> {
+  const freed = await freedBy(workspace, files);
+  const more = freed.length > 0 && `Look at .gitignore before you merge. It doesn't name this any more, so agents get it from then on: ${short(freed)}`;
+  return [adviceOn(files), more].filter(Boolean).join("\n") || undefined;
 }
 
 /** How many lines changed in each file. Git doesn't count them in a file that isn't text. */
@@ -268,12 +288,14 @@ async function signedBy(run: (...args: string[]) => Promise<string>): Promise<No
   return { GIT_AUTHOR_NAME: username, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: username, GIT_COMMITTER_EMAIL: email };
 }
 
-/** Files that a .gitignore names, and that a commit would write over. Git does that as if they could always be made again. */
-async function ignoredFilesIn(top: string, commit: string): Promise<string[]> {
+/** Says no to a commit that Git would merge, although something would be lost or end up in the wrong place. */
+async function check(top: string, commit: string): Promise<void> {
   const inRepo = (...args: string[]) => git(["-C", top, ...noPrograms, ...args]);
   const base = (await inRepo("merge-base", "HEAD", commit)).trim();
   const named = async (state: string) => namesIn(await inRepo("diff", "--name-only", "--no-renames", "-z", `--diff-filter=${state}`, base, commit));
   const [comes, goes] = [await named("A"), new Set(await named("D"))];
+  const wrong = await misplaced(top, comes);
+  if (wrong.length > 0) throw new Error(`Nothing was merged, because the work has files in a place that is for Teletraan I or for Git, or that leads somewhere else: ${short(wrong)}.`);
   const found = await forAll(comes, 16, async (name) => {
     const inWay = await inTheWay(top, name, goes);
     const about = inWay.length === 0 ? await lstat(join(top, name)).catch(() => undefined) : undefined;
@@ -281,8 +303,9 @@ async function ignoredFilesIn(top: string, commit: string): Promise<string[]> {
     const [there, then] = await Promise.all([inRepo("hash-object", "--", name), inRepo("rev-parse", `${commit}:${name}`)]);
     return there === then ? [] : [name];
   });
-  // For all others, it says itself that they are in the way.
-  return namesIn(await git(["-C", top, ...noPrograms, "check-ignore", "-z", "--stdin"], {}, asNames(found.flat())).catch((error) => (error instanceof GitError ? error.said : "")));
+  // Git writes over files that a .gitignore names, as if they could always be made again. For all others, it says itself that they are in the way.
+  const ignored = namesIn(await git(["-C", top, ...noPrograms, "check-ignore", "-z", "--stdin"], {}, asNames(found.flat())).catch((error) => (error instanceof GitError ? error.said : "")));
+  if (ignored.length > 0) throw new Error(`Nothing was merged, because you already have files there that Git ignores, and no agent saw them: ${ignored.join(", ")}`);
 }
 
 /** Merges a commit into the branch that the person is on. If that doesn't work, everything stays as it was. */
@@ -291,8 +314,7 @@ async function mergeInto(top: string, commit: string): Promise<void> {
   const inRepo = (...args: string[]) => git(["-C", top, ...noPrograms, ...args]);
   const isMerging = () => succeeds(inRepo("rev-parse", "--quiet", "--verify", "MERGE_HEAD"));
   if (await isMerging()) throw new Error("You are in the middle of a merge already. Finish that one first.");
-  const ignored = await ignoredFilesIn(top, commit);
-  if (ignored.length > 0) throw new Error(`Nothing was merged, because you already have files there that Git ignores, and no agent saw them: ${ignored.join(", ")}`);
+  await check(top, commit);
   try {
     await git(["-C", top, ...noPrograms, "merge", "--quiet", "--no-edit", commit], await signedBy(inRepo));
   } catch (error) {
@@ -316,6 +338,8 @@ interface Merge {
   at?: number;
   /** What took it back, if something did. */
   undone?: string;
+  /** Who could read what this took away, for when it comes back. */
+  rights?: Rights;
 }
 const mergesFile = (commonDir: string) => join(commonDir, "teletraan", "merges.json");
 /** The last merges into a folder with this Git data, oldest first. */
@@ -333,10 +357,10 @@ const takenBackOf = ({ branch }: Workspace, merges: Merge[]): Merge[] => {
 };
 
 /** Brings a commit into what the person has. Returns nothing if that already held all of it. */
-async function bring({ top, store }: Project, commit: string): Promise<Pick<Merge, "before" | "after"> | undefined> {
+async function bring({ top, store }: Project, commit: string, known?: Rights): Promise<Pick<Merge, "before" | "after" | "rights"> | undefined> {
   if (store) {
-    const { before, after, files } = await bringInto({ top, store }, commit);
-    return files.length > 0 ? { before, after } : undefined;
+    const { before, after, files, rights } = await bringInto({ top, store }, commit, known);
+    return files.length > 0 ? { before, after, rights } : undefined;
   }
   const before = await headOf(top);
   await mergeInto(top, commit);
@@ -390,7 +414,7 @@ export const undoMerge = (repo: string): Promise<string> =>
     if (!last) throw new Error("Nothing that Teletraan I merged here is left to take back.");
     const { merge, project, commonDir } = last;
     const undone = await turn(project, merge.after, merge.before, `Undo: ${merge.title}`);
-    await bring(project, undone);
+    await bring(project, undone, merge.rights);
     await noteMerges(commonDir, (merges) => merges.map((other) => (other.after === merge.after ? { ...other, undone } : other)));
     return merge.title;
   });

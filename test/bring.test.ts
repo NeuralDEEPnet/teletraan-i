@@ -51,6 +51,40 @@ describe("work that goes into a plain folder", { concurrency: 4, timeout: 170_00
     assert.deepEqual(all(), files);
   });
 
+  test("what moves stays as private as it was, and gets its rights back when that is taken back", { skip: isWindows && "Windows has no such rights" }, async (t) => {
+    const { folder, text, workspace } = await open(t, { "private/pay.txt": "1\n", "private/scans/a.txt": "a\n", "diary.txt": "d\n", "old.txt": "o\n", "shared/b.txt": "b\n" });
+    const rights = (...names: string[]) => names.map((name) => (statSync(join(folder, name)).mode & 0o777).toString(8)).join(" ");
+    for (const [name, mode] of [["private", 0o700], ["private/pay.txt", 0o600], ["private/scans", 0o755], ["private/scans/a.txt", 0o644], ["diary.txt", 0o600], ["old.txt", 0o640], ["shared", 0o755], ["shared/b.txt", 0o644]] as const) chmodSync(join(folder, name), mode);
+    const before = () => rights("private", "private/pay.txt", "private/scans", "private/scans/a.txt", "diary.txt", "old.txt", "shared", "shared/b.txt");
+    const first = before();
+    mkdirSync(join(workspace.path, "2024"));
+    renameSync(join(workspace.path, "private"), join(workspace.path, "2024/private"));
+    renameSync(join(workspace.path, "2024/private/scans/a.txt"), join(workspace.path, "shared/a.txt"));
+    renameSync(join(workspace.path, "diary.txt"), join(workspace.path, "2024/diary.txt"));
+    rmSync(join(workspace.path, "old.txt"));
+    const lock = join(workspace.commonDir, "refs/heads/folder.lock");
+    writeFileSync(lock, "");
+    await assert.rejects(merge(folder, workspace), /Nothing was changed/);
+    assert.equal(before(), first, "also if it doesn't work out");
+    rmSync(lock);
+    await merge(folder, workspace);
+    // The scan is in an open folder now, so it has to be closed itself.
+    assert.equal(rights("2024/private", "2024/private/pay.txt", "2024/diary.txt", "shared", "shared/a.txt"), "700 600 600 755 600");
+    await undoMerge(folder);
+    assert.deepEqual([before(), text("old.txt")], [first.replace(/^(700 600 755) 644/, "$1 600"), "o\n"]);
+  });
+
+  test("a name that the system has for another place gets nothing in", { skip: !isWindows && "Only Windows gives short names" }, async (t) => {
+    const { folder, workspace } = await open(t, { "a.txt": "a\n", "a long name/b.txt": "b\n" });
+    putFiles(workspace.path, { "ALONGN~1/c.txt": "c\n" });
+    const isShort = existsSync(join(folder, "ALONGN~1"));
+    const said = await merge(folder, workspace).then(() => "", ({ message }) => message);
+    // An administrator can have switched them off for a drive.
+    assert.match(said, isShort ? /or that leads somewhere else: ALONGN~1\/c\.txt\./ : /^$/);
+    assert.equal(existsSync(join(folder, "a long name/c.txt")), false);
+    if (process.env.CI) assert.ok(isShort, "GitHub's computers have them");
+  });
+
   test("a file that is open elsewhere, or a folder that is closed, keeps all of it out", { skip: isRoot && "Nothing is closed to an administrator" }, async (t) => {
     const files = { "a.txt": "a\n", "b/c.txt": "c\n", "gone.txt": "gone\n" };
     const { folder, all, workspace } = await open(t, files);
@@ -199,7 +233,7 @@ describe("work that goes into a plain folder", { concurrency: 4, timeout: 170_00
     // As if an agent had found another way to commit it.
     git(workspace.path, "add", "-f", ".teletraan/folders/x");
     git(workspace.path, "-c", "user.name=x", "-c", "user.email=x", "-c", "commit.gpgSign=false", "commit", "-q", "-m", "x");
-    await assert.rejects(mergeBranch(folder, workspace), /in a place that is for Teletraan I or for Git: \.teletraan\/folders\/x/);
+    await assert.rejects(mergeBranch(folder, workspace), /in a place that is for Teletraan I or for Git, or that leads somewhere else: \.teletraan\/folders\/x/);
     assert.deepEqual(readdirSync(folder), ["a.txt"]);
 
     // Certain files make a repo of a folder, without a .git.

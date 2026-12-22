@@ -72,12 +72,12 @@ export function showPath(path: string): string {
 const goAround = (folder: string): string[] =>
   existsSync(join(folder, process.platform === "win32" ? "go.exe" : "go")) && existsSync(join(folder, "../src/runtime")) ? [join(folder, "..")] : [];
 
-/** This folder, or all that is in it without these places if some of them are in there. */
-export function without(closed: string[], folder: string): string[] {
+/** This folder, or all that is in it without these places if some of them are in there. Codex's sandbox can't take the links in such a list. */
+export function without(closed: string[], folder: string, withLinks = true): string[] {
   if (closed.some((place) => relative(place, folder) === "")) return [];
   if (!closed.some((place) => isInside(folder, place))) return [folder];
   try {
-    return readdirSync(folder).flatMap((name) => without(closed, join(folder, name)));
+    return readdirSync(folder, { withFileTypes: true }).flatMap((entry) => (withLinks || !entry.isSymbolicLink() ? without(closed, join(folder, entry.name), withLinks) : []));
   } catch {
     // The person can't read it either.
     return [];
@@ -97,6 +97,26 @@ export function toolFolders(env: NodeJS.ProcessEnv): string[] {
   // Never the home folder itself, or a folder that holds it.
   return [...new Set(paths.map((path) => resolve(path)))].filter((path) => !homes.some((home) => path === home || isInside(path, home)) && existsSync(path))
     .flatMap((path) => without(closed, path));
+}
+
+/** Where programs are, and so what commands may read: the system's folders and the person's tools. */
+export interface Programs {
+  system: string[];
+  tools: string[];
+}
+/** Codex opens these by itself, whatever we say. */
+const always = ["/usr", "/etc", "/private/etc"];
+export const isAlwaysOpen = (place: string): boolean => always.some((folder) => isInside(folder, realTarget(place)));
+
+/**
+ * The same, without the person's own project if that is somewhere in there, and without what they were told that no
+ * agent gets. A project that is such a folder itself, or holds one, stays open: programs need it.
+ */
+export function programsAround(env: NodeJS.ProcessEnv, { origin, kept = [] }: { origin?: string; kept?: string[] }): Programs {
+  const eitherWay = (paths: string[]) => paths.flatMap((path) => [path, realTarget(path)]);
+  const [project, files] = [eitherWay(origin ? [origin] : []), eitherWay(kept)];
+  const open = (folders: string[]) => folders.flatMap((folder) => (always.includes(folder) ? [folder] : without([...project.filter((place) => isInside(folder, place)), ...files], folder, false)));
+  return { system: open(systemFolders(env)), tools: open(toolFolders(env)) };
 }
 
 /** Every package.json above a folder. Node looks there for how to read a program, and newer versions stop at one that is closed. */
