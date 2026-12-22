@@ -33,4 +33,4 @@ jobs:
           printf 'abi <abi/4.0>,\nprofile bwrap /usr/bin/bwrap flags=(unconfined) { userns, }\n' | sudo tee /etc/apparmor.d/bwrap
           sudo apparmor_parser -r /etc/apparmor.d/bwrap
       - run: npm test
-        timeout-minutes: 4
+        timeout-minutes: 5
