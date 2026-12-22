@@ -5,5 +5,6 @@ New-Item $env:TEMP -ItemType Directory -Force | Out-Null
 whoami; whoami /groups | findstr Label; whoami /priv | findstr Se
 cmd /c mklink /D "$env:TEMP\link" C:\work
 powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Content C:\work\windows-sandbox.ps1 -Raw | Invoke-Expression"
-node C:\work\probe\direct.ts
-node C:\work\probe\stores.ts @args
+node --version
+$env:TOOL = $args[0]
+node C:\work\probe\stores.ts @($args | Select-Object -Skip 1)

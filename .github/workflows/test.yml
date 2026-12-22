@@ -3,28 +3,31 @@ on: push
 permissions:
   contents: read
 jobs:
-  win11:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { as: runner, tool: claude, what: links }
+  person:
+    strategy: { fail-fast: false, matrix: { tool: [claude, codex] } }
     runs-on: windows-11-arm
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
-      - uses: actions/setup-node@v4
-        with: { node-version: 22 }
       - run: npm ci && npm install --global @anthropic-ai/claude-code@2.1.354 pnpm@10
         shell: bash
-      - if: matrix.as == 'runner'
+      - run: ./probe/person.ps1 "${{ matrix.tool }} links workspaces yws pws npm"
+        shell: powershell
+  tests:
+    strategy: { fail-fast: false, matrix: { os: [windows-11-arm, macos-latest], node: [24, 26] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: "${{ matrix.node }}" }
+      - run: npm ci && npm install --global @anthropic-ai/claude-code@2.1.354 pnpm@10
+        shell: bash
+      - if: runner.os == 'Windows'
         run: Get-Content windows-sandbox.ps1 -Raw | Invoke-Expression
         shell: powershell
-      - if: matrix.as == 'runner'
-        run: node probe/pnpmwait.ts
-        env: { TOOL: "${{ matrix.tool }}" }
-      - if: matrix.as == 'person'
-        run: ./probe/person.ps1 "${{ matrix.what }}"
-        shell: powershell
-        env: { TOOL: "${{ matrix.tool }}" }
+      - run: "node --test --test-reporter=tap test/providers.test.ts test/reach.test.ts test/gate.test.ts test/tunnel.test.ts test/workspace.test.ts > out.txt 2>&1; grep -E '^ *(not )?ok|^# (pass|fail)|^ *error:' out.txt | cut -c1-220; grep -A 12 -E '^ *not ok' out.txt | cut -c1-300 | head -80"
+        shell: bash
+        env: { HELD: "yes" }
