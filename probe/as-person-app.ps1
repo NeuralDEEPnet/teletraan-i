@@ -1,9 +1,9 @@
 # Installs Teletraan I as an ordinary person does, and lets agents work in the app.
-$h = "C:\Users\person"
-$env:USERPROFILE = $h; $env:HOMEDRIVE = "C:"; $env:HOMEPATH = "\Users\person"; $env:USERNAME = "person"
+$h = [Environment]::GetFolderPath("UserProfile")
+$env:USERPROFILE = $h; $env:HOMEDRIVE = "C:"; $env:HOMEPATH = $h.Substring(2); $env:USERNAME = [Environment]::UserName
 $env:APPDATA = "$h\AppData\Roaming"; $env:LOCALAPPDATA = "$h\AppData\Local"; $env:TEMP = $env:TMP = "$h\AppData\Local\Temp"
 New-Item $env:TEMP -ItemType Directory -Force | Out-Null
-$env:TOOL = $args[0]; $env:TELETRAAN_FROM = "C:\work\program.tar.gz"
+$env:TOOL = $args[0]; $env:LONG = "1"; $env:TELETRAAN_FROM = "C:\work\program.tar.gz"
 # Windows itself lets nobody run scripts, unless they change that.
 Remove-Item Env:PSExecutionPolicyPreference -ErrorAction SilentlyContinue
 "policy: $(powershell -NoProfile -Command Get-ExecutionPolicy), pwsh: $(pwsh -NoProfile -Command Get-ExecutionPolicy)"

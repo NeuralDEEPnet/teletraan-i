@@ -1,5 +1,5 @@
-$h = "C:\Users\person"
-$env:USERPROFILE = $h; $env:HOMEDRIVE = "C:"; $env:HOMEPATH = "\Users\person"; $env:USERNAME = "person"
+$h = [Environment]::GetFolderPath("UserProfile")
+$env:USERPROFILE = $h; $env:HOMEDRIVE = "C:"; $env:HOMEPATH = $h.Substring(2); $env:USERNAME = [Environment]::UserName
 $env:APPDATA = "$h\AppData\Roaming"; $env:LOCALAPPDATA = "$h\AppData\Local"; $env:TEMP = $env:TMP = "$h\AppData\Local\Temp"
 New-Item $env:TEMP -ItemType Directory -Force | Out-Null
 whoami; whoami /groups | findstr Label; whoami /priv | findstr Se

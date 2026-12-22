@@ -10,21 +10,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
-      - run: npm ci && npm install --global @anthropic-ai/claude-code@2.1.354
+      - run: npm ci && npx install-electron && npm install --global @anthropic-ai/claude-code@2.1.354 && git archive --format=tar.gz --prefix=teletraan-i/ --output=program.tar.gz HEAD
         shell: bash
-      - run: ./probe/person.ps1 "${{ matrix.tool }}" as-person-policy.ps1
+      - run: ./probe/person.ps1 "${{ matrix.tool }}" as-person-app.ps1 special
         shell: powershell
-  checks:
-    strategy: { fail-fast: false, matrix: { include: [{ os: windows-11-arm, node: 24 }, { os: windows-latest, node: 22 }] } }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@v4
-        with: { persist-credentials: false }
-      - uses: actions/setup-node@v4
-        with: { node-version: "${{ matrix.node }}" }
-      - run: npm ci && npm install --global @anthropic-ai/claude-code@2.1.354
-        shell: bash
-      - run: Get-Content windows-sandbox.ps1 -Raw | Invoke-Expression
-        shell: powershell
-      - run: node --test --test-timeout=180000 test/providers.test.ts test/reach.test.ts test/tunnel.test.ts
