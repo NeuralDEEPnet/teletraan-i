@@ -30,7 +30,7 @@ export class Autopilot {
   /** Tools with nothing left in the person's plan, and until when, in milliseconds. */
   readonly #empty = new Map<string, number>();
   #clock?: NodeJS.Timeout;
-  readonly #waiting = new Set<NodeJS.Timeout>();
+  readonly #waiting = new Map<number, { timer: NodeJS.Timeout; until: number }>();
 
   constructor(room: ControlRoom, options: AutopilotOptions = {}) {
     this.#room = room;
@@ -52,12 +52,15 @@ export class Autopilot {
     this.isOn = false;
     this.left = 0;
     this.#cancel();
-    this.#waiting.forEach(clearTimeout);
+    this.#waiting.forEach(({ timer }) => clearTimeout(timer));
     this.#waiting.clear();
     const lead = this.#room.coordinator;
     if (why && lead) this.#room.notice(lead, `Autopilot is off. ${why}`);
     this.#options.onChange?.();
   }
+
+  /** Until when a request waits for the person, in milliseconds. Without autopilot, it waits for ever. */
+  patience = (number: number): number | undefined => this.#waiting.get(number)?.until;
 
   /** Has to hear everything that happens in the room. */
   hear(entry: Entry): void {
@@ -71,11 +74,12 @@ export class Autopilot {
 
   #wait(number: number): void {
     const reason = "The person is away. Go on without this if you can, and say in your report what you left for them.";
+    const time = (this.#options.patience ?? 5) * 60_000;
     const timer = setTimeout(() => {
-      this.#waiting.delete(timer);
+      this.#waiting.delete(number);
       this.#room.answer(number, { allow: false, reason });
-    }, (this.#options.patience ?? 5) * 60_000);
-    this.#waiting.add(timer);
+    }, time);
+    this.#waiting.set(number, { timer, until: Date.now() + time });
   }
 
   #cancel(): void {

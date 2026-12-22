@@ -1,18 +1,18 @@
 import { h, type ComponentChild } from "preact";
 import type { Entry } from "../../core.ts";
 import type { AgentView, ChangeView, RequestView } from "../view.ts";
-import { firstLine, icon, iconFor, pill, written } from "./parts.ts";
-import { agents, call, change, coordinator, isAnyReady, listed, needy, plural, requestsOf, run, selected, toolName, trailOf, ui, view } from "./state.ts";
+import { nextList } from "./next.ts";
+import { firstLine, icon, pill, written } from "./parts.ts";
+import { agents, call, change, coordinator, isAnyReady, listed, plural, requestsOf, run, selected, settling, toolName, trailOf, ui, view } from "./state.ts";
 import { toolList } from "./tools.ts";
 
 // The panel on the right: one agent, or the coordinator. What it said and did, its changes, and what it asks.
 
+const time = (at: string | Date) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 const nameOf = (id: string) => agents().find((agent) => agent.id === id)?.name ?? "It";
 
 // ---------- Requests ----------
 
-/** How long a request must have been on screen before a key or a click can approve it. Protects against one that appears under the finger. */
-const settling = 700;
 const isSettled = ({ number }: RequestView) => Date.now() - (ui.seen.get(number) ?? Infinity) >= settling;
 const isArmed = ({ number }: RequestView) => ui.armed?.number === number;
 
@@ -62,7 +62,7 @@ const wants: Record<string, string> = { "command": "wants to run a command outsi
 const lookAlikes = /([\p{Script=Cyrillic}\p{Script=Greek}]+)/u;
 
 function requestCard(request: RequestView, more: number): ComponentChild {
-  const { number, agent, action, detail, reason, risks } = request;
+  const { number, agent, action, detail, reason, risks, until } = request;
   const canApprove = isSettled(request);
   return h("section", { class: "ask", key: number, "aria-labelledby": "asks" },
     risks.length > 0 && h("p", { class: "risks" }, risks.map((risk) => h("span", null, icon(risk), risk[0]!.toUpperCase() + risk.slice(1)))),
@@ -71,6 +71,7 @@ function requestCard(request: RequestView, more: number): ComponentChild {
     h("i", { "data-end": number, ref: watch }),
     reason && h("p", null, h("b", null, "It says: "), reason),
     risks.length > 0 && h("p", null, "Look twice. To approve this, you press twice."),
+    until && h("p", null, `Autopilot refuses this at ${time(new Date(until))} and goes on, unless you answer before.`),
     h("div", { class: "actions" },
       h("button", { class: `go ${isArmed(request) ? "armed" : ""}`, disabled: !canApprove, onClick: () => approve(request) },
         isArmed(request) ? "Press again to approve" : canApprove || ui.seen.has(number) ? "Approve once" : "Read it to the end first"),
@@ -80,8 +81,6 @@ function requestCard(request: RequestView, more: number): ComponentChild {
 }
 
 // ---------- What it said and did ----------
-
-const time = (at: string) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 /** Commands and file changes that follow each other, folded into one line. */
 function steps(entries: Extract<Entry, { type: "tool" }>[], isLast: boolean): ComponentChild {
@@ -95,6 +94,8 @@ function saying(entry: Entry, agent: AgentView): ComponentChild {
   switch (entry.type) {
     case "launched": return h("div", { class: "you" }, h("small", null, `${entry.by ?? "You"}, ${time(entry.at)}`), written(entry.task));
     case "told":
+      // The rest of that message explains autopilot to the coordinator.
+      if (entry.by === "Autopilot") return h("div", { class: "you" }, h("small", null, `Autopilot, ${time(entry.at)}`), written(firstLine(entry.text)));
       // What its agents report is long, and the coordinator sums it up.
       if (agent.coordinates && entry.by) return h("details", { class: "report" }, h("summary", null, h("span", null, entry.by), firstLine(entry.text)), written(entry.text));
       return h("div", { class: "you" }, h("small", null, `${entry.by ?? "You"}, ${time(entry.at)}`), written(entry.text));
@@ -226,21 +227,14 @@ function fill(text: string): void {
   box.focus();
 }
 
-/** Picks up what the last run here left. The screen shows what that is, so only a problem is left to say. */
-async function carryOn(): Promise<void> {
-  const text = await call("run", ["resume"]);
-  if (agents().length === 0) change({ note: text });
-}
-
 function welcome(): ComponentChild {
   const isReady = isAnyReady();
-  const { lastTime } = view.desk!;
   return h("div", { class: "scroll welcome" },
     h("h2", null, isReady ? "What do you want done?" : "First, sign in once"),
     h("p", null, isReady ? "Say it in your own words. Teletraan I plans the work, runs the agents, checks what they did, and asks you before anything leaves their copies." : "Teletraan I runs on the coding tools you already have. Each one signs in with its own program, in your browser. Teletraan I never sees a password."),
-    lastTime && h("section", { class: "card" }, h("h3", null, "Last time here"), h("p", null, lastTime), h("div", { class: "actions" }, h("button", { class: "go", onClick: () => void carryOn() }, "Carry on"))),
     !isReady && toolList(),
-    isReady && h("div", { class: "examples" }, h("h3", null, "For example"), examples.map((text) => h("button", { onClick: () => fill(text) }, text))));
+    isReady && nextList("Or start with one of these"),
+    isReady && h("div", { class: "examples" }, h("h3", null, "You could also write"), examples.map((text) => h("button", { onClick: () => fill(text) }, text))));
 }
 
 const tabs = { activity: "Activity", changes: "Changes", limits: "Limits" } as const;
@@ -251,7 +245,6 @@ export function panel(): ComponentChild {
   const ask = requests[0] && requestCard(requests[0], requests.length - 1);
   if (!agent) return h("aside", { class: "screen panel", "aria-label": "Teletraan I" }, welcome(), ask, messageBox("What do you want done?"));
   const isBusy = ["working", "needs you", "in line", "leading"].includes(agent.standing);
-  const others = agent.coordinates ? needy().filter((other) => !other.coordinates && other.standing !== "needs you") : [];
   return h("aside", { class: "screen panel", key: agent.id, "aria-label": agent.name },
     h("header", null,
       h("div", null, h("h2", null, agent.name), pill(agent), !agent.coordinates && coordinator() && h("button", { class: "small", onClick: () => change({ selected: undefined, tab: "activity" }) }, "Back to Teletraan")),
@@ -259,7 +252,7 @@ export function panel(): ComponentChild {
       h("nav", { role: "tablist" }, Object.entries(tabs).map(([tab, label]) =>
         h("button", { role: "tab", "aria-selected": ui.tab === tab, onClick: () => change({ tab: tab as typeof ui.tab }) }, label, tab === "changes" && agent.files > 0 && h("small", null, agent.files))))),
     h("div", { class: "scroll", key: ui.tab, "data-follow": ui.tab === "activity" }, { activity, changes: changesTab, limits: limitsTab }[ui.tab](agent)),
-    others.length > 0 && h("div", { class: "others" }, others.map((other) => h("button", { onClick: () => change({ selected: other.id, tab: other.standing === "stuck" ? "activity" : "changes" }) }, iconFor(other), h("b", null, other.name), other.standing === "stuck" ? " is stuck" : ` changed ${plural(other.files, "file")}`))),
+    agent.coordinates && !ask && ui.tab === "activity" && nextList("What next?"),
     ask,
     messageBox(!agent.coordinates ? `Tell ${agent.name} something` : isBusy ? "Tell Teletraan something" : "What should happen next?"));
 }

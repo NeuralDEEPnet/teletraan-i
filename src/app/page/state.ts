@@ -35,6 +35,9 @@ export const ui = {
   lines: [] as { typed: boolean; text: string }[],
 };
 
+/** How long something new must be on screen before a key or a click can do it, in milliseconds. Protects against what appears under the finger. */
+export const settling = 700;
+
 let draw = () => {};
 let isDrawing = false;
 

@@ -1,4 +1,5 @@
 import type { Agent, Entry, Pending, Standing } from "../core.ts";
+import type { Step } from "../next.ts";
 import type { ApprovalRequest, Readiness } from "../types.ts";
 
 // What crosses over between the app and the page in its window. All of it is plain data, and what an agent wrote is cleaned first.
@@ -29,8 +30,10 @@ export interface DeskView {
   requests: RequestView[];
   /** Files that more than one agent changed. */
   clashes: { file: string; names: string[] }[];
-  /** What the last run here was about, if it left something to carry on with. */
-  lastTime?: string;
+  /** What the person can do next, the most useful first. */
+  next: Step[];
+  /** Missing while it is off. */
+  autopilot?: { left: number; plan?: { title: string; at: number } };
   /** What the person chose to run agents on. */
   tool?: string;
 }
@@ -47,6 +50,8 @@ export interface AgentView extends Pick<Agent, "id" | "name" | "provider" | "tas
 export interface RequestView extends ApprovalRequest, Pick<Pending, "number" | "risks"> {
   /** The id of the agent that asks. */
   agent: string;
+  /** When autopilot refuses it, in milliseconds. */
+  until?: number;
 }
 
 export interface ChangeView {

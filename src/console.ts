@@ -238,7 +238,7 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
       const steps = Number(word ?? 5);
       if (!Number.isInteger(steps) || steps < 1) return "Say how many steps, such as /auto 5, or type /auto off.";
       autopilot.start(steps);
-      return `Autopilot is on for ${count(steps, "step")}. Each time Teletraan is finished, it goes on with its own best idea.\nIt can't approve anything. A request that you don't answer within 5 minutes is refused, so that the work goes on.`;
+      return `Autopilot is on for ${count(steps, "step")}. Each time Teletraan is finished, it goes on with its own best idea.\nIt never approves anything. A request that waits for 5 minutes is refused, and the work goes on.`;
     },
 
     async launch(words) {

@@ -3,6 +3,7 @@ import type { Entry } from "../../core.ts";
 import type { AgentView } from "../view.ts";
 import { sendWave, spark, startDisplay } from "./display.ts";
 import { metalTile } from "./metal.ts";
+import { firstStep, planned, pressNumber, toggleAutopilot } from "./next.ts";
 import { approve, panel, refuse, shownRequests } from "./panel.ts";
 import { drawPulses, firstLine, icon, iconFor, kick, lookOf, mark, styleOf, wordFor } from "./parts.ts";
 import { agents, begin, call, change, coordinator, isAnyReady, needy, plural, run, selected, toolName, ui, view } from "./state.ts";
@@ -62,11 +63,15 @@ function headline(): { text: string; about?: string; agent?: AgentView } {
   const request = view.desk?.requests.find(({ agent }) => agent === first?.id);
   if (first && request) return { text: `${first.name} needs you`, about: firstLine(request.detail), agent: first };
   if (first?.standing === "stuck") return { text: `${first.name} is stuck`, about: first.message, agent: first };
+  const plan = planned();
+  if (plan) return { text: plan, about: view.desk!.autopilot!.plan!.title };
   const [clash] = view.desk?.clashes ?? [];
   if (clash) return { text: `${clash.names.join(" and ")} both changed ${clash.file}`, about: "Keep one, or have the other redo it.", agent: agents().find(({ name }) => name === clash.names[1]) };
   if (first) return { text: `${first.name} is finished`, about: `Look over what it changed: ${plural(first.files, "file")}.`, agent: first };
   const working = agents().filter(({ standing }) => standing === "working");
-  if (working.length > 0) return { text: "All calm", about: `${working.length === 1 ? `${working[0]!.name} is` : `${working.length} agents are`} working. Nobody needs you.` };
+  const left = view.desk?.autopilot?.left;
+  const then = left === undefined ? "Nobody needs you." : `Autopilot takes ${plural(left, "more step")} after this.`;
+  if (working.length > 0) return { text: "All calm", about: `${working.length === 1 ? `${working[0]!.name} is` : `${working.length} agents are`} working. ${then}` };
   if (agents().length > 0) return { text: "All calm", about: "Nobody is working. Say what should happen next." };
   return isAnyReady() ? { text: "Ready when you are", about: "Say what you want done." } : { text: "One step to go", about: "Sign in to one of your tools." };
 }
@@ -189,14 +194,18 @@ function desk(): ComponentChild {
   const isAnyBusy = agents().some((agent) => isBusy(agent) || agent.standing === "leading");
   const current = selected();
   const canStop = current && (isBusy(current) || current.standing === "leading");
+  const { autopilot } = view.desk!;
+  // While someone asks something, answering that comes first.
+  const step = view.desk!.requests.length === 0 && !autopilot?.plan && firstStep();
   return h("footer", { class: "desk" },
     h("div", { class: "screen lead" },
       h("div", null, h("b", null, text), about && h("span", null, about)),
-      agent && agent !== selected() && h("button", { class: "go", onClick: () => open(agent) }, "Show", h("kbd", null, "N"))),
+      step || (agent && agent !== selected() && h("button", { class: "go", onClick: () => open(agent) }, h("span", null, "Show"), h("kbd", null, "N")))),
     h("div", { class: "keys" },
       key(request && ui.armed?.number === request.number ? "Confirm" : "Approve", "A", () => answer(approve), Boolean(view.desk?.requests.length), request && ui.armed?.number === request.number ? "all" : "yes"),
       key("Refuse", "R", () => answer(refuse), Boolean(request)),
       key("Stop", "S", stop, Boolean(canStop)),
+      key("Auto", autopilot ? `P, ${autopilot.left} left` : "P", toggleAutopilot, true, autopilot ? "down" : ""),
       key("Launch", "L", () => change({ dialog: "launch" })),
       key("Log", "G", () => toggle("log"), true, ui.drawer === "log" ? "down" : ""),
       key("Command", "C", () => toggle("command"), true, ui.drawer === "command" ? "down" : ""),
@@ -227,7 +236,8 @@ const launchForm = () =>
 
 const keySheet = [
   ["N", "Show the next agent that needs you"], ["A, R", "Approve or refuse. What can’t be undone takes a second press."], ["S", "Stop the open agent. Its files stay."], ["Shift S", "Stop every agent at once"],
-  ["T", "Write to the open agent"], ["H", "Back to Teletraan"], ["J, K", "Next or previous agent"], ["1, 2, 3", "Activity, changes, limits"], ["L, G, C", "Launch, log, command line"], ["Esc", "Leave a text box, or close what is open"],
+  ["1 to 9", "Do one of the next steps on the list"], ["P", "Autopilot: Teletraan goes on with its own best idea, for 5 steps"],
+  ["T", "Write to the open agent"], ["H", "Back to Teletraan"], ["J, K", "Next or previous agent"], ["V", "Activity, changes or limits of the open agent"], ["L, G, C", "Launch, log, command line"], ["Esc", "Leave a text box, or close what is open"],
 ] as const;
 const help = () => [
   h("h2", null, "Keys"),
@@ -286,8 +296,8 @@ const step = (by: number) => {
 const keys: Record<string, () => void> = {
   a: () => answer(approve), r: () => answer(refuse), s: stop, S: stopAll, n: showNext, j: () => step(1), k: () => step(-1),
   l: () => change({ dialog: "launch" }), g: () => toggle("log"), c: () => toggle("command"), h: () => change({ selected: undefined, tab: "activity" }),
-  t: () => document.querySelector<HTMLElement>("#message")?.focus(), "?": () => change({ dialog: "help" }),
-  1: () => change({ tab: "activity" }), 2: () => change({ tab: "changes" }), 3: () => change({ tab: "limits" }),
+  t: () => document.querySelector<HTMLElement>("#message")?.focus(), "?": () => change({ dialog: "help" }), p: toggleAutopilot,
+  v: () => change({ tab: ({ activity: "changes", changes: "limits", limits: "activity" } as const)[ui.tab] }),
 };
 
 document.addEventListener("keydown", (event) => {
@@ -298,7 +308,7 @@ document.addEventListener("keydown", (event) => {
     else change(ui.armed ? { armed: undefined } : ui.note ? { note: "" } : { drawer: undefined });
   }
   if (isTyping || ui.dialog || !view.desk || event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
-  const press = Object.hasOwn(keys, event.key) ? keys[event.key] : undefined;
+  const press = /^[1-9]$/.test(event.key) ? () => pressNumber(event.key) : Object.hasOwn(keys, event.key) ? keys[event.key] : undefined;
   if (!press) return;
   event.preventDefault();
   press();

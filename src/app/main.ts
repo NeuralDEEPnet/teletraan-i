@@ -117,7 +117,8 @@ function openWindow(repo?: string): void {
     }
     await open.desk?.close();
     window.setTitle(`${top.split(/[\\/]/).at(-1)} - Teletraan I`);
-    open.desk = openDesk(top, {
+    const tools = () => toolbox.view().tools.flatMap(({ id, name, state }) => (state === "looking" ? [] : { id, name, state }));
+    open.desk = openDesk(top, tools, {
       onEntry(entry) {
         fresh.push(entry);
         send();
@@ -296,7 +297,10 @@ else {
       { role: "editMenu" }, { role: "viewMenu" }, { role: "windowMenu" },
     ]));
     recall();
-    toolbox = openToolbox(sendAll);
+    toolbox = openToolbox(() => {
+      sendAll();
+      windows.forEach(({ desk }) => void desk?.refresh());
+    });
     openWindow(givenFolder() ?? recent[0]);
     await useShellPath();
     await toolbox.look();
