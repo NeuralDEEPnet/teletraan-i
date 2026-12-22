@@ -1,18 +1,32 @@
-import { accessSync, constants, statSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { accessSync, constants, readFileSync, statSync } from "node:fs";
+import { delimiter, dirname, isAbsolute, join } from "node:path";
 
+/**
+ * Finds an installed tool on PATH. On Windows, npm installs a .cmd wrapper that can only be started
+ * through a shell, so this returns the program behind it instead.
+ */
 export function findExecutable(name: string, path = process.env.PATH ?? ""): string {
-  const suffixes = process.platform === "win32" ? [".exe", ".cmd"] : [""];
-  for (const dir of path.split(delimiter).filter(Boolean)) {
-    for (const suffix of suffixes) {
-      const candidate = join(dir, name + suffix);
-      try {
-        accessSync(candidate, constants.X_OK);
-        if (statSync(candidate).isFile()) return candidate;
-      } catch {
-        // Keep looking.
-      }
-    }
+  // A relative entry would let the folder we happen to be in supply the program.
+  for (const dir of path.split(delimiter).filter((entry) => isAbsolute(entry))) {
+    const candidates =
+      process.platform === "win32" ? [join(dir, `${name}.exe`), npmTarget(join(dir, `${name}.cmd`))] : [join(dir, name)];
+    const found = candidates.find((file) => file !== undefined && isProgram(file));
+    if (found) return found;
   }
   throw new Error(`${name} is not installed or not on PATH`);
+}
+
+function isProgram(file: string): boolean {
+  try {
+    accessSync(file, constants.X_OK);
+    return statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function npmTarget(wrapper: string): string | undefined {
+  if (!isProgram(wrapper)) return undefined;
+  const target = readFileSync(wrapper, "utf8").match(/"%dp0%\\([^"]+)"\s+%\*/)?.[1];
+  return target && join(dirname(wrapper), target);
 }

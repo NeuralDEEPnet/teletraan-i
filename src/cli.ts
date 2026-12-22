@@ -65,6 +65,7 @@ const stop = () => void run.stop();
 terminal.on("SIGINT", stop);
 process.on("SIGINT", stop);
 process.on("SIGTERM", stop);
+process.on("SIGHUP", stop);
 const outcome = await run.done;
 terminal.close();
 process.exit(outcome === "completed" ? 0 : 1);

@@ -8,12 +8,13 @@ The test in this repo drives the real Claude Code 2.1.354 and Codex 0.179.0 prog
 
 | Question | Result |
 | --- | --- |
-| Can one interface run both? | Yes. Each provider is a plug-in of under 200 lines. |
-| Do approvals reach us before a command runs? | Yes, for commands the provider's tool asks about. |
+| Can one interface run both? | Yes. Each provider is a plug-in of about 200 lines or less. |
+| Do approvals reach us first? | Yes, for the commands and file edits that the provider's tool asks about. An edit is shown in full. |
 | Is a denied command, or a crashed approval screen, safe? | Yes. The command does not run. |
-| Does stop work, even during an approval? | Yes. The run ends and the waiting command does not run. |
+| Does stop work? | Yes, while the model is thinking, during an approval, and while a command is running. |
+| Can a repo's own settings run something without asking? | Not in a repo the user has never trusted. The first version had this gap with Codex, and a test now covers it. |
 
-Not tested yet: real accounts and models, file-edit approvals, long sessions, several agents at once, and sandbox behavior on each system.
+Not tested yet: real accounts and models, long sessions, several agents at once, and sandbox behavior on each system.
 
 ## Build fresh or extend Orca
 
@@ -75,7 +76,7 @@ The prototype does not enforce the list above yet. It relies on each provider's 
 
 1. **Claude subscriptions.** [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance) let people sign in to the unmodified Claude Code with their own subscription. They also tell developers of products, including those using the Agent SDK, to use API keys. The prototype uses the Agent SDK to run the user's own Claude Code, so which rule applies needs an answer from Anthropic before a public release. The fallback is to show Claude Code in a plain terminal.
 2. **Interface changes.** `codex app-server` is marked experimental, so its version must be checked at startup.
-3. **Repo-level settings.** A repo can carry its own agent settings. Claude Code is told to ignore them. The same needs checking for Codex.
+3. **Repo-level settings.** A repo can carry its own agent settings, and those can start programs. Claude Code is told to ignore them, which also hides a repo's `CLAUDE.md`. Codex ignores them unless the user has trusted the repo, and that trust carries over to our working copies. We need one clear rule for both, and a safe way to pass on a repo's written instructions.
 4. **Sandboxing.** A worktree separates changes but does not contain commands. Each system needs its own containment.
 
 ## Next slice

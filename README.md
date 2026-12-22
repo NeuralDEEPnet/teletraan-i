@@ -16,7 +16,9 @@ node src/cli.ts claude "Add a short README" --repo /path/to/your/repo
 node src/cli.ts codex "Explain the failing test" --repo /path/to/your/repo
 ```
 
-The agent works in its own copy of the repo, under `~/.teletraan/worktrees`, on its own branch. When it asks to do something that needs approval, you see exactly what it wants to run. Anything but `y` is a no. Ctrl+C stops it.
+The agent works in its own copy of the repo, under `~/.teletraan/worktrees`, on its own branch. The copy starts from your last commit, so uncommitted changes are not in it. When you are finished with a copy, remove it with `git worktree remove <path>`.
+
+When the agent asks to do something that needs approval, you see exactly what it wants to run. Anything but `y` is a no. Ctrl+C stops it.
 
 Events are logged to `~/.teletraan/audit.jsonl`. The log holds the agent's text and commands in full, which can include secrets, so treat it as private.
 
@@ -28,6 +30,7 @@ Teletraan I never asks for, reads or stores your provider logins. It starts the 
 
 - A separate working copy is not a sandbox. An approved command can still reach the rest of your computer and the network.
 - Claude Code and Codex decide which actions need approval. Reads and commands they consider safe can run without asking, and so can anything you have already allowed in their own settings.
+- If you have told Codex to trust a repo, that repo's own `.codex` settings apply here too, and they can start programs without asking.
 
 The planned design is in [docs/spec.md](docs/spec.md).
 

@@ -3,6 +3,13 @@ import type { AgentRun, Outcome, Provider, RunOptions } from "../types.ts";
 import { decide } from "../types.ts";
 import { findExecutable } from "../which.ts";
 
+/** Shows a plain command as is, and everything else in full so that no option goes unseen. */
+function describe(input: Record<string, unknown>): string {
+  const { command, description: _description, ...rest } = input;
+  if (typeof command !== "string") return JSON.stringify(input);
+  return Object.keys(rest).length === 0 ? command : `${command}\n${JSON.stringify(rest)}`;
+}
+
 /** Drives the user's own, unmodified Claude Code. Sign-in stays inside Claude Code. */
 export const claude: Provider = {
   id: "claude",
@@ -33,11 +40,13 @@ export const claude: Provider = {
         // Only the user's own settings: a repo must not be able to pre-approve commands.
         settingSources: ["user"],
         permissionMode: "default",
+        // There is no way to answer its questions yet.
+        disallowedTools: ["AskUserQuestion"],
         canUseTool: async (name, toolInput, { signal }) => {
           const request = {
             provider: "claude",
             action: name,
-            detail: typeof toolInput.command === "string" ? toolInput.command : JSON.stringify(toolInput),
+            detail: describe(toolInput),
             cwd: options.cwd,
           };
           const decision = await decide(options, request, AbortSignal.any([signal, abort.signal]));

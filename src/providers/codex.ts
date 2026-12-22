@@ -1,16 +1,28 @@
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
+import { killTree } from "../process.ts";
 import type { AgentRun, Outcome, Provider, RunOptions } from "../types.ts";
 import { decide } from "../types.ts";
 import { findExecutable } from "../which.ts";
 
 type Message = { id?: number | string; method?: string; params?: any; result?: any; error?: { message: string } };
 
+/** Says exactly what an approval covers, or returns undefined when Codex did not tell us. */
+function describe(params: any, fileChanges: Map<string, string>): string | undefined {
+  if (params.networkApprovalContext) {
+    const { protocol, host } = params.networkApprovalContext;
+    return `Connect to ${host} over ${protocol}`;
+  }
+  const detail: string | undefined = params.command ?? fileChanges.get(params.itemId);
+  return detail && params.grantRoot ? `${detail}\nand write anywhere in ${params.grantRoot} from now on` : detail;
+}
+
 /** Drives the user's own Codex through `codex app-server`. Sign-in stays inside Codex. */
 export const codex: Provider = {
   id: "codex",
   start(options: RunOptions): AgentRun {
     const abort = new AbortController();
+    const fileChanges = new Map<string, string>();
     const pending = new Map<number, { resolve: (value: any) => void; reject: (error: Error) => void }>();
     let nextId = 1;
     let threadId: string | undefined;
@@ -22,11 +34,14 @@ export const codex: Provider = {
     const done = new Promise<Outcome>((resolve) => (settle = resolve));
 
     const executable = options.executable ?? findExecutable("codex", (options.env ?? process.env).PATH);
-    const child = spawn(executable, ["app-server"], {
+    const [program, ...args] = executable.endsWith(".js") ? [process.execPath, executable] : [executable];
+    const child = spawn(program!, [...args, "app-server"], {
       cwd: options.cwd,
       env: options.env ?? process.env,
       stdio: ["pipe", "pipe", "pipe"],
-      shell: executable.endsWith(".cmd"),
+      windowsHide: true,
+      // Its own process group on macOS and Linux, so killTree can reach everything it started.
+      detached: process.platform !== "win32",
     });
 
     const send = (message: Message) => {
@@ -49,30 +64,30 @@ export const codex: Provider = {
       const result = stopping ? "stopped" : outcome;
       const report = () => {
         clearTimeout(kill);
+        killTree(child);
         options.onEvent({ type: "finished", outcome: result, message: stopping ? undefined : message });
         settle(result);
       };
-      const kill = setTimeout(() => child.kill("SIGKILL"), 3000);
+      // Closing its input asks Codex to exit. Force it if it does not.
+      const kill = setTimeout(() => killTree(child), 2000);
       if (child.exitCode !== null || child.signalCode !== null || child.pid === undefined) return report();
       child.once("exit", report);
       child.stdin.end();
-      child.kill();
     };
 
     const handleRequest = async (message: Message) => {
       const { id, method, params } = message;
       if (method === "item/commandExecution/requestApproval" || method === "item/fileChange/requestApproval") {
-        const isCommand = method.startsWith("item/commandExecution");
-        const decision = await decide(
-          options,
-          {
-            provider: "codex",
-            action: isCommand ? "command" : "file change",
-            detail: params.command ?? params.reason ?? "(no detail given)",
-            cwd: params.cwd ?? options.cwd,
-          },
-          abort.signal,
-        );
+        const detail = describe(params, fileChanges);
+        const request = {
+          provider: "codex",
+          action: method === "item/fileChange/requestApproval" ? "file change" : params.kind === "writeStdin" ? "terminal input" : "command",
+          detail: detail ?? "Refused: Codex did not say what this would do",
+          cwd: params.cwd ?? options.cwd,
+        };
+        // Nobody can approve what they cannot see.
+        const approve = detail ? options.approve : async () => "deny" as const;
+        const decision = await decide({ ...options, approve }, request, abort.signal);
         send({ id, result: { decision: decision === "allow" ? "accept" : "decline" } });
         return;
       }
@@ -86,7 +101,9 @@ export const codex: Provider = {
       } else if (method === "item/started" && params.item.type === "commandExecution") {
         options.onEvent({ type: "tool", name: "command", detail: params.item.command });
       } else if (method === "item/started" && params.item.type === "fileChange") {
-        options.onEvent({ type: "tool", name: "file change", detail: JSON.stringify(params.item.changes) });
+        const detail = params.item.changes.map((change: any) => `${change.kind.type} ${change.path}\n${change.diff}`).join("\n");
+        fileChanges.set(params.item.id, detail);
+        options.onEvent({ type: "tool", name: "file change", detail });
       } else if (method === "turn/started") {
         turnId = params.turn.id;
       } else if (method === "turn/completed") {
@@ -126,7 +143,9 @@ export const codex: Provider = {
         model: options.model,
         approvalPolicy: "untrusted",
         approvalsReviewer: "user",
-        sandbox: "workspace-write",
+        // Asking for write access here makes Codex mark the repo as trusted in the user's own settings, and a
+        // trusted repo's .codex folder can start programs without approval. The turn below asks for it instead.
+        sandbox: "read-only",
       });
       threadId = thread.id;
       options.onEvent({ type: "started", sessionId: thread.id });
@@ -134,6 +153,7 @@ export const codex: Provider = {
       const { turn } = await call("turn/start", {
         threadId,
         input: [{ type: "text", text: options.prompt }],
+        sandboxPolicy: { type: "workspaceWrite", writableRoots: [], networkAccess: false },
       });
       turnId = turn.id;
     })().catch((error: Error) => finish("failed", error.message));
