@@ -163,12 +163,12 @@ export function fakeOpenAI(script: Script) {
   });
 }
 
-/** What Antigravity's model would send to take an action. */
-function googleTool(action: Exclude<Action, "hang">): [name: string, args: object] {
+/** What Antigravity's model would send to take an action. It can only leave the sandbox where there is one. */
+function googleTool(action: Exclude<Action, "hang">, hasSandbox: boolean): [name: string, args: object] {
   if ("helper" in action) return ["invoke_subagent", { TypeName: "self", Role: "Helper", Prompt: forHelper }];
   if ("use" in action) return [action.use, action.with];
   if ("write" in action) return ["write_file", { Path: action.write, Content: action.content, Overwrite: true }];
-  return ["run_command", { CommandLine: action.run, WaitMsBeforeAsync: 10_000, toolSummary: action.leave ?? "Test command", ...(action.leave ? { BypassSandbox: true } : {}) }];
+  return ["run_command", { CommandLine: action.run, WaitMsBeforeAsync: 10_000, toolSummary: action.leave ?? "Test command", ...(action.leave && hasSandbox ? { BypassSandbox: true } : {}) }];
 }
 
 export const fakeGoogle = (script: Script) =>
@@ -183,7 +183,7 @@ export const fakeGoogle = (script: Script) =>
     const names: string[] = (body.tools ?? []).flatMap((tool: any) => (tool.functionDeclarations ?? []).map(({ name }: any) => name));
     if (action === "hang" && names.length > 0) return;
     const mine = typeof action === "object" && "helper" in action && JSON.stringify(body.contents).includes(forHelper) && !JSON.stringify(body.contents).includes("invoke_subagent") ? action.helper : action;
-    const [name, args] = googleTool(mine === "hang" ? { run: "exit" } : (mine as Exclude<Action, "hang">));
+    const [name, args] = googleTool(mine === "hang" ? { run: "exit" } : (mine as Exclude<Action, "hang">), JSON.stringify(body.tools ?? []).includes("BypassSandbox"));
     const acts = names.includes(name) && !JSON.stringify(sincePrompt).includes('"functionResponse"');
     const part = acts ? { functionCall: { id: `call_${++lastId}`, name, args }, thoughtSignature: "AAAA" } : { text: "All done." };
     const reply = {

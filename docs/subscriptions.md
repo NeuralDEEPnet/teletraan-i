@@ -31,15 +31,14 @@ What the official programs don't allow either: taking their sign-in and using it
 `src/providers/gemini.ts` drives Google's own, unmodified [Antigravity CLI](https://antigravity.google/docs/getting-started?tab=cli) over the [Agent Client Protocol](https://agentclientprotocol.com). `src/providers/acp.ts` holds everything that is not special to Google.
 
 - **Edits in its own copy** need no approval. We decide that ourselves, after following links. Hidden files and `_agents` folders are left out, because they can make Antigravity start programs.
-- **Everything else asks**: every command, every edit and read outside the copy, and every script that runs other agents. An approved command runs in Antigravity's own sandbox, unless the request says `BypassSandbox: true`.
+- **Everything else asks**: every command, every edit and read outside the copy, and every script that runs other agents.
+- **Approve a command as if it runs with your own rights.** Antigravity has [a sandbox](https://antigravity.google/docs/sandbox?tab=cli) and we turn it on, but it switches itself off, without a word, where the system doesn't allow one. We saw that on Ubuntu 24.04 as GitHub sets it up. Where it is on, a request to leave it says `BypassSandbox: true`.
 - **Your own Antigravity permissions don't count here.** It gets a settings folder of its own, because we found that "always proceed" in your settings would otherwise apply here too.
 - **A repo that makes Antigravity start programs** (`.agents/hooks.json` and the like) is shown to you in full before anything runs.
 - **Your own hooks still run**, from `~/.gemini/config`. They can't approve anything.
 - **Web search does not ask.** What it searches for goes to Google, as its model requests do.
 - **If something ran without asking**, the run is ended and you are told. This is a tripwire, not a wall: by then it has happened once.
 - **It can't be the coordinator yet.** It works for one that runs on Claude Code or Codex.
-
-On our Linux test machine, Antigravity's sandbox let commands read the copy but not write in it. So a command that writes files may first fail, and then ask to run without the sandbox.
 
 ## Perplexity
 

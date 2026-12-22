@@ -99,12 +99,14 @@ describe("gemini, through the real Antigravity", { concurrency: 4, skip }, () =>
     const word = answer.allow ? "approved" : "refused";
 
     check(`every command asks first, and is ${word}`, async (t) => {
-      const { run, events, asked, inCopy, story } = await begin(t, { run: mark("marker.txt"), leave: "I need to write there" }, { answer });
+      const { run, events, asked, inCopy, model, story } = await begin(t, { run: mark("marker.txt"), leave: "I need to write there" }, { answer });
       assert.equal(await run.done, "completed", story());
       assert.equal(asked.length, 1, story());
       assert.equal(asked[0]!.action, "command");
       assert.equal(asked[0]!.detail.split("\n")[0], mark("marker.txt"));
-      assert.match(asked[0]!.detail, /BypassSandbox: true/);
+      // Antigravity offers this only where its own sandbox works.
+      const hasSandbox = model.requests.some((request) => request.includes("BypassSandbox"));
+      assert.equal(asked[0]!.detail.includes("BypassSandbox: true"), hasSandbox);
       assert.equal(asked[0]!.reason, "I need to write there");
       assert.equal(existsSync(inCopy("marker.txt")), answer.allow, story());
       assert.deepEqual(events.filter((event) => event.type === "approval").map((event) => event.answer), [answer]);

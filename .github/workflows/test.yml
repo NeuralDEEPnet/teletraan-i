@@ -32,7 +32,7 @@ jobs:
           esac
           mkdir -p "$RUNNER_TEMP/antigravity" && cd "$RUNNER_TEMP/antigravity"
           curl --fail --silent --show-error --retry 3 --output download "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.32-6473668667244544/$file"
-          echo "$sum *download" | shasum --algorithm 256 --check
+          node -e 'if (crypto.hash("sha256", fs.readFileSync("download")) !== process.argv[1]) throw new Error("This is not the file we checked")' "$sum"
           if [ "$RUNNER_OS" = Windows ]; then mv download agy.exe; else tar -xzf download && mv antigravity agy; fi
           echo "$RUNNER_TEMP/antigravity" >> "$GITHUB_PATH"
       - run: npm run typecheck
