@@ -69,6 +69,8 @@ export interface RunOptions {
   instructions?: string;
   /** The agent's own copy. It can change anything in here without asking. */
   cwd: string;
+  /** The person's own folder, which the copy was made of. Closed, also where it is outside of their home folder. */
+  origin?: string;
   /** Paths outside the copy that its commands may read, but never change. */
   readOnly: string[];
   tools?: HostTool[];

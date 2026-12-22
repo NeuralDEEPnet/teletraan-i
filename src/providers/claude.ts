@@ -5,7 +5,7 @@ import { createSdkMcpServer, query, resolveSettings, tool, USAGE_LIMIT_ERROR_PRE
 import { contain, hasContainers, type Walls } from "../container.ts";
 import { plainlyForGo, trustNames } from "../gate.ts";
 import { endTree, killTree, launch, outputOf } from "../process.ts";
-import { commandEnv, homeOf, isInside, packagesAbove, pathOf, realTarget, secretNames, storesIn, systemFolders, toolFolders, agentEnv } from "../reach.ts";
+import { commandEnv, homeOf, isInside, packagesAbove, pathOf, realTarget, secretNames, storesIn, systemFolders, toolFolders, agentEnv, without } from "../reach.ts";
 import { ask, type AgentRun, type HostTool, type Limit, type Outcome, type Provider, type Readiness, type RunOptions, type UsedUp } from "../types.ts";
 import { commandFor, findExecutable } from "../which.ts";
 
@@ -21,6 +21,8 @@ const actions: Record<string, string> = {
 };
 
 const otherDisks = ["/mnt", "/media", "/Volumes"];
+/** What programs need to run at all, also if the person opens the whole disk. */
+const forEveryone = ["/tmp", "/dev", "/proc", "/sys", "/run", "/private/tmp", "/private/var/folders"];
 
 /** Shows every option in full, so that nothing in a request goes unseen. The agent's own description is shown apart. */
 function describe({ command, file_path, description, dangerouslyDisableSandbox, ...rest }: Record<string, unknown>): string {
@@ -154,7 +156,8 @@ export const claude: Provider = {
     const env = ownEnv(options.env);
     const { packages, packages: { gate } = {} } = options;
     // The copy may be inside the home folder, and so may the repo it came from.
-    const closed = [homeOf(env), ...otherDisks];
+    const origin = options.origin === undefined ? [] : without([...systemFolders(env), ...forEveryone], realTarget(options.origin));
+    const closed = [homeOf(env), ...otherDisks, ...origin];
     const opened = [options.cwd, ...options.readOnly, ...packagesAbove(options.cwd), ...toolFolders(env), ...(packages ? [packages.folder] : []), ...(gate ? [gate.certificates, gate.yarn] : [])];
     /** Whether commands can read this without asking. If so, its own tools for reading need not ask either. */
     const isOpen = (place: string) => {

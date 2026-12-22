@@ -47,6 +47,8 @@
     Write-Host "Removed the command of an older version in $folder"
   }
   Set-Content (Join-Path $place "teletraan.cmd") '@node "%USERPROFILE%\.teletraan\program\src\cli.ts" %*' -Encoding ascii
+  # Git Bash doesn't look for .cmd files.
+  [IO.File]::WriteAllText((Join-Path $place "teletraan"), "#!/bin/sh`nexec node ""`$USERPROFILE/.teletraan/program/src/cli.ts"" ""`$@""`n")
   if (($env:Path -split ";") -notcontains $place) {
     [Environment]::SetEnvironmentVariable("Path", "$([Environment]::GetEnvironmentVariable('Path', 'User'));$place", "User")
     $env:Path += ";$place"

@@ -1,3 +1,4 @@
+import { nothingLeft } from "./folder.ts";
 import type { Outcome } from "./types.ts";
 import type { Workspace } from "./workspace.ts";
 
@@ -26,7 +27,7 @@ const asking = `- Every command needs the person's approval here, and so does ev
 ${installAll}`;
 
 /** Where an agent works: its copy, and what that is a copy of. */
-export interface Place extends Pick<Workspace, "parts" | "left"> {
+export interface Place extends Pick<Workspace, "parts" | "left" | "outgrown"> {
   /** The person's own folder. */
   top: string;
   /** Whether the agent can ask for more of that folder. */
@@ -34,14 +35,16 @@ export interface Place extends Pick<Workspace, "parts" | "left"> {
 }
 
 /** What is different when the person's folder is not a Git repository. */
-function ofPlainFolder({ top, parts, left = [], canAsk }: Place): string[] {
+function ofPlainFolder({ top, parts, left = nothingLeft, outgrown, canAsk }: Place): string[] {
   if (!parts) return [];
-  const holds = parts.length > 0 ? `It holds only this part so far: ${parts.join(", ")}` : "So it starts out empty";
+  const holds = outgrown ? "Yours holds what fitted before that, and nothing new gets in there by itself" : parts.length > 0 ? `It holds only this part so far: ${parts.join(", ")}` : "So it starts out empty";
   const more = canAsk ? "See what is there with look_in, and ask for what the task needs with bring_in." : "If the task needs something that is not in your copy, say so in your report.";
   return [
-    "The person's folder is a plain one, without Git. So don't talk about commits or branches: what you change goes into their folder once they say so. In your copy, git status and git diff work, and show what you changed. A .git folder that you make yourself doesn't reach the person.",
-    ...(parts.includes(".") ? [] : [`Their folder is too big to copy all of it. ${holds}. ${more} A new file ends up in the same place in their folder as in your copy, so put something new, such as a new project, into a folder of its own.`]),
-    ...(left.length > 0 ? [`These files stay out of your copy, because they can hold a key or are very big: ${short(left)}. If the task depends on what is in one, say so. Never ask for a key.`] : []),
+    "The person's folder is a plain one, without Git. So don't talk about commits or branches: what you change goes into their folder once they say so. In your copy, git status and git diff work, and show what you changed. A .git folder that you make yourself doesn't reach the person, and neither does what a .gitignore in there names.",
+    ...(parts.includes(".") ? [] : [`Their folder is ${outgrown ? "by now " : ""}too big to copy all of it. ${holds}. ${more} A new file ends up in the same place in their folder as in your copy, so put something new, such as a new project, into a folder of its own.`]),
+    ...(left.keys.length > 0 ? [`These files stay out of your copy, because they can hold a key or are very big: ${short(left.keys)}. If the task depends on what is in one, say so. Never ask for a key.`] : []),
+    ...(left.ignored.length > 0 ? [`This is in their folder, but not in your copy, because a .gitignore there names it: ${short(left.ignored)}`] : []),
+    ...(left.closed.length > 0 ? [`Nobody could look into these folders of theirs, so they are not in your copy: ${short(left.closed)}`] : []),
   ];
 }
 /** A list that can be long. */

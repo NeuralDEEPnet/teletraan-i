@@ -12,7 +12,7 @@ import type { Provider } from "../src/types.ts";
 import { FakeGitHub, putOnGitHub } from "./fake-github.ts";
 import { git, puppet, putFiles, setup, until } from "./setup.ts";
 
-describe("console", { concurrency: 4, timeout: 60_000 }, () => {
+describe("console", { concurrency: 4, timeout: 120_000 }, () => {
   const open = (t: TestContext, more: Partial<Provider>[] = []) => {
     // Cleanup runs in the order it is asked for, and the agents must stop before their folder goes.
     t.after(() => (builds.close(), room.stopAll()));

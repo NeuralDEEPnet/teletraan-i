@@ -72,8 +72,8 @@ export function showPath(path: string): string {
 const goAround = (folder: string): string[] =>
   existsSync(join(folder, process.platform === "win32" ? "go.exe" : "go")) && existsSync(join(folder, "../src/runtime")) ? [join(folder, "..")] : [];
 
-/** This folder, or all that is in it if some of that stays closed. */
-function without(closed: string[], folder: string): string[] {
+/** This folder, or all that is in it without these places if some of them are in there. */
+export function without(closed: string[], folder: string): string[] {
   if (closed.some((place) => relative(place, folder) === "")) return [];
   if (!closed.some((place) => isInside(folder, place))) return [folder];
   try {

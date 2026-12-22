@@ -86,6 +86,8 @@ export interface AgentView extends Pick<Agent, "id" | "name" | "provider" | "tas
   /** How many files it changed. */
   files: number;
   branch?: string;
+  /** Whether it can see the names of everything in the person's folder, because that is too big for a copy. */
+  seesNames: boolean;
 }
 
 export interface RequestView extends ApprovalRequest, Pick<Pending, "number" | "risks" | "isRepeat" | "asksFirst"> {

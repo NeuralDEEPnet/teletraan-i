@@ -12,7 +12,7 @@ import { claude } from "./providers/claude.ts";
 import { codex } from "./providers/codex.ts";
 import { isOpen, markOpen, readRecords, saveRecord, type EarlierRoom } from "./records.ts";
 import type { Provider } from "./types.ts";
-import { commonDirOf } from "./workspace.ts";
+import { commonDirsOf } from "./workspace.ts";
 
 export const providers: Provider[] = [claude, codex];
 
@@ -77,7 +77,7 @@ export function openRoom({ repo, tool, onEvent, onPlan, onBuilds, onBuildsEnd, r
   });
   /** What earlier runs left behind here. Leaves out this one, and those that are still open in another window. */
   const earlier = async (): Promise<EarlierRoom[]> => {
-    const rooms = readRecords(worktrees, await commonDirOf(repo));
+    const rooms = readRecords(worktrees, await commonDirsOf(repo));
     const inUse = await Promise.all(rooms.map((room) => room.id === id || isOpen(folder, room.id)));
     return rooms.filter((_, index) => !inUse[index]);
   };

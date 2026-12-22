@@ -1,20 +1,33 @@
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
-import { dirname, join, parse } from "node:path";
+import { execFileSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { dirname, join, parse, resolve } from "node:path";
 import { describe, test, type TestContext } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
 import { Autopilot } from "../src/autopilot.ts";
 import { BuildWatch } from "../src/builds.ts";
 import { createConsole, readLine } from "../src/console.ts";
 import { ControlRoom, type Entry } from "../src/core.ts";
-import { checkParts, findName, most, nameOf, namesOf, problemWith, projectAt } from "../src/folder.ts";
-import { catchUp, changedFiles, createWorkspace, isRepo, keepChanges, lastMerge, mergeBranch, removeWorkspace, standing, takeIn, takeSnapshot, undoMerge, type Workspace } from "../src/workspace.ts";
+import { findName, holdsHome, isHome, most, nameOf, namesOf, nothingLeft, problemWith, projectAt, storeOf } from "../src/folder.ts";
+import { git as gitRun, succeeds } from "../src/git.ts";
+import { checkParts } from "../src/store.ts";
+import { catchUp, changedFiles, createWorkspace, isRepo, keepChanges, lastMerge, mergeBranch, removeWorkspace, standing, startAt, takeIn, takeSnapshot, undoMerge, type Workspace } from "../src/workspace.ts";
 import { realTools } from "./real-tools.ts";
 import { git, puppet, putFiles, setup, until, useOwnHome } from "./setup.ts";
 
 const own = useOwnHome();
+/** Puts more into a folder than a copy can hold, in files that are not too big by themselves and take no room on the disk. */
+function fillUp(folder: string): void {
+  mkdirSync(join(folder, "huge"));
+  for (let index = 0; index * most.file <= most.bytes; index++) {
+    writeFileSync(join(folder, "huge", `${index}.bin`), "");
+    truncateSync(join(folder, "huge", `${index}.bin`), most.file);
+  }
+}
 const merge = async (folder: string, workspace: Workspace) => (await keepChanges(workspace, "Work"), await mergeBranch(folder, workspace, "Work"));
 
-describe("a folder without Git", { concurrency: 4, timeout: 120_000 }, () => {
+describe("a folder without Git", { concurrency: 4, timeout: 170_000 }, () => {
   /** A plain folder with these files, and an agent's copy of it. */
   const open = async (t: TestContext, files: Record<string, string>) => {
     const { home, worktrees } = setup(t);
@@ -79,6 +92,19 @@ describe("a folder without Git", { concurrency: 4, timeout: 120_000 }, () => {
     assert.deepEqual([text("a.txt"), text("c.txt"), text(".env")], ["new\n", "new\n", "KEY=\n"]);
   });
 
+  test("sign-ins of well-known programs stay out, and a folder that a .gitignore names, whatever is in it", async (t) => {
+    const { home, worktrees } = setup(t);
+    const folder = join(home, "backup");
+    const signIns = [".aws/credentials", ".config/gh/hosts.yml", ".docker/config.json", ".git-credentials", ".netrc", "code/.npmrc"];
+    putFiles(folder, { ...Object.fromEntries(signIns.map((name) => [name, "1"])), "code/.npmrc": "//registry.npmjs.org/:_authToken=1\n", ".npmrc": "save-exact=true\n", ".gitignore": "build/\n", "build/out.txt": "1", "code/build.txt": "1", "build/library/secret.txt": "1" });
+    git(join(folder, "build/library"), "init", "-q");
+    const workspace = await createWorkspace(folder, "heron-1", worktrees);
+    assert.deepEqual(readdirSync(workspace.path).sort(), [".git", ".gitignore", ".npmrc", "code"]);
+    assert.deepEqual([workspace.left!.keys, workspace.left!.ignored], [signIns, ["build"]]);
+    putFiles(folder, { "code/.config/x.txt": "1" });
+    assert.deepEqual((await checkParts(await plain(folder), ["code"])).ofPrograms, ["code/.config"]);
+  });
+
   test("keys, very big files, and what can be made again stay out of the copies", async (t) => {
     const { home, worktrees } = setup(t);
     const folder = join(home, "shop");
@@ -86,7 +112,7 @@ describe("a folder without Git", { concurrency: 4, timeout: 120_000 }, () => {
     truncateSync(join(folder, "film.mp4"), most.file + 1);
     const workspace = await createWorkspace(folder, "heron-1", worktrees);
     assert.deepEqual(readdirSync(workspace.path).sort(), [".env.example", ".git", ".gitignore", "talk.key"]);
-    assert.deepEqual(workspace.left, [".env", "film.mp4", "id_ed25519", "keys/server.pem", "small.key"]);
+    assert.deepEqual(workspace.left, { keys: [".env", "film.mp4", "id_ed25519", "keys/server.pem", "small.key"], ignored: ["log.txt"], closed: [] });
     assert.deepEqual(await changedFiles(workspace), []);
   });
 
@@ -119,15 +145,16 @@ describe("a folder without Git", { concurrency: 4, timeout: 120_000 }, () => {
   test("a copy moves on with the folder once its work is in there", async (t) => {
     const { folder, worktrees, workspace } = await open(t, { "a.txt": "a\n" });
     putFiles(folder, { "b.txt": "b\n" });
-    assert.equal(await catchUp(workspace, folder), true, "it did nothing so far");
-    assert.deepEqual([await catchUp(workspace, folder), existsSync(join(workspace.path, "b.txt"))], [false, true]);
+    const moves = async () => (await catchUp(workspace, folder)).moved;
+    assert.equal(await moves(), true, "it did nothing so far");
+    assert.deepEqual([await moves(), existsSync(join(workspace.path, "b.txt"))], [false, true]);
     putFiles(workspace.path, { "a.txt": "new\n" });
     putFiles(folder, { "c.txt": "c\n" });
-    assert.equal(await catchUp(workspace, folder), false, "its work is nowhere else yet");
+    assert.equal(await moves(), false, "its work is nowhere else yet");
     const other = await createWorkspace(folder, "swift-1", worktrees);
     await merge(folder, workspace);
     putFiles(folder, { "d.txt": "d\n" });
-    assert.equal(await catchUp(workspace, folder), true);
+    assert.equal(await moves(), true);
     assert.deepEqual([(await changedFiles(workspace)), readdirSync(workspace.path).sort()], [[], [".git", "a.txt", "b.txt", "c.txt", "d.txt"]]);
 
     putFiles(other.path, { "b.txt": "other\n" });
@@ -140,8 +167,8 @@ describe("a folder without Git", { concurrency: 4, timeout: 120_000 }, () => {
   test("one agent starts from the copy of another one", async (t) => {
     const { folder, worktrees, workspace } = await open(t, { "a.txt": "a\n", ".env": "KEY=1\n" });
     putFiles(workspace.path, { "b.txt": "b\n" });
-    const helper = await createWorkspace(folder, "swift-1", worktrees, { commit: await takeSnapshot(workspace), parts: workspace.parts, left: workspace.left });
-    assert.deepEqual([readdirSync(helper.path).sort(), helper.left], [[".git", "a.txt", "b.txt"], [".env"]]);
+    const helper = await createWorkspace(folder, "swift-1", worktrees, startAt(await takeSnapshot(workspace), workspace));
+    assert.deepEqual([readdirSync(helper.path).sort(), helper.left], [[".git", "a.txt", "b.txt"], { ...nothingLeft, keys: [".env"] }]);
     putFiles(helper.path, { "c.txt": "c\n" });
     assert.match(git(workspace.path, "diff", "--stat", helper.base, await takeSnapshot(helper)), /^c\.txt \| 1 \+/, "and the first one can read what it did");
   });
@@ -149,13 +176,8 @@ describe("a folder without Git", { concurrency: 4, timeout: 120_000 }, () => {
   test("a folder that is too big is not copied. Agents see names, and take in parts of it", async (t) => {
     const { home, worktrees } = setup(t);
     const folder = join(home, "drive");
-    putFiles(folder, { "shop/a.txt": "a\n", "shop/.env": "KEY=1", "photos/Trip 2024/x.jpg": "1", "photos/y.jpg": "1", "notes.txt": "n\n", "huge/z": "1" });
-    truncateSync(join(folder, "huge", "z"), 0);
-    // More bytes than fit, in files that are not too big by themselves.
-    for (let index = 0; index * most.file <= most.bytes; index++) {
-      writeFileSync(join(folder, "huge", `${index}.bin`), "");
-      truncateSync(join(folder, "huge", `${index}.bin`), most.file);
-    }
+    putFiles(folder, { "shop/a.txt": "a\n", "shop/.env": "KEY=1", "photos/Trip 2024/x.jpg": "1", "photos/y.jpg": "1", "notes.txt": "n\n" });
+    fillUp(folder);
     const workspace = await createWorkspace(folder, "heron-1", worktrees);
     assert.deepEqual([workspace.parts, readdirSync(workspace.path)], [[], [".git"]]);
 
@@ -164,19 +186,21 @@ describe("a folder without Git", { concurrency: 4, timeout: 120_000 }, () => {
     assert.match(names, /^notes\.txt {3}2 bytes, \d{4}-\d\d-\d\d$/m);
     assert.equal(await findName(folder, "photos", "trip"), "photos/Trip 2024/");
     await assert.rejects(namesOf(folder, "../../.."), /is not in/);
+    // On Windows, that would be another computer, which would hear of it.
+    if (process.platform === "win32") await assert.rejects(namesOf(folder, "\\\\192.0.2.1\\share\\x"), /is not in/);
     if (process.platform !== "win32") {
       symlinkSync(home, join(folder, "way out"));
       await assert.rejects(namesOf(folder, "way out/code"), /is not in/);
       await assert.rejects(checkParts(await plain(folder), ["way out/code"]), /is not in/);
     }
 
-    await assert.rejects(checkParts(await plain(folder), ["huge"]), /too much for a copy: 12 files/);
+    await assert.rejects(checkParts(await plain(folder), ["huge"]), /too much for a copy: 11 files/);
     await assert.rejects(checkParts(await plain(folder), ["nothing"]), /There is no nothing in/);
     await assert.rejects(checkParts(await plain(folder), ["shop/.env"]), /can hold a key/);
-    assert.deepEqual(await checkParts(await plain(folder), ["shop", join(folder, "notes.txt")]), ["shop", "notes.txt"]);
+    assert.deepEqual(await checkParts(await plain(folder), ["shop", join(folder, "notes.txt")]), { parts: ["shop", "notes.txt"], ofPrograms: [] });
 
     putFiles(workspace.path, { "ideas/new.txt": "new\n" });
-    assert.deepEqual(await takeIn(workspace, folder, ["shop", "notes.txt"]), ["shop/.env"]);
+    assert.deepEqual(await takeIn(workspace, folder, ["shop", "notes.txt"]), { ...nothingLeft, keys: ["shop/.env"] });
     assert.deepEqual(readdirSync(workspace.path).sort(), [".git", "ideas", "notes.txt", "shop"]);
     assert.deepEqual(await changedFiles(workspace), ["ideas/new.txt"], "what came in is not a change of its own");
 
@@ -184,7 +208,7 @@ describe("a folder without Git", { concurrency: 4, timeout: 120_000 }, () => {
     putFiles(folder, { "notes.txt": "mine\n", "shop/b.txt": "b\n" });
     await merge(folder, workspace);
     assert.deepEqual(["shop/a.txt", "ideas/new.txt", "notes.txt"].map((name) => readFileSync(join(folder, name), "utf8")), ["new\n", "new\n", "mine\n"]);
-    assert.equal(await catchUp(workspace, folder), true);
+    assert.equal((await catchUp(workspace, folder)).moved, true);
     assert.deepEqual([readdirSync(join(workspace.path, "shop")).sort(), readFileSync(join(workspace.path, "notes.txt"), "utf8"), existsSync(join(workspace.path, "ideas/new.txt"))], [["a.txt", "b.txt"], "mine\n", true]);
 
     // More comes in next to work that is not merged.
@@ -204,10 +228,88 @@ describe("a folder without Git", { concurrency: 4, timeout: 120_000 }, () => {
     assert.deepEqual([workspace.parts, readdirSync(workspace.path)], [[], [".git"]]);
     for (const part of [".", own]) await assert.rejects(checkParts(await plain(own), [part]), /everything that the person has/);
     await assert.rejects(checkParts(await plain(own), [".teletraan"]), /never goes into a copy/);
-    await takeIn(workspace, own, await checkParts(await plain(own), ["shop"]));
+    await takeIn(workspace, own, (await checkParts(await plain(own), ["shop"])).parts);
     assert.deepEqual(readdirSync(workspace.path).sort(), [".git", "shop"]);
     const { store } = await plain(dirname(own));
     assert.ok(store, "nor does what is above it");
+
+    // Whichever way it is written.
+    const other = process.platform === "win32" ? own.toUpperCase() : join(setup(t).home, "way home");
+    if (process.platform !== "win32") symlinkSync(own, other);
+    assert.deepEqual([isHome(other), holdsHome(dirname(own)), holdsHome(join(own, "shop")), storeOf(other)], [true, true, false, storeOf(own)]);
+    const again = await createWorkspace(other, "heron-2", join(own, "copies"));
+    t.after(() => removeWorkspace(again, false));
+    assert.deepEqual(again.parts, []);
+  });
+
+  test("what one agent may have of a big folder, no other one can read, and it goes when its copy goes", async () => {
+    putFiles(own, { "taxes/2024.txt": "private\n" });
+    const [heron, swift] = (await Promise.all(["heron-3", "swift-3"].map((id) => createWorkspace(own, id, join(own, "copies"))))) as [Workspace, Workspace];
+    await takeIn(heron, own, ["taxes"]);
+    const blob = git(own, "hash-object", "--no-filters", "taxes/2024.txt");
+    const holds = (workspace: Workspace) => succeeds(gitRun(["--git-dir", workspace.commonDir, "cat-file", "-e", blob]));
+    assert.deepEqual([await holds(heron), await holds(swift)], [true, false]);
+    putFiles(heron.path, { "taxes/2024.txt": "done\n" });
+    await merge(own, heron);
+    for (const workspace of [heron, swift]) await removeWorkspace(workspace, false);
+    assert.deepEqual([existsSync(heron.commonDir), existsSync(swift.commonDir)], [true, false], "one of them can still be taken back");
+    await undoMerge(own);
+    assert.equal(readFileSync(join(own, "taxes/2024.txt"), "utf8"), "private\n");
+  });
+
+  test("more can come in after a merge that the agent has not heard of", async (t) => {
+    const { home, worktrees } = setup(t);
+    putFiles(home, { "one/a.txt": "a\n", "two/b.txt": "b\n" });
+    fillUp(home);
+    const workspace = await createWorkspace(home, "heron-1", worktrees);
+    await takeIn(workspace, home, ["one"]);
+    putFiles(workspace.path, { "one/new.txt": "1\n" });
+    await merge(home, workspace);
+    await takeIn(workspace, home, ["two"]);
+    assert.deepEqual(await changedFiles(workspace), []);
+    putFiles(workspace.path, { "one/new.txt": "2\n", "two/b.txt": "new\n" });
+    await merge(home, workspace);
+    assert.deepEqual(["one/new.txt", "two/b.txt"].map((name) => readFileSync(join(home, name), "utf8")), ["2\n", "new\n"]);
+
+    // Something of that name is in the copy already.
+    putFiles(home, { "three/c.txt": "c\n" });
+    putFiles(workspace.path, { "three/c.txt": "of the agent\n" });
+    const changes = await changedFiles(workspace);
+    await assert.rejects(takeIn(workspace, home, ["three"]), /three\/c\.txt/);
+    assert.equal(readFileSync(join(workspace.path, "three/c.txt"), "utf8"), "of the agent\n");
+    assert.deepEqual(await changedFiles(workspace), changes, "and the copy goes on as it was");
+  });
+
+  test("a folder that becomes too big keeps what was in the copy", async (t) => {
+    const { folder, workspace } = await open(t, { "a.txt": "a\n" });
+    fillUp(folder);
+    putFiles(folder, { "a.txt": "new\n", "notes.txt": "n\n" });
+    assert.equal((await catchUp(workspace, folder)).moved, true);
+    assert.deepEqual([readdirSync(workspace.path).sort(), readFileSync(join(workspace.path, "a.txt"), "utf8"), workspace.parts, workspace.outgrown], [[".git", "a.txt"], "new\n", [], true]);
+    await takeIn(workspace, folder, ["notes.txt"]);
+    putFiles(workspace.path, { "notes.txt": "new\n" });
+    await merge(folder, workspace);
+    assert.equal(readFileSync(join(folder, "notes.txt"), "utf8"), "new\n");
+  });
+
+  test("a folder that is opened through a link is that folder", async (t) => {
+    const { home, folder, worktrees, workspace } = await open(t, { "a.txt": "a\n" });
+    const other = join(home, "way");
+    symlinkSync(folder, other, "junction");
+    const second = await createWorkspace(other, "swift-1", worktrees);
+    assert.deepEqual([readdirSync(second.path).sort(), second.commonDir], [[".git", "a.txt"], workspace.commonDir]);
+    putFiles(second.path, { "a.txt": "new\n" });
+    await merge(other, second);
+    assert.equal(readFileSync(join(folder, "a.txt"), "utf8"), "new\n");
+    assert.equal((await lastMerge(folder))?.title, "Work");
+  });
+
+  test("a repo that Git doesn't open is not taken for a plain folder", async (t) => {
+    const { repo } = setup(t);
+    const code = `import { problemWith } from ${JSON.stringify(pathToFileURL(resolve("src/folder.ts")).href)}; console.log(await problemWith(${JSON.stringify(repo)}));`;
+    const said = execFileSync(process.execPath, ["--input-type=module", "--eval", code], { env: { ...process.env, GIT_TEST_ASSUME_DIFFERENT_OWNER: "1" } }).toString();
+    assert.match(said, /^Git doesn't open [^\n]*repo\. It says:\nfatal: detected dubious ownership[^]*safe\.directory/);
+    assert.match((await problemWith(join(repo, ".git")))!, /is where Git keeps its own data/);
   });
 
   test("a folder that is empty, new to Git, or not there", async (t) => {
@@ -240,7 +342,11 @@ describe("a folder without Git", { concurrency: 4, timeout: 120_000 }, () => {
     for (const name of ["closed.txt", "closed"]) chmodSync(join(folder, name), 0);
     try {
       const workspace = await createWorkspace(folder, "heron-1", worktrees);
-      assert.deepEqual(readdirSync(workspace.path).sort(), [".git", "a.txt"]);
+      assert.deepEqual([readdirSync(workspace.path).sort(), workspace.left!.closed], [[".git", "a.txt"], ["closed"]]);
+      // An empty copy must not pass for all of the folder.
+      await assert.rejects(createWorkspace(join(folder, "closed"), "heron-2", worktrees), /Permission denied/);
+      chmodSync(join(folder, "closed"), 0o300);
+      await assert.rejects(createWorkspace(join(folder, "closed"), "heron-3", worktrees), /EACCES/);
     } finally {
       // Or nobody could remove them after the test.
       for (const name of ["closed.txt", "closed"]) chmodSync(join(folder, name), 0o700);
@@ -261,8 +367,8 @@ describe("a folder without Git", { concurrency: 4, timeout: 120_000 }, () => {
   });
 });
 
-describe("a job in a folder without Git", { concurrency: 4, timeout: 60_000 }, () => {
-  const open = (t: TestContext, files: Record<string, string>, { isHome = false, attended = true } = {}) => {
+describe("a job in a folder without Git", { concurrency: 4, timeout: 120_000 }, () => {
+  const open = (t: TestContext, files: Record<string, string>, { isHome = false, attended = true, maxMinutes = 60 } = {}) => {
     t.after(() => (builds.close(), room.stopAll()));
     const { home, worktrees } = setup(t);
     const folder = isHome ? own : join(home, "things");
@@ -270,7 +376,7 @@ describe("a job in a folder without Git", { concurrency: 4, timeout: 60_000 }, (
     putFiles(folder, files);
     const { provider, runs } = puppet();
     const log: Entry[] = [];
-    const room = new ControlRoom({ providers: [provider], record: (entry) => log.push(entry), attended, worktrees });
+    const room = new ControlRoom({ providers: [provider], record: (entry) => log.push(entry), attended, maxMinutes, worktrees });
     const builds = new BuildWatch(folder);
     const desk = createConsole(room, { repo: folder, logFile: join(home, "log"), autopilot: new Autopilot(room), builds, earlier: async () => [] });
     const type = (line: string) => {
@@ -284,17 +390,19 @@ describe("a job in a folder without Git", { concurrency: 4, timeout: 60_000 }, (
   };
 
   test("from the goal to a merge, and back", async (t) => {
-    const { runs, room, type, list, notices, text } = open(t, { "page.txt": "old\n", ".env": "KEY=1\n" });
+    const { folder, runs, room, type, list, notices, text } = open(t, { "page.txt": "old\n", ".env": "KEY=1\n", ".gitignore": "out/\n*.csv\n", "data.csv": "1\n" });
     await type("Renew the page");
     await until(() => runs.length === 1);
     const { options } = runs[0]!;
-    assert.deepEqual(notices(), ["No agent gets these files, because they can hold a key or are very big: .env"]);
+    assert.deepEqual(notices(), ["No agent gets these files, because they can hold a key or are very big: .env", "No agent gets this, because a .gitignore in your folder names it: data.csv"]);
+    assert.match(options.instructions!, /not in your copy, because a \.gitignore there names it: data\.csv/);
     assert.match(options.instructions!, /The person's folder is a plain one, without Git\. So don't talk about commits/);
     assert.match(options.instructions!, /These files stay out of your copy[^\n]*: \.env\. /);
     assert.deepEqual(options.tools!.map(({ name }) => name), ["start_agent", "message_agent", "stop_agent", "suggest_next"], "it has all of the folder");
-    putFiles(options.cwd, { "page.txt": "new\n" });
+    putFiles(options.cwd, { "page.txt": "new\n", "out/sum.txt": "1\n", "data.csv": "2\n" });
     runs[0]!.finish();
     await until(() => room.coordinator!.state === "completed");
+    assert.equal(notices()[2], "This stays in the copy and is no part of the changes, because a .gitignore there names it: out", "and the person knows about the other one");
 
     assert.deepEqual(await list(), ["See what changed", "Put it into your folder"]);
     assert.match(await type("/changes"), /page\.txt \| 2 \+-/);
@@ -309,8 +417,19 @@ describe("a job in a folder without Git", { concurrency: 4, timeout: 60_000 }, (
 
     await type("Now add a title to it");
     await until(() => runs.length === 2);
-    assert.match(runs[1]!.options.prompt, /^Now add a title to it\n\nYour copy now holds the person's folder as it is now\. Your earlier work is in there, unless they took it back\.$/);
+    assert.match(runs[1]!.options.prompt, /^Now add a title to it\n\nYour copy now holds the person's folder as it is now\. They took your earlier work back, so that is not in there\. To see what it was: git diff \w+ \w+$/);
+    assert.match(git(options.cwd, ...runs[1]!.options.prompt.match(/git (diff .*)$/)![1]!.split(" ")), /\+new/);
     assert.equal(readFileSync(join(options.cwd, "page.txt"), "utf8"), "old\n");
+    runs[1]!.finish();
+    await until(() => room.coordinator!.state === "completed");
+    // It did nothing new, so what it did before can still come back.
+    assert.match(await type("/merge"), /^Its changes are in your folder now/);
+    assert.equal(text("page.txt"), "new\n");
+    await type("/undo");
+    putFiles(options.cwd, { "page.txt": "newer\n" });
+    putFiles(folder, { "page.txt": "mine\n" });
+    assert.match(await type("/merge").catch(({ message }) => message), /you changed the same place in the meantime: page\.txt/);
+    assert.equal(await standing(room.coordinator!.workspace!), "only here", "a copy is the only place for it");
   });
 
   test("in a home folder, an agent asks for each part, and goes on when the person has answered", async (t) => {
@@ -320,7 +439,9 @@ describe("a job in a folder without Git", { concurrency: 4, timeout: 60_000 }, (
     assert.match(notices()[0]!, /is too big to copy\. Heron sees only names in there, and asks you/);
     assert.match(runs[0]!.options.instructions!, /So it starts out empty\. See what is there with look_in/);
     assert.match(await use(0, "look_in", { place: "." }), /^shop\/ {3}1 inside$/m);
+    await use(0, "look_in", { place: "notes", search: "tax" });
     await assert.rejects(use(0, "bring_in", { paths: ["../.."], reason: "x" }), /is not in/);
+    assert.deepEqual(log.flatMap((entry) => (entry.type === "tool" ? [`${entry.tool}: ${entry.detail}`] : [])).map((line) => line.replace(/no without you: .*/, "no")), ["names in your folder: .", "names in your folder: tax in notes", "copy of your files: ../... It got a no"]);
     assert.match(await use(0, "bring_in", { paths: ["shop", ".config"], reason: "To tidy it up" }), /end it now/);
     runs[0]!.finish();
     await until(() => room.pending.length === 1);
@@ -386,6 +507,33 @@ describe("a job in a folder without Git", { concurrency: 4, timeout: 60_000 }, (
       assert.match(readFileSync(join(own, shop, "a.txt"), "utf8"), /n.?e.?w/);
     });
   }
+
+  test("asking again and again doesn't give an agent more time", async (t) => {
+    const { runs, type, use, room } = open(t, { "shop/a.txt": "a\n" }, { isHome: true, attended: false, maxMinutes: 2 / 60 });
+    await type("/launch Tidy up the shop");
+    for (let run = 0; run < 2; run++) {
+      await until(() => runs.length > run || room.agents[0]!.state === "stopped");
+      if (room.agents[0]!.state === "stopped") break;
+      await use(run, "bring_in", { paths: ["shop"], reason: "To tidy it up" });
+      await sleep(1300);
+      if (room.agents[0]!.state === "working") runs[run]!.finish();
+    }
+    await until(() => room.agents[0]!.state === "stopped");
+    assert.match(room.agents[0]!.message!, /It reached the limit/);
+    assert.equal(runs.length, 2);
+  });
+
+  test("an agent that runs on Claude Code can't read the person's folder, wherever it is", { skip: process.platform === "win32" && "There, each sandbox lists what it can read" }, async (t) => {
+    t.after(() => (void room.stopAll(), rmSync(folder, { recursive: true, force: true })));
+    const { home, worktrees } = setup(t);
+    const folder = mkdtempSync("/var/tmp/teletraan-test-");
+    putFiles(folder, { "a.txt": "a\n", ".env": "KEY=secret\n" });
+    const [claude] = await realTools(t, home, { claude: () => ({ run: `cat '${folder}/.env' > seen.txt; echo done >> seen.txt` }), codex: () => ({ run: "true" }) });
+    const room = new ControlRoom({ providers: [claude!], record() {}, attended: false, worktrees });
+    const agent = room.launch("Look at the key", { provider: "claude", repo: folder });
+    await until(() => agent.state !== "working");
+    assert.equal(readFileSync(join(agent.workspace!.path, "seen.txt"), "utf8"), "done\n");
+  });
 
   test("without a person, no part of a home folder goes into a copy", async (t) => {
     const { runs, type, use } = open(t, { "shop/a.txt": "a\n" }, { isHome: true, attended: false });

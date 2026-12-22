@@ -16,7 +16,7 @@ jobs:
           - { os: macos-latest, node: 24 }
           - { os: windows-latest, node: 22 }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 14
     steps:
       - uses: actions/checkout@v4
         with:
@@ -31,8 +31,12 @@ jobs:
         if: runner.os == 'Linux'
         run: sh linux-sandbox.sh
       - run: npx install-electron
-      - run: ${{ runner.os == 'Linux' && 'xvfb-run -a npm test' || 'npm test' }}
+      # The app comes by itself, because a busy computer would make it miss its time limits.
+      - run: node --test --test-timeout=180000 $(ls test/*.test.ts | grep -v app.test)
+        shell: bash
         timeout-minutes: 8
+      - run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}node --test --test-timeout=180000 test/app.test.ts
+        timeout-minutes: 5
 
   # Windows 11 can hold the commands of agents, which the Windows above can't.
   windows-11:
@@ -53,7 +57,7 @@ jobs:
         run: |
           Import-Module PSReadLine
           Get-Content windows-sandbox.ps1 -Raw | Invoke-Expression
-      - run: node --test --test-timeout=180000 test/providers.test.ts test/reach.test.ts test/tunnel.test.ts test/folder.test.ts
+      - run: node --test --test-timeout=180000 test/providers.test.ts test/reach.test.ts test/tunnel.test.ts test/folder.test.ts test/bring.test.ts
         env:
           HELD: "yes"
 

@@ -175,8 +175,13 @@ function changesTab(agent: AgentView): ComponentChild {
   loadChanges(agent);
   const { view: found, diffs } = changes.get(agent.id)!;
   if (!found) return h("p", { class: "quiet" }, "Looking at its copy.");
-  if (found.files.length === 0) return h("p", { class: "quiet" }, "It has not changed anything.");
-  const isBusy = agent.standing === "working" || agent.standing === "needs you";
+  // What the person took back is not in its copy any more once it did something else.
+  if (found.files.length === 0 && agent.changes !== "taken back") return h("p", { class: "quiet" }, "It has not changed anything.");
+  const isBusy = agent.standing === "working" || agent.standing === "needs you" || ui.isMerging;
+  const merge = (...words: string[]) => {
+    change({ isMerging: true });
+    void run(...words).finally(() => change({ isMerging: false }));
+  };
   const isPlain = view.desk!.project.isPlain;
   const about = {
     "none": agent.onTeam ? "Teletraan takes these over when they are good." : "",
@@ -193,9 +198,9 @@ function changesTab(agent: AgentView): ComponentChild {
         h("summary", null, h("code", null, file), h("span", null, added === undefined ? "not text" : `+${added} −${removed}`)),
         h("pre", { class: "diff" }, diffLines(diffs.get(file) ?? "").map((line) => h("span", { class: { "+": "added", "-": "removed", "@": "place" }[line[0] ?? ""] ?? "" }, line || " "))))),
     !agent.onTeam && agent.changes !== "merged" && h("div", { class: "actions" },
-      h("button", { class: "go", disabled: isBusy, onClick: () => void run("merge", agent.name) }, agent.changes === "taken back" ? "Put it back in" : isPlain ? "Put into my folder" : "Merge into my branch"),
-      !isPlain && agent.changes === "to look over" && h("button", { disabled: isBusy, onClick: () => void run("keep", agent.name) }, "Keep on a branch")),
-    agent.canUndo && h("div", { class: "actions" }, h("button", { disabled: isBusy, onClick: () => void run("undo") }, "Take it back")));
+      h("button", { class: "go", disabled: isBusy, onClick: () => merge("merge", agent.name) }, agent.changes === "taken back" ? "Put it back in" : isPlain ? "Put into my folder" : "Merge into my branch"),
+      !isPlain && agent.changes === "to look over" && h("button", { disabled: isBusy, onClick: () => merge("keep", agent.name) }, "Keep on a branch")),
+    agent.canUndo && h("div", { class: "actions" }, h("button", { disabled: isBusy, onClick: () => merge("undo") }, "Take it back")));
 }
 
 // ---------- What it may do ----------
@@ -209,6 +214,7 @@ function limitsTab(agent: AgentView): ComponentChild {
     h("h4", null, "It may, without asking"),
     h("ul", null,
       h("li", null, "Read and change the files in its own copy of the project"),
+      agent.seesNames && h("li", null, "See the names, sizes and dates of what is in your folder"),
       asksFirst ? h("li", null, "Read files on this computer") : [
         h("li", null, "Run commands in there"),
         downloads && h("li", null, "Download public packages, such as with npm"),
@@ -220,9 +226,9 @@ function limitsTab(agent: AgentView): ComponentChild {
       h("button", { class: "small", onClick: () => void run("forget") }, "Ask me again about these"),
     ],
     h("h4", null, "It must ask you before it"),
-    h("ul", null, asksFirst && h("li", null, "Runs any command"), h("li", null, downloads ? "Uses the network for anything else" : "Uses the network"), h("li", null, "Does anything outside its copy")),
+    h("ul", null, asksFirst && h("li", null, "Runs any command"), h("li", null, downloads ? "Uses the network for anything else" : "Uses the network"), agent.seesNames && h("li", null, "Gets a copy of something in your folder"), h("li", null, "Does anything outside its copy")),
     h("h4", null, "It can’t"),
-    h("ul", null, h("li", null, view.desk?.project.isPlain ? "Change your own files" : "Change your own files or your Git branches"), !asksFirst && h("li", null, "Look into the rest of your home folder"), h("li", null, "See the keys of other services")),
+    h("ul", null, h("li", null, view.desk?.project.isPlain ? "Change your own files" : "Change your own files or your Git branches"), !asksFirst && h("li", null, agent.seesNames ? "Read the rest of your files" : "Look into the rest of your home folder"), h("li", null, "See the keys of other services")),
     h("h4", null, "Sign-in"),
     h("p", null, `It uses your own ${toolName(agent.provider)}${tool?.detail ? ` (${tool.detail})` : ""}. Teletraan I never sees the password.`));
 }

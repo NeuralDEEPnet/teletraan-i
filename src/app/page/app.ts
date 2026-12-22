@@ -7,7 +7,7 @@ import { metalTile } from "./metal.ts";
 import { firstStep, planned, pressNumber, toggleAutopilot } from "./next.ts";
 import { approve, panel, refuse, shownRequests } from "./panel.ts";
 import { drawPulses, firstLine, icon, iconFor, kick, lookOf, mark, styleOf, wordFor } from "./parts.ts";
-import { agents, begin, call, change, coordinator, firstTitle, isAnyReady, needy, plural, run, selected, toolName, ui, view } from "./state.ts";
+import { agents, begin, call, change, coordinator, firstTitle, isAnyReady, isLooking, needy, plural, run, selected, toolName, ui, view } from "./state.ts";
 import { toolList } from "./tools.ts";
 import { tell, tellBuilds, toggleVoice } from "./voice.ts";
 
@@ -81,6 +81,7 @@ function headline(): { text: string; about?: string; agent?: AgentView } {
   if (working.length > 0) return { text: "All calm", about: `${working.length === 1 ? `${working[0]!.name} is` : `${working.length} agents are`} working. ${then}` };
   if (builds?.state === "running") return { text: "All calm", about: `The build of ${builds.branch} is running, ${summary(builds)}.${left === undefined ? "" : " Autopilot waits for it."}` };
   if (agents().length > 0) return { text: "All calm", about: "Nobody is working. Say what should happen next." };
+  if (isLooking()) return { text: "Getting ready", about: `${firstTitle()}.` };
   return isAnyReady() ? { text: "Ready when you are", about: "Say what you want done." } : { text: "One step to go", about: view.tools.some(({ state }) => state === "signed out") ? "Sign in to one of your tools." : "Get one of the tools that agents run on." };
 }
 
@@ -92,7 +93,7 @@ function core(): ComponentChild {
     ? ["hot", [h("b", null, asking), h("span", null, asking === 1 ? "needs you" : "need you")]]
     : stuck > 0
       ? ["bad", [h("b", null, stuck), h("span", null, "stuck")]]
-      : ["", [mark(lead?.standing === "working" || lead?.standing === "leading"), h("span", null, lead ? wordFor(lead) : isAnyReady() ? "Ready" : view.tools.some(({ state }) => state === "signed out") ? "Sign in" : "Get a tool")]];
+      : ["", [mark(lead?.standing === "working" || lead?.standing === "leading"), h("span", null, lead ? wordFor(lead) : isAnyReady() ? "Ready" : isLooking() ? "Getting ready" : view.tools.some(({ state }) => state === "signed out") ? "Sign in" : "Get a tool")]];
   return h("button", { class: `core ${look}`, title: "Show what needs you, or Teletraan I", onClick: () => (isAnyReady() ? showNext() : change({ dialog: "tools" })) }, content);
 }
 
@@ -271,9 +272,10 @@ const nameOf = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? p
 
 /** What a window shows before the person has chosen a project, or while it opens. */
 const start = () => {
-  const isReady = isAnyReady();
+  // Until that is known, everything is where it is for most people, so that nothing moves under the finger.
+  const isReady = isAnyReady() || isLooking();
   const tools = h("section", { class: "screen" },
-    h("h2", null, isReady ? "Your tools" : firstTitle()),
+    h("h2", null, isAnyReady() ? "Your tools" : firstTitle()),
     !isReady && h("p", null, "Teletraan I has no account of its own. It runs on the tools of your own subscriptions, and one is enough. Each signs in with its own program, in your browser. Teletraan I never sees a password."),
     toolList());
   const folder = h("section", { class: "screen" },

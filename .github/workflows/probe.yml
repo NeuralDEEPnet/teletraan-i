@@ -34,6 +34,11 @@ jobs:
         shell: powershell
       - shell: bash
         run: |
-          sed -i 's/t.after(() => \[anthropic, openai\].forEach((model) => model.close()));/t.after(() => [anthropic, openai].forEach((model) => (console.log("LAST", model.requests.at(-1)?.slice(-2500)), model.close())));/' test/real-tools.ts
+          sed -i 's/  try {\r\?$/  const began = Date.now(); try {/; s/    return (await running).stdout;/    const said = (await running).stdout; (globalThis as any).onGit?.(args, Date.now() - began); return said;/' src/git.ts
+          node probe/speed.ts
+          git checkout src/git.ts
+      - shell: bash
+        run: |
+          sed -i 's/t.after(() => \[anthropic, openai\].forEach((model) => model.close()));/t.after(() => [anthropic, openai].forEach((model) => { const last = JSON.parse(model.requests.at(-1) ?? "{}"); console.log("LAST", JSON.stringify((last.messages ?? last.input ?? []).slice(-3))); model.close(); }));/' test/real-tools.ts
           grep -n LAST test/real-tools.ts
-          HELD=yes node --test --test-reporter=spec --test-timeout=180000 --test-name-pattern "itself, which finds" test/folder.test.ts | cut -c1-3000
+          HELD=yes node --test --test-reporter=spec --test-timeout=180000 --test-name-pattern "itself, which finds" test/folder.test.ts | cut -c1-6000

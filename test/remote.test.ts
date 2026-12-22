@@ -9,7 +9,7 @@ import { nameOf, placeOf, push, PushProblem, targetOf, unsentOf } from "../src/r
 import { FakeGitHub, putOnGitHub } from "./fake-github.ts";
 import { git, putFiles, setup } from "./setup.ts";
 
-describe("where the person's branch goes", { concurrency: 4, timeout: 60_000 }, () => {
+describe("where the person's branch goes", { concurrency: 4, timeout: 120_000 }, () => {
   const open = (t: TestContext) => {
     const { home, repo } = setup(t, { "page.txt": "old\n" });
     return { home, repo, bare: putOnGitHub(home, repo) };

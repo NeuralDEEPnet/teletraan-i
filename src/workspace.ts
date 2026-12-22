@@ -1,10 +1,13 @@
 import { randomBytes } from "node:crypto";
-import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { addParts, beginFolder, bringInto, filesIn, gitIn, plainNameOf, projectAt, stage, takeFolder, type Project } from "./folder.ts";
+import { bringInto, inTheWay } from "./bring.ts";
+import { addLeft, filesIn, forAll, gitIn, ignoredIn, isOfAgent, nothingLeft, otherLetters, plainNameOf, projectAt, storesOf, type LeftOut, type Plain, type Project } from "./folder.ts";
 import type { Gate } from "./gate.ts";
-import { git, namesIn, noPrograms, succeeds } from "./git.ts";
+import { asNames, git, GitError, namesIn, noPrograms, succeeds } from "./git.ts";
+import { realTarget } from "./reach.ts";
+import { addParts, beginFolder, forget, inTurn, own, stage, takeFolder, tipOf } from "./store.ts";
 import type { Packages } from "./types.ts";
 
 export interface Workspace {
@@ -18,8 +21,10 @@ export interface Workspace {
   commonDir: string;
   /** Which parts of a folder that Git doesn't keep are in the copy. "." is all of it, and none means that it is too big. */
   parts?: string[];
-  /** Files in there that stay out of the copy, because they can hold a key or are very big. */
-  left?: string[];
+  /** What is in there and stays out of the copy. */
+  left?: LeftOut;
+  /** All of the folder was in the copy once. Since then, it became too big for that. */
+  outgrown?: boolean;
 }
 
 /** What an agent's commands need besides its copy. It is next to the copy, and goes with it. */
@@ -38,25 +43,34 @@ export async function placeForPackages(workspace: Workspace, gate?: Gate): Promi
 }
 
 /** Where a copy begins, if not with what the person has: with another agent's snapshot. */
-export type Start = Pick<Workspace, "parts" | "left"> & { commit: string };
+export type Start = Pick<Workspace, "parts" | "left" | "outgrown"> & {
+  commit: string;
+  /** Our own Git data, if the folder is a plain one. */
+  store?: string;
+};
+/** The same start for another agent. */
+export const startAt = (commit: string, { parts, left, outgrown, commonDir }: Workspace): Start => ({ commit, parts, left, outgrown, store: parts && commonDir });
 
 /** Gives an agent its own Git worktree and branch, outside the person's folder. */
-export async function createWorkspace(repo: string, id: string, root: string, snapshot?: Start): Promise<Workspace> {
+export async function createWorkspace(repo: string, id: string, root: string, start?: Start): Promise<Workspace> {
   const { top, store } = await projectAt(repo);
-  const from = snapshot ?? (store ? await beginFolder({ top, store }) : undefined);
+  const from: Start | undefined = start ?? (store ? await beginFolder({ top, store }, id) : undefined);
   const branch = `teletraan/${id}`;
   const path = join(root, plainNameOf(top), id);
   await mkdir(dirname(path), { recursive: true });
   // The branch can be there already if Git gave up halfway. To track another one, Git would write in the repo's settings,
   // and only one agent at a time can do that.
-  const add = [...(store ? ["--git-dir", store] : ["-C", top]), ...(from ? noPrograms : []), "worktree", "add", "--no-track", "-B", branch, path];
+  const add = [...(from?.store ? ["--git-dir", from.store] : ["-C", top]), ...noPrograms, "worktree", "add", "--no-track", "-B", branch, path];
   // What an agent wrote must not choose where Git LFS connects to.
   if (from) await git([...add, from.commit], { GIT_LFS_SKIP_SMUDGE: "1" });
   else await git(add);
   const facts = await git(["-C", path, "rev-parse", "HEAD", "--path-format=absolute", "--git-dir", "--git-common-dir"]);
   const [base, gitDir, commonDir] = facts.trim().split(/\r?\n/) as [string, string, string];
-  return { path, branch, base, gitDir: resolve(gitDir), commonDir: resolve(commonDir), ...(store && { parts: from!.parts, left: from!.left }) };
+  return { path, branch, base, gitDir: realTarget(resolve(gitDir)), commonDir: realTarget(resolve(commonDir)), ...(from?.store && { parts: from.parts, left: from.left, outgrown: from.outgrown }) };
 }
+
+/** What a copy was made of. Stays the same if the person has Git keep their folder from now on. */
+const projectOf = async ({ parts, commonDir }: Workspace, repo: string): Promise<Project> => (parts ? { top: resolve(repo), store: commonDir } : { top: await topOf(repo) });
 
 /** Runs Git on a copy without trusting what the agent left there. */
 const safeGit = ({ gitDir, path }: Workspace, args: string[], env?: NodeJS.ProcessEnv) =>
@@ -66,10 +80,22 @@ const safeGit = ({ gitDir, path }: Workspace, args: string[], env?: NodeJS.Proce
 async function addEverything(workspace: Workspace, index = join(workspace.gitDir, "index")): Promise<void> {
   if (!workspace.parts) return void (await safeGit(workspace, ["add", "--all"], { GIT_INDEX_FILE: index }));
   // Agents make repos of their own in there, such as for a new project, and Git would not look into those.
-  const copy = { top: workspace.path, store: workspace.gitDir };
+  const copy = copyIn(workspace);
+  const { files } = await filesIn(copy);
   // What the person has stays in, also if the agent has Git ignore it from now on.
   const known = namesIn(await safeGit(workspace, ["ls-files", "-z"], { GIT_INDEX_FILE: index }));
-  await stage(copy, index, [...new Set([...known, ...(await filesIn(copy))])]);
+  const newNameOf = otherLetters(workspace.path, files);
+  const hasNewName = await forAll(known, 64, async (name) => (await newNameOf(name)) !== undefined);
+  await forget(copy, index, known.filter((_, index) => hasNewName[index]));
+  await stage(copy, index, [...new Set([...known.filter((_, index) => !hasNewName[index]), ...files])]);
+}
+const copyIn = ({ path, gitDir }: Workspace): Plain => ({ top: path, store: gitDir });
+
+/** What a .gitignore in a copy of a plain folder keeps out of the changes. In a repo, the person knows about theirs. */
+export async function ignoredBy(workspace: Workspace): Promise<string[]> {
+  if (!workspace.parts) return [];
+  const copy = copyIn(workspace);
+  return ignoredIn(copy, (await filesIn(copy)).repos);
 }
 
 /** Lets Git see the copy as it is now, and leaves the copy's own index alone. */
@@ -95,12 +121,14 @@ export const changedFiles = async (workspace: Workspace) => (await diff(workspac
 export const changeSummary = (workspace: Workspace) => diff(workspace, "--stat");
 export const changesTo = (workspace: Workspace, file: string) => diff(workspace, "--", `:(top,literal)${file}`);
 
-/** Files that bring something to life which no sandbox holds, and what to know about them. */
+/** Files that bring something to life which no sandbox holds, and what to know about them. A plain folder can hold many projects, or a home folder. */
 const lively: [files: RegExp, why: string][] = [
   [/(^|\/)(package(-lock)?\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|pyproject\.toml|requirements[^/]*\.txt|(uv|poetry)\.lock|Cargo\.(toml|lock)|go\.mod|Gemfile(\.lock)?)$/,
     "That is where new packages come in, and they run with your own rights once you install them."],
-  [/^\.github\/(workflows|actions)\/|^\.gitlab-ci\.yml$|^\.circleci\/|^(azure|bitbucket)-pipelines\.yml$|^Jenkinsfile$/, "Once you push, that runs with the keys of your project."],
-  [/^\.(husky|githooks)\/|^\.?lefthook\.ya?ml$|^\.pre-commit-config\.yaml$/, "Git runs that with your own rights, such as when you commit."],
+  [/(^|\/)(\.github\/(workflows|actions)\/|\.circleci\/|(\.gitlab-ci\.yml|(azure|bitbucket)-pipelines\.yml|Jenkinsfile)$)/, "Once you push, that runs with the keys of your project."],
+  [/(^|\/)(\.(husky|githooks)\/|(\.?lefthook\.ya?ml|\.pre-commit-config\.yaml)$)/, "Git runs that with your own rights, such as when you commit."],
+  [/(^|\/)(\.((bash|zsh|ksh|csh|tcsh)rc|profile|bash_(profile|login|logout|aliases)|z(shenv|profile|login|logout)|x(profile|initrc|session)|gitconfig)|autorun\.inf|(windows)?powershell\/[^/]*profile\.ps1|\.ssh\/(config|rc|authorized_keys))$|(^|\/)(\.config\/(autostart|systemd|fish|git)|Library\/Launch(Agents|Daemons)|Start Menu\/Programs\/Startup)\//i,
+    "Your computer or your own programs read that when they start, so it works with your own rights."],
 ];
 
 /** What to look at before a merge. */
@@ -142,8 +170,11 @@ export const isRepo = async (folder: string) => (await projectAt(folder)).store 
 /** Where Git keeps the data of the repo that this folder is in. The same for the repo and all copies of it. */
 export async function commonDirOf(repo: string): Promise<string> {
   const { store } = await projectAt(repo);
-  return store ?? resolve((await git(["-C", repo, "rev-parse", "--path-format=absolute", "--git-common-dir"])).trim());
+  return store ?? realTarget(resolve((await git(["-C", repo, "rev-parse", "--path-format=absolute", "--git-common-dir"])).trim()));
 }
+
+/** Every place where Git data about this folder can be. It can have been a plain one before, and agents of a big one have a store each. */
+export const commonDirsOf = async (repo: string): Promise<string[]> => [...new Set([await commonDirOf(repo), ...(await storesOf(repo))])];
 
 /** The branch that the person is on, if any. */
 export const branchOf = async (repo: string) => ((await isRepo(repo)) ? (await git(["-C", repo, "branch", "--show-current"])).trim() || undefined : undefined);
@@ -154,34 +185,54 @@ export const headOf = async (repo: string) => (await git(["-C", repo, "rev-parse
 /** How many files in the person's own checkout have changes that no copy gets, because they are not committed. */
 export const countUncommitted = async (repo: string) => ((await isRepo(repo)) ? (await git(["-C", repo, "status", "--porcelain"])).split("\n").filter(Boolean).length : 0);
 
-const isClean = async (workspace: Workspace) => (workspace.parts ? await changedSince(workspace, "HEAD") : await safeGit(workspace, ["status", "--porcelain", "--ignore-submodules=dirty"])) === "";
+const isClean = async (workspace: Workspace) => (workspace.parts ? await changedSince(workspace, "HEAD", "--name-only") : await safeGit(workspace, ["status", "--porcelain", "--ignore-submodules=dirty"])) === "";
 const lastCommit = async (workspace: Workspace) => (await safeGit(workspace, ["rev-parse", "HEAD"])).trim();
 
-/** Moves a copy on to what the person has now, if everything in it is part of that already. Returns whether that brought something new. */
-export async function catchUp(workspace: Workspace, repo: string): Promise<boolean> {
-  const { top, store } = await projectAt(repo);
-  if (!(await isClean(workspace))) return false;
+/** What a copy got when it moved on. */
+export interface News {
+  /** Whether anything in it is different now. */
+  moved: boolean;
+  /** Work of this agent that the person took back since, as the versions before and after it. */
+  takenBack: Pick<Merge, "before" | "after">[];
+}
+
+/** Moves a copy on to what the person has now, if everything in it is part of that already. */
+export async function catchUp(workspace: Workspace, repo: string): Promise<News> {
+  const stays: News = { moved: false, takenBack: [] };
+  const { top, store } = await projectOf(workspace, repo);
+  if (!(await isClean(workspace))) return stays;
   const head = await lastCommit(workspace);
-  const holdsIt = async (commit: string) => (await safeGit(workspace, ["merge-base", head, commit])).trim() === head;
-  if (store && !(await holdsIt("refs/heads/folder"))) return false;
-  const now = store ? await takeFolder({ top, store }, workspace.parts!, head) : { commit: await headOf(repo), left: undefined };
-  if (!store && !(await holdsIt(now.commit))) return false;
+  const holds = (commit: string, older: string) => succeeds(safeGit(workspace, ["merge-base", "--is-ancestor", older, commit]));
+  if (store && !(await holds(own, head))) return stays;
+  const now = store ? await takeFolder({ top, store }, workspace.parts!, head) : { commit: await headOf(repo) };
+  if (!store && !(await holds(now.commit, head))) return stays;
   const isSame = head === now.commit || (await safeGit(workspace, ["diff", "--name-only", head, now.commit])) === "";
   if (head !== now.commit) await safeGit(workspace, ["merge", "--ff-only", "--quiet", now.commit]);
   // From here on, its changes are what comes after this.
-  Object.assign(workspace, { base: now.commit, ...(store && { left: now.left }) });
-  return !isSame;
+  workspace.base = now.commit;
+  if ("left" in now) workspace.left = now.left;
+  if ("tooBig" in now) Object.assign(workspace, { parts: workspace.parts!.filter((part) => part !== "."), outgrown: true });
+  const back = await forAll(takenBackOf(workspace, await mergesIn(workspace.commonDir)), 4, async (merge) => ((await holds(head, merge.undone!)) ? [] : [merge]));
+  return { moved: !isSame, takenBack: back.flat() };
 }
 
 /**
  * Takes more of the person's folder into a copy. The agent must not be at work, because it could lead us astray with a
  * link. Returns what stayed out.
  */
-export async function takeIn(workspace: Workspace, repo: string, parts: string[]): Promise<string[]> {
-  const { top, store } = await projectAt(repo);
-  const { commit, left } = await addParts({ top, store: store! }, workspace.base, parts);
-  await safeGit(workspace, ["merge", "--quiet", "--no-edit", commit]);
-  Object.assign(workspace, { base: commit, parts: [...new Set([...workspace.parts!, ...parts])], left: [...new Set([...(workspace.left ?? []), ...left])] });
+export async function takeIn(workspace: Workspace, repo: string, parts: string[]): Promise<LeftOut> {
+  const project = { top: resolve(repo), store: workspace.commonDir };
+  // Its last work can be in the folder already. Then this comes after it, or the next merge would bring that once more.
+  const base = (await safeGit(workspace, ["merge-base", "HEAD", (await tipOf(project))!])).trim();
+  const { commit, left } = await addParts(project, base, parts);
+  try {
+    await safeGit(workspace, ["merge", "--quiet", "--no-edit", commit]);
+  } catch (error) {
+    // Or Git would wait for someone who sorts that out.
+    await safeGit(workspace, ["merge", "--abort"]).catch(() => {});
+    throw error;
+  }
+  Object.assign(workspace, { base: commit, parts: [...new Set([...workspace.parts!, ...parts])], left: addLeft(workspace.left ?? nothingLeft, left) });
   return left;
 }
 
@@ -189,10 +240,13 @@ export async function takeIn(workspace: Workspace, repo: string, parts: string[]
 export async function standing(workspace: Workspace): Promise<"only here" | "on its branch" | "merged" | "taken back" | "no changes"> {
   if (!(await isClean(workspace))) return "only here";
   const head = await lastCommit(workspace);
-  if (head === workspace.base) return "no changes";
-  const branches = await safeGit(workspace, ["for-each-ref", "--format=%(refname:short)", "--contains", head, "refs/heads", "refs/remotes"]);
-  if (!branches.split(/\r?\n/).some((name) => name !== "" && name !== workspace.branch)) return "on its branch";
-  return (await mergesIn(workspace.commonDir)).findLast(({ branch }) => branch === workspace.branch)?.undone ? "taken back" : "merged";
+  const isBack = takenBackOf(workspace, await mergesIn(workspace.commonDir)).length > 0;
+  if (head === workspace.base) return isBack ? "taken back" : "no changes";
+  const branches = (await safeGit(workspace, ["for-each-ref", "--format=%(refname)", "--contains", head, "refs/heads", "refs/remotes"])).split(/\r?\n/).filter(Boolean);
+  // Another agent can have started from it, and its branch can go at any time. Nobody looks for a branch where there is no repo.
+  const isElsewhere = workspace.parts ? branches.includes(own) : branches.some((name) => !name.startsWith("refs/heads/teletraan/"));
+  if (!isElsewhere) return workspace.parts ? "only here" : "on its branch";
+  return isBack ? "taken back" : "merged";
 }
 
 /** Deletes a copy. Its branch goes too, unless that holds work that is nowhere else. */
@@ -200,7 +254,10 @@ export async function removeWorkspace(workspace: Workspace, keepBranch: boolean)
   const { commonDir, path, branch } = workspace;
   await git(["--git-dir", commonDir, ...noPrograms, "worktree", "remove", "--force", path]);
   for (const place of Object.values(packagesOf(workspace))) await rm(place, { recursive: true, force: true });
-  if (!keepBranch) await git(["--git-dir", commonDir, "branch", "--quiet", "-D", branch]);
+  if (!keepBranch) await git(["--git-dir", commonDir, ...noPrograms, "branch", "--quiet", "-D", branch]);
+  // Nobody needs the store of an agent once it has no copy, and nothing to take back.
+  const isInUse = !isOfAgent(commonDir) || (await readdir(join(commonDir, "worktrees")).catch(() => [])).length > 0 || (await mergesIn(commonDir)).length > 0;
+  if (!isInUse) await rm(commonDir, { recursive: true, force: true, maxRetries: 3 });
 }
 
 /** A name for commits, if the person has not told Git theirs. Without one, Git makes no commit. */
@@ -211,17 +268,36 @@ async function signedBy(run: (...args: string[]) => Promise<string>): Promise<No
   return { GIT_AUTHOR_NAME: username, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: username, GIT_COMMITTER_EMAIL: email };
 }
 
+/** Files that a .gitignore names, and that a commit would write over. Git does that as if they could always be made again. */
+async function ignoredFilesIn(top: string, commit: string): Promise<string[]> {
+  const inRepo = (...args: string[]) => git(["-C", top, ...noPrograms, ...args]);
+  const base = (await inRepo("merge-base", "HEAD", commit)).trim();
+  const named = async (state: string) => namesIn(await inRepo("diff", "--name-only", "--no-renames", "-z", `--diff-filter=${state}`, base, commit));
+  const [comes, goes] = [await named("A"), new Set(await named("D"))];
+  const found = await forAll(comes, 16, async (name) => {
+    const inWay = await inTheWay(top, name, goes);
+    const about = inWay.length === 0 ? await lstat(join(top, name)).catch(() => undefined) : undefined;
+    if (!about?.isFile()) return about?.isSymbolicLink() ? [name] : inWay;
+    const [there, then] = await Promise.all([inRepo("hash-object", "--", name), inRepo("rev-parse", `${commit}:${name}`)]);
+    return there === then ? [] : [name];
+  });
+  // For all others, it says itself that they are in the way.
+  return namesIn(await git(["-C", top, ...noPrograms, "check-ignore", "-z", "--stdin"], {}, asNames(found.flat())).catch((error) => (error instanceof GitError ? error.said : "")));
+}
+
 /** Merges a commit into the branch that the person is on. If that doesn't work, everything stays as it was. */
-async function mergeInto(repo: string, commit: string): Promise<void> {
+async function mergeInto(top: string, commit: string): Promise<void> {
   // The changes can hold hooks, and those must not run before the person had a chance to look.
-  const inRepo = (...args: string[]) => git(["-C", repo, ...noPrograms, ...args]);
+  const inRepo = (...args: string[]) => git(["-C", top, ...noPrograms, ...args]);
   const isMerging = () => succeeds(inRepo("rev-parse", "--quiet", "--verify", "MERGE_HEAD"));
   if (await isMerging()) throw new Error("You are in the middle of a merge already. Finish that one first.");
+  const ignored = await ignoredFilesIn(top, commit);
+  if (ignored.length > 0) throw new Error(`Nothing was merged, because you already have files there that Git ignores, and no agent saw them: ${ignored.join(", ")}`);
   try {
-    await git(["-C", repo, ...noPrograms, "merge", "--quiet", "--no-edit", commit], await signedBy(inRepo));
+    await git(["-C", top, ...noPrograms, "merge", "--quiet", "--no-edit", commit], await signedBy(inRepo));
   } catch (error) {
     if (!(await isMerging())) throw error;
-    const clash = (await inRepo("diff", "--name-only", "--diff-filter=U", "-z")).split("\0").filter(Boolean);
+    const clash = namesIn(await inRepo("diff", "--name-only", "--diff-filter=U", "-z"));
     await inRepo("merge", "--abort");
     if (clash.length === 0) throw error;
     throw new Error(`Nothing was merged, because your branch now has other changes in the same place: ${clash.join(", ")}.`);
@@ -236,24 +312,36 @@ interface Merge {
   /** What the person had right before and right after it. */
   before: string;
   after: string;
+  /** When it was, in milliseconds. */
+  at?: number;
   /** What took it back, if something did. */
   undone?: string;
 }
 const mergesFile = (commonDir: string) => join(commonDir, "teletraan", "merges.json");
 /** The last merges into a folder with this Git data, oldest first. */
 const mergesIn = (commonDir: string): Promise<Merge[]> => readFile(mergesFile(commonDir), "utf8").then(JSON.parse).catch(() => []);
-async function noteMerges(commonDir: string, merges: Merge[]): Promise<void> {
+/** Changes that list as it is at this moment. Another window can have added something. */
+async function noteMerges(commonDir: string, change: (merges: Merge[]) => Merge[]): Promise<void> {
   await mkdir(dirname(mergesFile(commonDir)), { recursive: true });
-  await writeFile(mergesFile(commonDir), JSON.stringify(merges.slice(-20), null, 2));
+  await writeFile(mergesFile(commonDir), JSON.stringify(change(await mergesIn(commonDir)).slice(-20), null, 2));
 }
 
-/** Brings a commit into what the person has. */
-async function bring(repo: string, commit: string): Promise<Pick<Merge, "before" | "after">> {
-  const { top, store } = await projectAt(repo);
-  if (store) return bringInto({ top, store }, commit);
-  const before = await headOf(repo);
-  await mergeInto(repo, commit);
-  return { before, after: await headOf(repo) };
+/** The work of an agent that the person took back and that nothing newer of it came after, oldest first. */
+const takenBackOf = ({ branch }: Workspace, merges: Merge[]): Merge[] => {
+  const its = merges.filter((merge) => merge.branch === branch);
+  return its.slice(its.findLastIndex(({ undone }) => !undone) + 1);
+};
+
+/** Brings a commit into what the person has. Returns nothing if that already held all of it. */
+async function bring({ top, store }: Project, commit: string): Promise<Pick<Merge, "before" | "after"> | undefined> {
+  if (store) {
+    const { before, after, files } = await bringInto({ top, store }, commit);
+    return files.length > 0 ? { before, after } : undefined;
+  }
+  const before = await headOf(top);
+  await mergeInto(top, commit);
+  const after = await headOf(top);
+  return before === after ? undefined : { before, after };
 }
 
 /** Makes a commit that turns one version into another one, whatever else happened since. */
@@ -262,41 +350,58 @@ async function turn(project: Project, from: string, to: string, message: string)
   return (await gitIn(project, ["commit-tree", `${to}^{tree}`, "-p", from, "-m", message], name)).trim();
 }
 
-/** Brings an agent's work into the person's folder, or into the branch that they are on. Also if they took it back before. */
-export async function mergeBranch(repo: string, workspace: Workspace, title = workspace.branch): Promise<void> {
-  const { branch, commonDir } = workspace;
-  const merges = await mergesIn(commonDir);
-  const last = (await standing(workspace)) === "taken back" ? merges.findLast((merge) => merge.branch === branch) : undefined;
-  const merge = await bring(repo, last ? await turn(await projectAt(repo), last.undone!, last.after, title) : `refs/heads/${branch}`);
-  await noteMerges(commonDir, [...merges.filter((merge) => merge !== last), { branch, title, ...merge }]);
-}
+/** Merges into a folder happen one after the other. Someone can press the button twice. */
+const inTurnAt = async <T>(repo: string, act: () => Promise<T>) => inTurn(`merge ${realTarget(await topOf(repo))}`, act);
 
-/** The last merge here that is still in place. */
-export async function lastMerge(repo: string): Promise<Pick<Merge, "branch" | "title"> | undefined> {
-  const last = (await mergesIn(await commonDirOf(repo))).findLast(({ undone }) => !undone);
-  // On another branch, there is nothing of it to take back.
-  return last && (await succeeds(gitIn(await projectAt(repo), ["merge-base", "--is-ancestor", last.after, "HEAD"]))) ? last : undefined;
+/** Brings an agent's work into the person's folder, or into the branch that they are on. Also if they took it back before. Returns whether that changed anything. */
+export const mergeBranch = (repo: string, workspace: Workspace, title = workspace.branch): Promise<boolean> =>
+  inTurnAt(repo, async () => {
+    const { branch, commonDir } = workspace;
+    const project = await projectOf(workspace, repo);
+    const back = (await standing(workspace)) === "taken back" ? takenBackOf(workspace, await mergesIn(commonDir)) : [];
+    for (const merge of back) {
+      const again = await bring(project, await turn(project, merge.undone!, merge.after, merge.title));
+      const { undone, ...rest } = merge;
+      await noteMerges(commonDir, (merges) => merges.map((other) => (other.after === merge.after ? { ...rest, ...again, at: Date.now() } : other)));
+    }
+    if (back.length > 0) return true;
+    const merge = await bring(project, `refs/heads/${branch}`);
+    if (merge) await noteMerges(commonDir, (merges) => [...merges, { branch, title, ...merge, at: Date.now() }]);
+    return merge !== undefined;
+  });
+
+/** The last merge here that is still in place, and where it is noted. */
+async function lastIn(repo: string): Promise<{ merge: Merge; project: Project; commonDir: string } | undefined> {
+  const now = await commonDirOf(repo);
+  const found = await Promise.all((await commonDirsOf(repo)).map(async (commonDir) => {
+    const project = commonDir === now && (await isRepo(repo)) ? { top: await topOf(repo) } : { top: resolve(repo), store: commonDir };
+    const merge = (await mergesIn(commonDir)).filter(({ undone }) => !undone).reduce<Merge | undefined>((last, merge) => (last && (last.at ?? 0) > (merge.at ?? 0) ? last : merge), undefined);
+    // On another branch, there is nothing of it to take back.
+    return merge && (await succeeds(gitIn(project, ["merge-base", "--is-ancestor", merge.after, "HEAD"]))) ? [{ merge, project, commonDir }] : [];
+  }));
+  return found.flat().sort((one, other) => (one.merge.at ?? 0) - (other.merge.at ?? 0)).at(-1);
 }
+export const lastMerge = async (repo: string): Promise<Pick<Merge, "branch" | "title"> | undefined> => (await lastIn(repo))?.merge;
 
 /** Takes back the last merge. What the person did since then stays. Returns what it was about. */
-export async function undoMerge(repo: string): Promise<string> {
-  const last = await lastMerge(repo);
-  if (!last) throw new Error("Nothing that Teletraan I merged here is left to take back.");
-  const commonDir = await commonDirOf(repo);
-  const merges = await mergesIn(commonDir);
-  const merge = merges.findLast(({ undone }) => !undone)!;
-  merge.undone = await turn(await projectAt(repo), merge.after, merge.before, `Undo: ${merge.title}`);
-  await bring(repo, merge.undone);
-  await noteMerges(commonDir, merges);
-  return merge.title;
-}
+export const undoMerge = (repo: string): Promise<string> =>
+  inTurnAt(repo, async () => {
+    const last = await lastIn(repo);
+    if (!last) throw new Error("Nothing that Teletraan I merged here is left to take back.");
+    const { merge, project, commonDir } = last;
+    const undone = await turn(project, merge.after, merge.before, `Undo: ${merge.title}`);
+    await bring(project, undone);
+    await noteMerges(commonDir, (merges) => merges.map((other) => (other.after === merge.after ? { ...other, undone } : other)));
+    return merge.title;
+  });
 
 /** Commits the agent's changes to its branch. Returns false when there is nothing to commit. */
-export async function keepChanges(workspace: Workspace, message: string): Promise<boolean> {
-  await addEverything(workspace);
-  if ((await safeGit(workspace, ["diff", "--cached", "--name-only", "--ignore-submodules=dirty", "HEAD"])) === "") return false;
-  const name = await signedBy((...args) => safeGit(workspace, args));
-  // The user's hooks would run the agent's code with the user's rights, so they are left out.
-  await safeGit(workspace, ["-c", "commit.gpgSign=false", "commit", "--quiet", "--no-verify", "--message", message], name);
-  return true;
-}
+export const keepChanges = (workspace: Workspace, message: string): Promise<boolean> =>
+  inTurn(`keep ${workspace.gitDir}`, async () => {
+    await addEverything(workspace);
+    if ((await safeGit(workspace, ["diff", "--cached", "--name-only", "--ignore-submodules=dirty", "HEAD"])) === "") return false;
+    const name = await signedBy((...args) => safeGit(workspace, args));
+    // The user's hooks would run the agent's code with the user's rights, so they are left out.
+    await safeGit(workspace, ["-c", "commit.gpgSign=false", "commit", "--quiet", "--no-verify", "--message", message], name);
+    return true;
+  });

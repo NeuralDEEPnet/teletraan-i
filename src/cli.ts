@@ -7,7 +7,7 @@ import { parseArgs, styleText } from "node:util";
 import { github, outcomeOf } from "./builds.ts";
 import { clean, describeBuilds, describeSteps, help, readLine, words } from "./console.ts";
 import { isBusy } from "./core.ts";
-import { problemWith, projectAt } from "./folder.ts";
+import { isHome, problemWith, projectAt } from "./folder.ts";
 import type { Step } from "./next.ts";
 import { openApp } from "./open-app.ts";
 import { homeOf, isInside } from "./reach.ts";
@@ -47,7 +47,7 @@ const options = {
 
 const home = homeOf(process.env);
 /** An administrator's terminal starts in a folder of Windows itself, where nobody has a project. */
-const placeFor = (given = ".") => (process.env.SystemRoot && isInside(process.env.SystemRoot, resolve(given)) ? home : resolve(given));
+const placeFor = (given?: string) => (!given && process.env.SystemRoot && isInside(process.env.SystemRoot, resolve()) ? home : resolve(given ?? "."));
 
 /** Our own options come first. Everything from the first plain word on is a command or a goal. */
 function readArguments() {
@@ -82,7 +82,7 @@ if (command[0] === "update") {
 lookInNewPlaces();
 if (command[0] === "app") {
   // A new terminal starts in the home folder. From there, the app opens the last project, or asks for one.
-  const isNowhere = !command[1] && repo === home && (await projectAt(home)).store !== undefined;
+  const isNowhere = !command[1] && isHome(repo) && (await projectAt(home)).store !== undefined;
   const problem = await openApp(isNowhere ? undefined : resolve(command[1] ?? repo)).catch((error: Error) => error.message);
   if (problem) console.error(problem);
   process.exit(problem ? 1 : 0);
@@ -299,7 +299,7 @@ terminal?.on("line", (line) => {
 if (terminal) {
   void canMakeSandbox().then((can) => can || print(`This computer doesn't let agents make their sandbox yet. Set that up once, in another terminal:\n  ${sandboxStep}`));
   const { top, store } = await projectAt(repo);
-  print(repo === home && store
+  print(isHome(repo) && store
     ? "This is your home folder, so agents see only names in here, and ask you for what they need. To work on one project instead, go to its folder first, or type: teletraan --folder path/to/it\nSay what you want done, or type /help."
     : `Teletraan I works on copies of ${top}. Say what you want done, or type /help.`);
 }

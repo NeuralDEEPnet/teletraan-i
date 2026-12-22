@@ -23,6 +23,8 @@ install_teletraan() {
   new=$program.new
   rm -rf "$new"
   mkdir -p "$new"
+  # The copies that agents work on are in there too, and those are for nobody else on this computer.
+  chmod 700 "$HOME/.teletraan"
   trap 'rm -rf "$new"' EXIT
 
   echo "Getting Teletraan I ..."

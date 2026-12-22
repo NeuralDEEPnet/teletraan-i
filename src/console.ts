@@ -208,6 +208,8 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
     if (agent.state === "working") throw new Error(`${agent.name} is still working. Wait for it, or stop it first.`);
     return keepChanges(workspace, agent.task);
   };
+  /** Whether work would be lost together with its copy. */
+  const isOnlyHere = (where: Awaited<ReturnType<typeof standing>>) => where === "only here" || where === "taken back";
   const recent = async (matches: (entry: Entry) => boolean, count: number) =>
     (await lastEntries(logFile, matches, count)).map((entry) => `${new Date(entry.at).toLocaleString()}  ${describe(entry)}`).join("\n");
 
@@ -389,7 +391,7 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
       const where = await standing(workspace);
       if (where === "merged") return "That is merged already.";
       if (where === "no changes") return `${agent.name} has not changed anything.`;
-      await mergeBranch(agent.repo, workspace, agent.task);
+      if (!(await mergeBranch(agent.repo, workspace, agent.task))) return `Nothing had to change. ${workspace.parts ? "Your folder" : "Your branch"} holds all of that already.`;
       mergedInto = agent.repo;
       return `${workspace.parts ? "Its changes are in your folder now." : `Merged ${workspace.branch} into your branch.`} To take that back, type: /undo`;
     },
@@ -457,12 +459,12 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
       for (const { agents } of await earlier()) {
         const lead = agents.find(({ agent }) => agent.coordinates)?.agent;
         // What its agents did is in the coordinator's copy, once all of them finished.
-        const isTaken = lead?.state === "completed" && (await standing(lead.workspace!)) !== "only here";
+        const isTaken = lead?.state === "completed" && !isOnlyHere(await standing(lead.workspace!));
         for (const saved of agents) {
           const { name, task, state, onTeam } = saved.agent;
           const workspace = saved.agent.workspace!;
           const where = await standing(workspace);
-          if (where === "only here" && word !== "--yes" && !(onTeam && isTaken && state === "completed")) {
+          if (isOnlyHere(where) && word !== "--yes" && !(onTeam && isTaken && state === "completed")) {
             left.push(`  ${name}: ${short(task, 60)}\n    ${workspace.path}`);
             continue;
           }
@@ -472,7 +474,7 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
         }
       }
       const about = `Deleted ${removed === 1 ? "1 old copy" : `${removed} old copies`}.`;
-      return left.length === 0 ? about : `${about} These hold changes that you never kept. To delete them too, type: /clean --yes\n${left.join("\n")}`;
+      return left.length === 0 ? about : `${about} These hold changes that you never kept, or that you took back. To delete them too, type: /clean --yes\n${left.join("\n")}`;
     },
 
     log: async (words) => (await recent(matching(words), 40)) || "Nothing in the log matches that.",

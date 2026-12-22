@@ -25,6 +25,8 @@ export const ui = {
   tab: "activity" as "activity" | "changes" | "limits",
   drawer: undefined as "log" | "command" | undefined,
   dialog: undefined as "launch" | "tools" | "help" | "push" | undefined,
+  /** Whether something goes into the person's files right now, or out of them again. */
+  isMerging: false,
   /** The last answer from the app that the person should read. */
   note: "",
   /** The request that got a first press, where it takes two. */
@@ -95,8 +97,10 @@ export const selected = () => (ui.selected === "builds" && view.desk?.builds ? u
 export const requestsOf = (agent: AgentView | undefined): RequestView[] => view.desk?.requests.filter((request) => request.agent === agent?.id) ?? [];
 /** Whether there is a tool that agents can run on. */
 export const isAnyReady = () => view.tools.some(({ state }) => state === "ready");
+/** Whether it is not known yet if there is one. */
+export const isLooking = () => !isAnyReady() && (view.tools.length === 0 || view.tools.some(({ state }) => state === "looking"));
 /** What a person without such a tool has to do. */
-export const firstTitle = () => (view.tools.some(({ state }) => state === "signed out") ? "First, sign in once" : "First, get a tool");
+export const firstTitle = () => isLooking() ? "Looking for your tools" : (view.tools.some(({ state }) => state === "signed out") ? "First, sign in once" : "First, get a tool");
 export const toolName = (id: string) => view.tools.find((tool) => tool.id === id)?.name ?? id;
 
 /** Agents that need the person, the most urgent first. */

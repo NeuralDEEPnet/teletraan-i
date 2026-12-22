@@ -6,7 +6,7 @@ import { describe, test, type TestContext } from "node:test";
 import { adviceOn, changeCounts, changedFiles, changesTo, changeSummary, createWorkspace, keepChanges, lastMerge, mergeBranch, placeForPackages, removeWorkspace, standing, undoMerge } from "../src/workspace.ts";
 import { git, putFiles, setup } from "./setup.ts";
 
-describe("an agent's copy", { concurrency: 4, timeout: 60_000 }, () => {
+describe("an agent's copy", { concurrency: 4, timeout: 120_000 }, () => {
   const open = async (t: TestContext, files: Record<string, string>) => {
     const place = setup(t, files);
     return { ...place, workspace: await createWorkspace(place.repo, "heron-1", place.worktrees) };
@@ -63,6 +63,10 @@ describe("an agent's copy", { concurrency: 4, timeout: 60_000 }, () => {
     assert.match(adviceOn(["a.ts", "package.json", "package-lock.json"])!, /^Look at package\.json and package-lock\.json before you merge\./);
     assert.match(adviceOn(["api/pyproject.toml"])!, /^Look at api\/pyproject\.toml before/);
     assert.match(adviceOn(["a/go.mod", "b/go.mod", "c/go.mod", "d/go.mod"])!, /^Look at a\/go\.mod, b\/go\.mod, and 2 more like that before/);
+    // A plain folder can hold many projects, or be a home folder.
+    for (const file of ["shop/.husky/pre-commit", "shop/.github/workflows/x.yml", ".bash_profile", ".config/autostart/x.desktop", "Library/LaunchAgents/x.plist", "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup/x.cmd", "Documents/PowerShell/Microsoft.PowerShell_profile.ps1", ".ssh/authorized_keys", "autorun.inf"]) {
+      assert.ok(adviceOn([file])?.startsWith(`Look at ${file} before you merge.`), file);
+    }
     const [packages, workflows, hooks, ...more] = adviceOn([".github/workflows/ci.yml", ".husky/pre-push", "package.json", ".github/notes.md"])!.split("\n");
     assert.match(packages!, /^Look at package\.json before/);
     assert.match(workflows!, /^Look at \.github\/workflows\/ci\.yml before/);

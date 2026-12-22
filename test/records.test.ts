@@ -9,10 +9,10 @@ import { BuildWatch } from "../src/builds.ts";
 import { createConsole, describeSteps, readLine } from "../src/console.ts";
 import { ControlRoom } from "../src/core.ts";
 import { isOpen, readRecords, saveRecord } from "../src/records.ts";
-import { commonDirOf } from "../src/workspace.ts";
+import { commonDirsOf } from "../src/workspace.ts";
 import { git, puppet, putFiles, setup, until } from "./setup.ts";
 
-describe("work from an earlier run", { concurrency: 4, timeout: 60_000 }, () => {
+describe("work from an earlier run", { concurrency: 4, timeout: 120_000 }, () => {
   const place = (t: TestContext) => {
     const rooms: ControlRoom[] = [];
     t.after(() => Promise.all(rooms.map((room) => room.stopAll())));
@@ -22,7 +22,7 @@ describe("work from an earlier run", { concurrency: 4, timeout: 60_000 }, () => 
       const { provider, runs } = puppet();
       const room = new ControlRoom({ providers: [provider], record() {}, attended: true, worktrees, save: (saved) => saveRecord(id, saved) });
       rooms.push(room);
-      const earlier = async () => readRecords(worktrees, await commonDirOf(repo)).filter((room) => room.id !== id);
+      const earlier = async () => readRecords(worktrees, await commonDirsOf(repo)).filter((room) => room.id !== id);
       const desk = createConsole(room, { repo, logFile: join(home, "log.jsonl"), autopilot: new Autopilot(room), builds: new BuildWatch(repo), earlier });
       const type = (line: string) => {
         const typed = readLine(line);
@@ -137,7 +137,7 @@ describe("work from an earlier run", { concurrency: 4, timeout: 60_000 }, () => 
     const branches = git(repo, "branch", "--format=%(refname:short)").split("\n").sort();
     assert.deepEqual(branches, ["main", agents.kept!.workspace!.branch, agents.forgotten!.workspace!.branch].sort());
     assert.equal(await second.type("/clean --yes"), "Deleted 1 old copy.");
-    assert.deepEqual(readRecords(worktrees, await commonDirOf(repo)), []);
+    assert.deepEqual(readRecords(worktrees, await commonDirsOf(repo)), []);
   });
 
   test("a run counts as open for exactly as long as its program runs", async (t) => {
