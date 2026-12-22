@@ -4,27 +4,16 @@ permissions:
   contents: read
 jobs:
   win11:
-    strategy: { fail-fast: false, matrix: { what: [links.ts symlink, links.ts junction, reach] } }
+    strategy: { fail-fast: false, matrix: { what: [npm pnpm yarn1 yarn4 bun curl fetch, pip uv cargo go, ruby net] } }
     runs-on: windows-11-arm
-    timeout-minutes: 9
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - run: npm ci && npm install --global @anthropic-ai/claude-code@2.1.354
+      - run: npm ci && npm install --global @anthropic-ai/claude-code@2.1.354 pnpm@10 corepack bun; python -m pip install uv; which cargo go ruby bundle dotnet bun uv pnpm yarn python || true
         shell: bash
       - run: Get-Content windows-sandbox.ps1 -Raw | Invoke-Expression
         shell: powershell
-      - if: matrix.what == 'tests'
-        shell: bash
-        run: |
-          set +e
-          HELD=yes timeout 400 node --test --test-reporter=tap --test-name-pattern "claude" test/providers.test.ts test/tunnel.test.ts > tap.log 2>&1
-          node --test --test-reporter=tap test/tunnel.test.ts > tap2.log 2>&1
-          grep -h -E "^ *(not )?ok |^# (pass|fail)" tap.log tap2.log | cut -c1-160
-          grep -h -A40 -E "^ *not ok" tap.log tap2.log | cut -c1-1500 | head -300; true
-      - if: startsWith(matrix.what, 'links')
-        run: node probe/${{ matrix.what }}
-      - if: matrix.what == 'reach'
-        run: node --test test/reach.test.ts
+      - run: node probe/stores.ts ${{ matrix.what }}
