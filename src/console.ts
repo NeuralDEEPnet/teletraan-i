@@ -1,7 +1,8 @@
 import { parseArgs, stripVTControlCharacters } from "node:util";
 import type { Agent, ControlRoom, Entry, Pending } from "./core.ts";
 import { readLog } from "./log.ts";
-import { changesTo, changeSummary, keepChanges } from "./workspace.ts";
+import { removeRecord, type EarlierRoom } from "./records.ts";
+import { changesTo, changeSummary, keepChanges, removeWorkspace, standing } from "./workspace.ts";
 
 export const help = `/approve <number> [--yes]  allow one request, once
 /refuse <number> [why]     say no, and say why
@@ -13,6 +14,8 @@ export const help = `/approve <number> [--yes]  allow one request, once
 /stop <name|all>           stop now, and keep the files
 /launch <task> [--tool claude|codex] [--repo path] [--model name]
                            start an agent on one task yourself
+/resume                    carry on with what you did here last time
+/clean [--yes]             delete old copies whose changes you kept. With --yes, all old copies
 /log [words]               search everything that happened
 /tools                     which tools are installed and signed in
 /login [tool]              sign in, in each tool's own program
@@ -87,6 +90,8 @@ export interface ConsoleOptions {
   /** What agents run on unless a command names another one. If not given, the first tool that is ready. */
   tool?: string;
   logFile: string;
+  /** What earlier runs left behind in this repo, newest first. */
+  earlier: () => Promise<EarlierRoom[]>;
 }
 
 export interface Console {
@@ -96,10 +101,12 @@ export interface Console {
   say(text: string): Promise<string>;
   /** What to print when something happens, which can be nothing. */
   headline(entry: Entry): string;
+  /** What to show at the start: which tools are ready, and work from last time that is not finished. */
+  welcome(): Promise<string>;
 }
 
 /** Turns what a person types into actions on the core, and what happens there into text. Knows nothing about terminals. */
-export function createConsole(room: ControlRoom, { repo, tool, logFile }: ConsoleOptions): Console {
+export function createConsole(room: ControlRoom, { repo, tool, logFile, earlier }: ConsoleOptions): Console {
   const busyTeam = () => room.agents.filter((agent) => agent.onTeam && (agent.state === "working" || agent.state === "waiting"));
   const pendingFor = (agent: Agent) => room.pending.filter((pending) => pending.agent === agent);
   const wordFor = (agent: Agent) => {
@@ -212,6 +219,38 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile }: Consol
       return kept ? `Kept on branch ${workspace.branch}. To bring it into your own: git merge ${workspace.branch}` : `${agent.name} has nothing new to keep.`;
     },
 
+    async resume() {
+      if (room.agents.length > 0) return "You already started something new. To carry on with earlier work, open teletraan again and type /resume first.";
+      const [last] = await earlier();
+      if (!last) return "There is nothing here to carry on with.";
+      room.restore(last.agents);
+      return `${await commands.status!([])}\nTo carry on, ${room.coordinator ? "say what should happen next" : "write to one of them with /tell"}.`;
+    },
+
+    async clean([word]) {
+      const left: string[] = [];
+      let removed = 0;
+      for (const { agents } of await earlier()) {
+        const lead = agents.find(({ agent }) => agent.coordinates)?.agent;
+        // What its agents did is in the coordinator's copy, once all of them finished.
+        const isTaken = lead?.state === "completed" && (await standing(lead.workspace!)) !== "only here";
+        for (const saved of agents) {
+          const { name, task, state, onTeam } = saved.agent;
+          const workspace = saved.agent.workspace!;
+          const where = await standing(workspace);
+          if (where === "only here" && word !== "--yes" && !(onTeam && isTaken && state === "completed")) {
+            left.push(`  ${name}: ${short(task, 60)}\n    ${workspace.path}`);
+            continue;
+          }
+          await removeWorkspace(workspace, where === "on its branch");
+          removeRecord(saved);
+          removed++;
+        }
+      }
+      const about = `Deleted ${removed === 1 ? "1 old copy" : `${removed} old copies`}.`;
+      return left.length === 0 ? about : `${about} These hold changes that you never kept. To delete them too, type: /clean --yes\n${left.join("\n")}`;
+    },
+
     async log(words) {
       const wanted = words.map((word) => word.toLowerCase());
       const found = await recent((entry) => {
@@ -241,6 +280,15 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile }: Consol
         const agent = room.direct(text, { provider: room.coordinator?.provider ?? (await pickTool()), repo });
         return agent.state === "working" && agent.sessionId ? `${agent.name} reads this when it finishes what it is doing.` : "";
       }),
+
+    async welcome() {
+      const [tools, [last]] = await Promise.all([commands.tools!([]), earlier()]);
+      for (const { agent } of last?.agents.filter(({ agent }) => !agent.onTeam) ?? []) {
+        if (agent.state === "completed" && (await standing(agent.workspace!).catch(() => "")) !== "only here") continue;
+        return `${tools}\nLast time here: ${short(agent.task)}\nTo carry on with that, type /resume.`;
+      }
+      return tools;
+    },
 
     headline(entry) {
       const agent = room.agents.find(({ id }) => id === entry.agent)!;

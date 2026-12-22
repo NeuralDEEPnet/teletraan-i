@@ -1,7 +1,6 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { cp, mkdir, rm } from "node:fs/promises";
-import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 
@@ -29,7 +28,7 @@ async function git(args: string[], env?: NodeJS.ProcessEnv): Promise<string> {
 const noPrograms = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"];
 
 /** Gives an agent its own git worktree and branch, outside the user's checkout. It starts from another agent's snapshot if one is given. */
-export async function createWorkspace(repo: string, id: string, root = join(homedir(), ".teletraan", "worktrees"), snapshot?: string): Promise<Workspace> {
+export async function createWorkspace(repo: string, id: string, root: string, snapshot?: string): Promise<Workspace> {
   const top = (await git(["-C", repo, "rev-parse", "--show-toplevel"])).trim();
   const branch = `teletraan/${id}`;
   const path = join(root, basename(top), id);
@@ -78,6 +77,42 @@ export const takeSnapshot = (workspace: Workspace): Promise<string> =>
     const author = { GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email };
     return (await safeGit(workspace, ["commit-tree", tree, "-p", head, "-m", "Work in progress"], author)).trim();
   });
+
+/** Where Git keeps the data of the repo that this folder is in. The same for the repo and all copies of it. */
+export const commonDirOf = async (repo: string) => resolve((await git(["-C", repo, "rev-parse", "--path-format=absolute", "--git-common-dir"])).trim());
+
+/** How many files in the person's own checkout have changes that no copy gets, because they are not committed. */
+export const countUncommitted = async (repo: string) => (await git(["-C", repo, "status", "--porcelain"])).split("\n").filter(Boolean).length;
+
+const isClean = async (workspace: Workspace) => (await safeGit(workspace, ["status", "--porcelain", "--ignore-submodules=dirty"])) === "";
+const headOf = async (workspace: Workspace) => (await safeGit(workspace, ["rev-parse", "HEAD"])).trim();
+
+/** Moves a copy on to the person's last commit, if everything in it is part of that already. Returns whether it did. */
+export async function catchUp(workspace: Workspace, repo: string): Promise<boolean> {
+  const last = (await git(["-C", repo, "rev-parse", "HEAD"])).trim();
+  const head = await headOf(workspace);
+  if (head === last || !(await isClean(workspace))) return false;
+  if ((await safeGit(workspace, ["merge-base", head, last])).trim() !== head) return false;
+  await safeGit(workspace, ["merge", "--ff-only", "--quiet", last]);
+  workspace.base = last;
+  return true;
+}
+
+/** Where the work in a copy also is, and so what would be lost without the copy. */
+export async function standing(workspace: Workspace): Promise<"only here" | "on its branch" | "merged" | "no changes"> {
+  if (!(await isClean(workspace))) return "only here";
+  const head = await headOf(workspace);
+  if (head === workspace.base) return "no changes";
+  const branches = await safeGit(workspace, ["for-each-ref", "--format=%(refname:short)", "--contains", head, "refs/heads", "refs/remotes"]);
+  return branches.split(/\r?\n/).some((name) => name !== "" && name !== workspace.branch) ? "merged" : "on its branch";
+}
+
+/** Deletes a copy. Its branch goes too, unless that holds work that is nowhere else. */
+export async function removeWorkspace(workspace: Workspace, keepBranch: boolean): Promise<void> {
+  const { commonDir, path, branch } = workspace;
+  await git(["--git-dir", commonDir, ...noPrograms, "worktree", "remove", "--force", path]);
+  if (!keepBranch) await git(["--git-dir", commonDir, "branch", "--quiet", "-D", branch]);
+}
 
 /** Commits the agent's changes to its branch. Returns false when there is nothing to commit. */
 export async function keepChanges(workspace: Workspace, message: string): Promise<boolean> {

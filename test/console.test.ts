@@ -21,7 +21,7 @@ describe("console", { concurrency: 4, timeout: 60_000 }, () => {
       screen.push(desk.headline(entry));
     };
     const room = new ControlRoom({ providers: [provider], record, attended: true, worktrees });
-    const desk = createConsole(room, { repo, logFile });
+    const desk = createConsole(room, { repo, logFile, earlier: async () => [] });
     const type = (line: string) => {
       const typed = readLine(line);
       return "message" in typed ? desk.say(typed.message) : desk.run(typed.command);

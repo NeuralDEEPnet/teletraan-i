@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { clearLine, createInterface, cursorTo } from "node:readline";
@@ -9,8 +10,10 @@ import { ControlRoom, type Agent, type Entry } from "./core.ts";
 import { openLog } from "./log.ts";
 import { claude } from "./providers/claude.ts";
 import { codex } from "./providers/codex.ts";
+import { isOpen, markOpen, readRecords, saveRecord, type EarlierRoom } from "./records.ts";
 import type { Provider } from "./types.ts";
 import { commandFor } from "./which.ts";
+import { commonDirOf } from "./workspace.ts";
 
 const usage = `Usage: teletraan [options] ["what you want done" | command]
 
@@ -59,8 +62,12 @@ if (command[0] === "help") {
   console.log(usage);
   process.exit(0);
 }
-const logFile = join(homedir(), ".teletraan", "audit.jsonl");
-const lookupOnly = command[0] === "log";
+const folder = join(homedir(), ".teletraan");
+const [logFile, worktrees] = [join(folder, "audit.jsonl"), join(folder, "worktrees")];
+/** Tells this run apart from earlier ones, and from others that are open now. */
+const roomId = randomUUID();
+/** These print something and are finished, also in a terminal. */
+const lookupOnly = ["log", "tools", "clean"].includes(command[0]!);
 // Only a person at a real terminal can approve anything.
 const terminal = process.stdin.isTTY && !lookupOnly ? createInterface({ input: process.stdin, output: process.stdout, prompt: "> " }) : undefined;
 
@@ -91,6 +98,8 @@ const room = new ControlRoom({
   attended: terminal !== undefined,
   maxAgents,
   maxMinutes,
+  worktrees,
+  save: (saved) => saveRecord(roomId, saved),
   record(entry: Entry) {
     write(entry);
     const text = desk.headline(entry);
@@ -99,7 +108,14 @@ const room = new ControlRoom({
     if (entry.type === "finished") setImmediate(exitWhenIdle);
   },
 });
-const desk = createConsole(room, { repo, tool, logFile });
+/** What earlier runs left behind here. Leaves out this one, and those that are still open in another window. */
+async function earlier(): Promise<EarlierRoom[]> {
+  const rooms = readRecords(worktrees, await commonDirOf(repo));
+  const inUse = await Promise.all(rooms.map(({ id }) => id === roomId || isOpen(folder, id)));
+  return rooms.filter((_, index) => !inUse[index]);
+}
+const desk = createConsole(room, { repo, tool, logFile, earlier });
+if (!lookupOnly) markOpen(folder, roomId);
 
 /**
  * Signs in to one tool, or to each one that needs it. This hands the terminal to the provider's own program,
@@ -129,6 +145,8 @@ async function login(name: string | undefined): Promise<string> {
   return desk.run(["tools"]);
 }
 
+const act = (words: string[]) => (words[0] === "login" && terminal ? login(words[1]) : desk.run(words));
+
 let warned = false;
 async function leave(sure: boolean): Promise<void> {
   const busy = room.agents.filter(isBusy).length;
@@ -136,7 +154,7 @@ async function leave(sure: boolean): Promise<void> {
     warned = true;
     return print(`${busy === 1 ? "An agent is" : `${busy} agents are`} still busy. To stop and leave, press Ctrl+C again or type: /quit --yes`);
   }
-  await room.stopAll();
+  await room.stopAll("Teletraan I was closed.");
   process.exit(0);
 }
 
@@ -149,15 +167,14 @@ terminal?.on("line", async (line) => {
   warned = false;
   const typed = readLine(line);
   if ("message" in typed) return print(typed.message && (await desk.say(typed.message)));
-  const [command, ...words] = typed.command;
-  if (command === "quit") return leave(words.includes("--yes"));
-  print(command === "login" ? await login(words[0]) : await desk.run(typed.command));
+  if (typed.command[0] === "quit") return leave(typed.command.includes("--yes"));
+  print(await act(typed.command));
 });
 
 if (terminal) {
   print(`Teletraan I works on copies of ${repo}.\nSay what you want done, or type /help.`);
-  void desk.run(["tools"]).then(print);
+  void desk.welcome().then(print, () => print(`${repo} is not a Git repository. Teletraan I needs one to work on.`));
 }
 // A goal is one argument with spaces in it. A single word that isn't a command is more likely a typing mistake.
-if (command.length > 0) print(await (command.length === 1 && /\s/.test(command[0]!) ? desk.say(command[0]!) : desk.run(command)));
+if (command.length > 0) print(await (command.length === 1 && /\s/.test(command[0]!) ? desk.say(command[0]!) : act(command)));
 exitWhenIdle();

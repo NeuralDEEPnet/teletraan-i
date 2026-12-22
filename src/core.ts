@@ -3,7 +3,7 @@ import { forAgent, forCoordinator, report, type Report } from "./briefing.ts";
 import { teamTools, type Team } from "./coordinator.ts";
 import { risks, type Risk } from "./risk.ts";
 import type { AgentEvent, AgentRun, Answer, ApprovalRequest, Outcome, Provider, Readiness, RunOptions } from "./types.ts";
-import { changedFiles, changeSummary, createWorkspace, takeSnapshot, type Workspace } from "./workspace.ts";
+import { catchUp, changedFiles, changeSummary, countUncommitted, createWorkspace, takeSnapshot, type Workspace } from "./workspace.ts";
 
 const names = [
   "Heron", "Swift", "Plover", "Merlin", "Kestrel", "Tern", "Curlew", "Avocet", "Dunlin", "Fulmar", "Lapwing", "Petrel",
@@ -60,10 +60,23 @@ export interface LaunchOptions {
   model?: string;
 }
 
+/** Everything needed to carry on with an agent later. */
+export interface Saved {
+  agent: Agent;
+  /** Messages it has not read yet. */
+  inbox: string[];
+  /** The last thing it said. */
+  said?: string;
+  /** What its copy held at its last report to the coordinator. */
+  reported?: string;
+}
+
 export interface RoomOptions {
   providers: Provider[];
   /** Receives everything that happens, in order. */
   record: (entry: Entry) => void;
+  /** Keeps an agent for a later run. Called each time it changes. */
+  save?: (saved: Saved) => void;
   /** Whether a person is there to answer. If not, every request is refused. */
   attended: boolean;
   /** How many agents may work at once. The coordinator doesn't count. */
@@ -73,25 +86,21 @@ export interface RoomOptions {
   /** How many tasks and messages the coordinator may give its agents before the person writes again. */
   maxSteps?: number;
   /** Where the agents' copies go. */
-  worktrees?: string;
+  worktrees: string;
 }
 
-interface Job {
-  agent: Agent;
-  inbox: string[];
+interface Job extends Saved {
   /** The commit that its copy starts from, if not the person's own last one. */
   from?: string;
   /** Something arrived while it was working, so it goes on afterwards. */
   again?: boolean;
+  /** The person wrote, so its copy should hold their last commit. */
+  catchUp?: boolean;
   run?: AgentRun;
   /** Settles when the present run is over and recorded. */
   work?: Promise<void>;
   /** Set when it was told to stop and has not been started since. */
   stopping?: { reason?: string; quiet?: boolean };
-  /** The last thing it said. */
-  said?: string;
-  /** What its copy held at its last report to the coordinator. */
-  reported?: string;
   /** What the coordinator gave its agents to do since the person last wrote. */
   steps: number;
 }
@@ -141,8 +150,22 @@ export class ControlRoom {
   tell(agent: Agent, text: string): void {
     const job = this.#job(agent);
     job.steps = 0;
+    job.catchUp = true;
     this.#tell(job, text);
     this.#queue(job);
+  }
+
+  /** Takes in the agents of an earlier run. They do nothing until someone writes to them. */
+  restore(agents: Saved[]): void {
+    const jobs = agents.map((saved): Job => ({ ...saved, steps: 0, stopping: {} }));
+    this.#jobs.push(...jobs);
+    // Without a proper goodbye, nobody told the coordinator.
+    const cutOff = jobs.filter(({ agent }) => agent.state === "working" || agent.state === "waiting");
+    for (const { agent } of cutOff) Object.assign(agent, { state: "stopped", message: "Teletraan I was closed." });
+    const lost = cutOff.filter(({ agent }) => agent.onTeam).map(({ agent }) => agent.name);
+    const lead = jobs.find(({ agent }) => agent.coordinates);
+    if (lost.length > 0) lead?.inbox.push(`Teletraan I was closed while these agents were working: ${lost.join(", ")}. Their copies are as they left them. Send one a message to have it carry on.`);
+    jobs.forEach((job) => this.#save(job));
   }
 
   /**
@@ -164,8 +187,8 @@ export class ControlRoom {
     await Promise.all([this.#job(agent), ...team].map((job) => this.#stop(job)));
   }
 
-  async stopAll(): Promise<void> {
-    await Promise.all(this.#jobs.map((job) => this.#stop(job)));
+  async stopAll(reason?: string): Promise<void> {
+    await Promise.all(this.#jobs.map((job) => this.#stop(job, reason)));
   }
 
   /** Files that more than one agent has changed in its copy of the same repo. The coordinator sorts out its own agents. */
@@ -194,8 +217,7 @@ export class ControlRoom {
 
   #add(task: string, { provider, repo, model, coordinates = false, by, from }: LaunchOptions & { coordinates?: boolean; by?: string; from?: string }): Job {
     this.#provider(provider);
-    const count = this.agents.filter((agent) => !agent.coordinates).length;
-    const name = coordinates ? "Teletraan" : names[count % names.length]! + (count < names.length ? "" : Math.floor(count / names.length) + 1);
+    const name = coordinates ? "Teletraan" : this.#freeName();
     const id = `${name.toLowerCase()}-${randomBytes(4).toString("hex")}`;
     const agent: Agent = { name, id, provider, task, repo, model, coordinates, onTeam: by !== undefined, state: "waiting" };
     const job: Job = { agent, from, inbox: [], steps: 0 };
@@ -203,6 +225,13 @@ export class ControlRoom {
     this.#record(job, { type: "launched", task, repo, by });
     this.#fill();
     return job;
+  }
+
+  #freeName(): string {
+    for (let round = 1; ; round++) {
+      const free = names.map((name) => (round === 1 ? name : name + round)).find((name) => this.agents.every((agent) => agent.name !== name));
+      if (free) return free;
+    }
   }
 
   #tell(job: Job, text: string, by?: string): void {
@@ -235,6 +264,11 @@ export class ControlRoom {
       agent.message = event.message;
     }
     this.#options.record({ at: new Date().toISOString(), agent: agent.id, name: agent.name, provider: agent.provider, ...event });
+    if (["told", "working", "started", "finished"].includes(event.type)) this.#save(job);
+  }
+
+  #save({ agent, inbox, said, reported }: Job): void {
+    if (agent.workspace) this.#options.save?.({ agent, inbox, said, reported });
   }
 
   /** Starts waiting agents while there is room. The coordinator always has room, so that the person never waits for it. */
@@ -254,13 +288,13 @@ export class ControlRoom {
     let end: Finished = { type: "finished", outcome: "stopped" };
     let clock: NodeJS.Timeout | undefined;
     try {
-      agent.workspace ??= await createWorkspace(agent.repo, agent.id, this.#options.worktrees, job.from);
-      const { path, branch, commonDir } = agent.workspace;
+      const news = await this.#prepareCopy(job);
+      const { path, branch, commonDir } = agent.workspace!;
       this.#record(job, { type: "working", path, branch });
       const role = agent.coordinates ? await this.#lead(job) : { instructions: forAgent };
       if (!job.stopping) {
         job.run = this.#provider(agent.provider).start({
-          prompt: [...(agent.sessionId ? [] : [agent.task]), ...job.inbox.splice(0)].join("\n\n"),
+          prompt: [...(agent.sessionId ? [] : [agent.task]), ...job.inbox.splice(0), ...news].join("\n\n"),
           resume: agent.sessionId,
           ...role,
           cwd: path,
@@ -284,6 +318,21 @@ export class ControlRoom {
     if (job.again) agent.state = "waiting";
     else if (agent.onTeam && !job.stopping?.quiet) this.#report(job, end, changes);
     this.#fill();
+  }
+
+  /** Makes the agent's copy, or brings it up to date when the person writes. Returns what the agent should know about that. */
+  async #prepareCopy(job: Job): Promise<string[]> {
+    const { agent } = job;
+    const isNew = !agent.workspace;
+    agent.workspace ??= await createWorkspace(agent.repo, agent.id, this.#options.worktrees, job.from);
+    if (agent.onTeam) return [];
+    const teamIsBusy = agent.coordinates && this.agents.some((other) => other.onTeam && (other.state === "working" || other.state === "waiting"));
+    const moved = !isNew && job.catchUp && !teamIsBusy && (await catchUp(agent.workspace, agent.repo).catch(() => false));
+    job.catchUp = false;
+    if (!isNew && !moved) return [];
+    const missing = await countUncommitted(agent.repo).catch(() => 0);
+    if (missing > 0) this.#record(job, { type: "notice", text: `${missing === 1 ? "1 file" : `${missing} files`} in your own checkout changed since your last commit. ${agent.name} works from that commit and doesn't see this.` });
+    return moved ? ["Your copy now holds the person's last commit, which includes your earlier work."] : [];
   }
 
   /** What makes an agent the coordinator. */
