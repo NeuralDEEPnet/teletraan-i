@@ -22,8 +22,12 @@ if (!provider || words.length === 0) {
   process.exit(2);
 }
 
-// Agent output is untrusted: strip escape codes and control characters so it can't repaint an approval prompt.
-const clean = (text: string) => stripVTControlCharacters(text).replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "?");
+// Agent output is untrusted. Remove escape codes, control characters and invisible or direction-changing
+// characters, so it can't repaint an approval prompt or make a command look like another one.
+const clean = (text: string) =>
+  stripVTControlCharacters(text)
+    .replaceAll("\r\n", "\n")
+    .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, "?");
 
 const show = (event: AgentEvent) => {
   if (event.type === "started") console.log(`[${provider.id}] started`);

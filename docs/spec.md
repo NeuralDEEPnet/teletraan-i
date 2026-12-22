@@ -4,7 +4,7 @@ A desktop app and CLI for Windows, macOS and Linux that runs coding agents from 
 
 ## What the first test showed
 
-The test in this repo drives the real Claude Code 2.1.354 and Codex 0.179.0 programs, with a scripted stand-in for the model.
+The test in this repo drives the real Claude Code 2.1.354 and Codex 0.179.0 programs, with a scripted stand-in for the model. All 19 checks pass on Windows, macOS and Linux.
 
 | Question | Result |
 | --- | --- |
@@ -22,7 +22,7 @@ Not tested yet: real accounts and models, long sessions, several agents at once,
 
 [Orca](https://github.com/stablyai/orca) is an MIT-licensed app that runs many agents side by side. We read commit `db97166b`.
 
-- Its default agent permission is `full-access`, which starts Claude Code with `--dangerously-skip-permissions` and Codex with `--dangerously-bypass-approvals-and-sandbox`. Users can choose stricter modes.
+- Its default agent permission is `full-access`, which starts Claude Code with `--dangerously-skip-permissions` and Codex with `--dangerously-bypass-approvals-and-sandbox`. Setup shows this as a switch with a warning, and users can choose stricter modes.
 - That is the opposite default to ours, and approval is the part we most want to get right.
 - It has more than 4 million lines of TypeScript under `src`, which is a lot for a small team to own in a fork.
 
@@ -43,7 +43,7 @@ The cost is that we build the terminal, diff and settings screens ourselves. If 
 4. **Builds:** the latest result for each repo on Windows, macOS and Linux.
 5. **Log:** a searchable history of what ran and who allowed it.
 
-The look is a calm starship bridge with original art. Status is never shown by color alone.
+The look is an orange metal console with glowing blue screens, all in original art. Status is never shown by color alone.
 
 ## Agents and subagents
 
