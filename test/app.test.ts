@@ -91,8 +91,9 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
         watcher.disconnect();
         const end = performance.now() + 400;
         const press = () => {
+          if (performance.now() > end) return;
           document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
-          if (performance.now() < end) requestAnimationFrame(press);
+          requestAnimationFrame(press);
         };
         press();
       }).observe(document.body, { childList: true, subtree: true }));
