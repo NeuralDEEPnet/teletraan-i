@@ -65,7 +65,7 @@ describe("console", { concurrency: 4, timeout: 60_000 }, () => {
 
     assert.match(await type("/keep heron"), /^Kept on branch teletraan\/heron\S*\. To merge it into yours: \/merge heron$/);
     assert.equal(readFileSync(join(repo, "page.txt"), "utf8").replaceAll("\r", ""), "old\n");
-    assert.match(await type("/merge heron"), /^Merged \S+ into your branch\.$/);
+    assert.match(await type("/merge heron"), /^Merged \S+ into your branch\. To take that back, type: \/undo$/);
     assert.equal(await type("/merge heron"), "That is merged already.");
     assert.equal(readFileSync(join(repo, "page.txt"), "utf8").replaceAll("\r", ""), "new\n");
     assert.equal(git(repo, "log", "-1", "--format=%s"), "Fix the page");
@@ -219,7 +219,6 @@ describe("console", { concurrency: 4, timeout: 60_000 }, () => {
     type State = Situation["tools"][number]["state"];
     const tools = (one: State, two: State): Situation["tools"] => [{ id: "one", name: "One", state: one, canInstall: true }, { id: "two", name: "Two", state: two, canInstall: true }];
     const list = (situation: Partial<Situation>) => nextSteps({ tools: [], leads: [], ...situation }).map(({ title }) => title);
-    assert.deepEqual(list({ isNew: true, tools: tools("not installed", "ready") }), ["Get this folder ready for agents"]);
     assert.deepEqual(list({ tools: tools("not installed", "not installed") }), ["Install One", "Install Two"]);
     assert.deepEqual(list({ tools: tools("not installed", "signed out") }), ["Sign in to Two", "Install One"]);
     assert.deepEqual(list({ tools: tools("not installed", "ready") }), ["Look around, and suggest what to do"]);

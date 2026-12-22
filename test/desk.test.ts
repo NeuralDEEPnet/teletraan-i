@@ -4,6 +4,7 @@ import { chmodSync, existsSync, rmSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
+import { projectAt } from "../src/folder.ts";
 import type { Situation } from "../src/next.ts";
 import { putFiles, setup, until } from "./setup.ts";
 
@@ -13,13 +14,16 @@ test("a slow look at the project doesn't bring back old next steps", { timeout: 
   const { home, repo } = setup(t);
   const realGit = execFileSync("which", ["git"]).toString().trim();
   // While there is a file "slow", each Git that starts waits for a file "go".
-  putFiles(home, { "bin/git": `#!/bin/sh\ncd "${home}" && [ -e slow ] && touch waits && until [ -e go ]; do sleep 0.02; done\nexec "${realGit}" "$@"\n`, slow: "" });
+  putFiles(home, { "bin/git": `#!/bin/sh\ncd "${home}" && [ -e slow ] && touch waits && until [ -e go ]; do sleep 0.02; done\nexec "${realGit}" "$@"\n` });
   chmodSync(join(home, "bin", "git"), 0o755);
   Object.assign(process.env, { HOME: home, PATH: join(home, "bin") + delimiter + process.env["PATH"] });
   const { openDesk } = await import("../src/app/desk.ts");
+  // A window knows this before it opens a project.
+  const project = await projectAt(repo);
+  putFiles(home, { slow: "" });
 
   let tools: Situation["tools"] = [];
-  const desk = openDesk(repo, () => tools, { onEntry() {}, onCall() {}, onChange() {} });
+  const desk = openDesk(project, () => tools, { onEntry() {}, onCall() {}, onChange() {} });
   t.after(() => desk.close());
   await until(() => existsSync(join(home, "waits")), "the first look");
   rmSync(join(home, "slow"));

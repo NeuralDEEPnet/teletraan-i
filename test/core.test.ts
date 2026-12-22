@@ -184,11 +184,11 @@ describe("control room", { concurrency: 4, timeout: 60_000 }, () => {
 
   test("what goes wrong is told, and the next agent still starts", async (t) => {
     const { room, runs, launch, home } = open(t, { maxAgents: 1 });
-    const lost = room.launch("one", { provider: "puppet", repo: home });
+    const lost = room.launch("one", { provider: "puppet", repo: join(home, "nowhere") });
     launch("two");
     await until(() => runs.length === 1);
     assert.equal(lost.state, "failed");
-    assert.match(lost.message!, /not a git repository/i);
+    assert.match(lost.message!, /^There is no folder called/);
     assert.throws(() => room.launch("three", { provider: "nothing", repo: home }), /no tool called nothing/);
   });
 

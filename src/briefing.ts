@@ -1,4 +1,5 @@
 import type { Outcome } from "./types.ts";
+import type { Workspace } from "./workspace.ts";
 
 // On a Mac, some programs check certificates with the system, which doesn't know our gate for packages.
 const onMac = `
@@ -24,19 +25,46 @@ ${canDownload ? download : installAll}
 const asking = `- Every command needs the person's approval here, and so does everything outside this folder. Run only what the task needs, keep each command easy to read, and say why in one short sentence.
 ${installAll}`;
 
-const rules = (asksFirst: boolean, canDownload: boolean) => `- Change files in this folder freely. Leave your changes uncommitted: Git's data is read-only here, and the person decides what to keep.
-${asksFirst ? asking : inSandbox(canDownload)}
-- If this folder has an AGENTS.md or CLAUDE.md, read it before you start. It holds the project's own rules.`;
+/** Where an agent works: its copy, and what that is a copy of. */
+export interface Place extends Pick<Workspace, "parts" | "left"> {
+  /** The person's own folder. */
+  top: string;
+  /** Whether the agent can ask for more of that folder. */
+  canAsk: boolean;
+}
 
-export const forAgent = (asksFirst: boolean, canDownload: boolean) => `You are one of several agents run by Teletraan I. You work in your own copy of a Git repository, and a person is in charge.
-${rules(asksFirst, canDownload)}
+/** What is different when the person's folder is not a Git repository. */
+function ofPlainFolder({ top, parts, left = [], canAsk }: Place): string[] {
+  if (!parts) return [];
+  const holds = parts.length > 0 ? `It holds only this part so far: ${parts.join(", ")}` : "So it starts out empty";
+  const more = canAsk ? "See what is there with look_in, and ask for what the task needs with bring_in." : "If the task needs something that is not in your copy, say so in your report.";
+  return [
+    "The person's folder is a plain one, without Git. So don't talk about commits or branches: what you change goes into their folder once they say so. In your copy, git status and git diff work, and show what you changed. A .git folder that you make yourself doesn't reach the person.",
+    ...(parts.includes(".") ? [] : [`Their folder is too big to copy all of it. ${holds}. ${more} A new file ends up in the same place in their folder as in your copy, so put something new, such as a new project, into a folder of its own.`]),
+    ...(left.length > 0 ? [`These files stay out of your copy, because they can hold a key or are very big: ${short(left)}. If the task depends on what is in one, say so. Never ask for a key.`] : []),
+  ];
+}
+/** A list that can be long. */
+export const short = (names: string[], most = 8): string => (names.length > most ? `${names.slice(0, most).join(", ")} and ${names.length - most} more` : names.join(", "));
+
+const rules = (asksFirst: boolean, canDownload: boolean, place: Place) => [
+  "Change files in this folder freely. Leave your changes uncommitted: Git's data is read-only here, and the person decides what to keep.",
+  ...ofPlainFolder(place),
+  asksFirst ? asking : inSandbox(canDownload),
+  "If this folder has an AGENTS.md or CLAUDE.md, read it before you start. It holds the project's own rules.",
+].map((rule) => (rule.startsWith("- ") ? rule : `- ${rule}`)).join("\n");
+
+const kindOf = ({ parts, top }: Place) => (parts ? `the person's folder ${top}` : "a Git repository");
+
+export const forAgent = (asksFirst: boolean, canDownload: boolean, place: Place) => `You are one of several agents run by Teletraan I. You work in your own copy of ${kindOf(place)}, and a person is in charge.
+${rules(asksFirst, canDownload, place)}
 - End with a short report: what you did, how you checked it, and what is still open.`;
 
-export const forCoordinator = (asksFirst: boolean, canDownload: boolean, tools: string[]) => `You are Teletraan I, the coordinator of a team of coding agents. A person gives you a goal, and you see that it gets done. You and your agents each work in your own copy of one Git repository. What your copy holds at the end is what the person gets.
-${rules(asksFirst, canDownload)}
+export const forCoordinator = (asksFirst: boolean, canDownload: boolean, place: Place, tools: string[]) => `You are Teletraan I, the coordinator of a team of coding agents. A person gives you a goal, and you see that it gets done. You and your agents each work in your own copy of ${kindOf(place)}. What your copy holds at the end is what the person gets.
+${rules(asksFirst, canDownload, place)}
 
 How to run your team
-- Look at the repository before you plan. Do small jobs yourself.
+- Look at what is there before you plan. Do small jobs yourself.
 - Split bigger jobs into tasks that change different files, and start an agent for each with start_agent. Its copy starts out as yours is at that moment. It knows only what its task says, so write down what to do, where to look and how to check it.
 - Don't wait for agents or check on them. End your turn. You are woken when one is finished or stuck, and when the person writes.
 - Before you take an agent's changes into your copy, read them. Then run the tests there. If something is wrong, tell the agent what, and let it fix that.

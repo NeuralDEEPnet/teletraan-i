@@ -1,15 +1,15 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { stripTypeScriptTypes } from "node:module";
-import { basename, extname, join, resolve } from "node:path";
+import { extname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, powerSaveBlocker, protocol, screen, session, shell, type IpcMainInvokeEvent, type Rectangle } from "electron";
 import { github } from "../builds.ts";
 import type { Entry } from "../core.ts";
+import { nameOf, projectAt } from "../folder.ts";
 import { providers } from "../room.ts";
 import { lookInNewPlaces } from "../which.ts";
-import { beginProject, holdsHome, problemWith, topOf } from "../workspace.ts";
 import { openDesk, type Desk } from "./desk.ts";
 import { appId, iconFile, toastId } from "./identity.ts";
 import { terminalMark, terminalSettings } from "./terminal.ts";
@@ -69,7 +69,7 @@ function remember(project: string): void {
 
 /** Offers the person's projects where a right click on the app's icon shows them. */
 function offerRecent(): void {
-  const projects = settings.recent.map((path) => ({ path, name: basename(path) || path }));
+  const projects = settings.recent.map((path) => ({ path, name: nameOf(path) }));
   app.dock?.setMenu(Menu.buildFromTemplate(projects.map(({ path, name }) => ({ label: name, toolTip: path, click: () => void openAgain(path) }))));
   if (process.platform !== "win32") return;
   const quoted = (path: string) => `"${path.replace(/\\$/, "\\\\")}"`;
@@ -118,7 +118,7 @@ function bringUp({ window }: Open): void {
 /** For when the app is started once more. */
 async function openAgain(folder: string | undefined): Promise<void> {
   await settled;
-  const project = folder && (await topOf(folder).catch(() => folder));
+  const project = folder && (await projectAt(folder).then(({ top }) => top, () => folder));
   const open = project ? withProject(project) : windows.values().next().value;
   if (open) bringUp(open);
   else openWindow(project);
@@ -184,21 +184,9 @@ function openWindow(repo?: string): void {
 
   const useProject = async (path: string): Promise<string> => {
     await settled;
-    const problem = await problemWith(path);
-    if (problem && holdsHome(path)) throw new Error(problem);
-    if (problem) {
-      const { response } = await dialog.showMessageBox(window, {
-        type: "question",
-        message: "Get this folder ready for agents?",
-        detail: `${problem}\n\nTeletraan I can have Git keep it, with everything in it as the first version. All of that stays on this computer.`,
-        buttons: ["Get it ready", "Cancel"],
-        defaultId: 0,
-        cancelId: 1,
-      });
-      if (response !== 0) return "";
-      await beginProject(path);
-    }
-    const top = await topOf(path);
+    // The person can have started or stopped using Git there since the last look.
+    const project = await projectAt(path, true);
+    const { top } = project;
     remember(top);
     const already = withProject(top);
     if (already) {
@@ -211,9 +199,9 @@ function openWindow(repo?: string): void {
       return "";
     }
     await open.desk?.close();
-    window.setTitle(`${top.split(/[\\/]/).at(-1)} - Teletraan I`);
+    window.setTitle(`${nameOf(top)} - Teletraan I`);
     const tools = () => toolbox.view().tools.flatMap(({ id, name, state, installLine }) => (state === "looking" ? [] : { id, name, state, canInstall: installLine !== undefined }));
-    open.desk = openDesk(top, tools, {
+    open.desk = openDesk(project, tools, {
       onEntry(entry) {
         fresh.push(entry);
         send();
@@ -248,7 +236,7 @@ function openWindow(repo?: string): void {
       async openProject(path) {
         // The page can only name a project that the person opened before.
         if (path !== undefined) return settings.recent.includes(path) ? useProject(path) : "";
-        const { filePaths } = await dialog.showOpenDialog(window, { title: "Open a project", buttonLabel: "Open", properties: ["openDirectory", "createDirectory", "promptToCreate"] });
+        const { filePaths } = await dialog.showOpenDialog(window, { title: "Choose any folder", buttonLabel: "Open", properties: ["openDirectory", "createDirectory", "promptToCreate"] });
         return filePaths[0] ? useProject(filePaths[0]) : "";
       },
       setVoice(speaks) {

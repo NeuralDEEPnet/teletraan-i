@@ -40,3 +40,31 @@ export const teamTools = (team: Team, tools: string[]): HostTool[] => [
     run: ({ ideas }) => team.suggest(ideas),
   },
 ];
+
+/** What an agent can do in a folder that is too big for a copy. It sees names there, and asks for what it needs. */
+export interface Shelf {
+  /** The names in one part of the folder. With words to search for, names anywhere below it. */
+  look(place: string, search?: string): Promise<string>;
+  take(paths: string[], reason: string): Promise<string>;
+}
+
+export const shelfTools = (shelf: Shelf): HostTool[] => [
+  {
+    name: "look_in",
+    description: "Shows what is in a part of the person's folder: names, sizes and dates, but not what the files say. With search, finds everything below it that has this in its name.",
+    input: {
+      place: z.string().describe('Such as "." for the top, or "photos/2024"'),
+      search: z.string().optional().describe("Part of a name, such as invoice or .csproj"),
+    },
+    run: ({ place, search }) => shelf.look(place, search),
+  },
+  {
+    name: "bring_in",
+    description: "Asks the person for files or folders of theirs, to have them in your copy, at the same place as in their folder. Ask for everything that the task needs at once, and nothing else. Then end your turn. You are woken when the person has answered.",
+    input: {
+      paths: z.array(z.string()).min(1).max(20).describe('Such as "projects/shop"'),
+      reason: z.string().describe("What you need them for, in one short sentence for the person"),
+    },
+    run: ({ paths, reason }) => shelf.take(paths, reason),
+  },
+];

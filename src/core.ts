@@ -1,11 +1,12 @@
 import { randomBytes } from "node:crypto";
-import { relative } from "node:path";
-import { commandsIn, forAgent, forCoordinator, handOver, report, type Line, type Report } from "./briefing.ts";
-import { teamTools, type Team } from "./coordinator.ts";
+import { relative, resolve } from "node:path";
+import { commandsIn, forAgent, forCoordinator, handOver, report, short, type Line, type Place, type Report } from "./briefing.ts";
+import { shelfTools, teamTools, type Shelf, type Team } from "./coordinator.ts";
+import { checkParts, findName, namesOf, projectAt } from "./folder.ts";
 import { openGate, type Gate } from "./gate.ts";
 import { risks, type Risk } from "./risk.ts";
-import type { AgentEvent, AgentRun, Answer, ApprovalRequest, Outcome, Packages, Provider, Readiness, RunOptions, UsedUp } from "./types.ts";
-import { catchUp, changedFiles, changeSummary, countUncommitted, createWorkspace, placeForPackages, takeSnapshot, type Workspace } from "./workspace.ts";
+import { ask, type AgentEvent, type AgentRun, type Answer, type ApprovalRequest, type Outcome, type Packages, type Provider, type Readiness, type RunOptions, type UsedUp } from "./types.ts";
+import { catchUp, changedFiles, changeSummary, countUncommitted, createWorkspace, placeForPackages, takeIn, takeSnapshot, type Start, type Workspace } from "./workspace.ts";
 
 const names = [
   "Heron", "Swift", "Plover", "Merlin", "Kestrel", "Tern", "Curlew", "Avocet", "Dunlin", "Fulmar", "Lapwing", "Petrel",
@@ -138,8 +139,10 @@ export interface RoomOptions {
 }
 
 interface Job extends Saved {
-  /** The commit that its copy starts from, if not the person's own last one. */
-  from?: string;
+  /** What its copy starts from, if not from what the person has. */
+  from?: Start;
+  /** What it asked for from a folder that is too big for a copy. The person is asked when it ends its turn. */
+  wants?: { paths: string[]; reason: string };
   /** Something arrived while it was working, so it goes on afterwards. */
   again?: boolean;
   /** The person wrote, so its copy should hold their last commit. */
@@ -336,7 +339,7 @@ export class ControlRoom {
     return this.#jobs.find((job) => job.agent === agent)!;
   }
 
-  #add(task: string, { provider, repo, model, coordinates = false, by, from }: LaunchOptions & { coordinates?: boolean; by?: string; from?: string }): Job {
+  #add(task: string, { provider, repo, model, coordinates = false, by, from }: LaunchOptions & { coordinates?: boolean; by?: string; from?: Start }): Job {
     this.#provider(provider);
     const name = coordinates ? "Teletraan" : this.#freeName();
     const id = `${name.toLowerCase()}-${randomBytes(4).toString("hex")}`;
@@ -419,16 +422,20 @@ export class ControlRoom {
     let clock: NodeJS.Timeout | undefined;
     try {
       agent.ideas = undefined;
-      const news = await this.#prepareCopy(job);
+      job.wants = undefined;
+      let news = await this.#prepareCopy(job);
       const { path, branch, commonDir } = agent.workspace!;
       this.#record(job, { type: "working", path, branch });
       const provider = this.#provider(agent.provider);
       const asksFirst = (agent.asksFirst = (await provider.asksFirst?.()) ?? false);
       const { canDownload = true } = provider;
-      const role = agent.coordinates ? await this.#lead(job, asksFirst, canDownload) : { instructions: forAgent(asksFirst, canDownload) };
       const packages = asksFirst ? undefined : await packagesFor(agent.workspace!, canDownload);
-      // Nothing may wait from here to the start, or a stop or a message in between would get lost.
-      if (!job.stopping) {
+      do {
+        if (job.wants) news = await this.#bringIn(job);
+        const role = await this.#role(job, asksFirst, canDownload);
+        end = { type: "finished", outcome: "stopped" };
+        // Nothing may wait from here to the start, or a stop or a message in between would get lost.
+        if (job.stopping) break;
         const isKnown = agent.sessionId || job.talk.length <= job.inbox.length + 1;
         const messages = [...(agent.sessionId ? [] : [agent.task]), ...job.inbox.splice(0)];
         // It reads everything that arrived until now.
@@ -446,7 +453,8 @@ export class ControlRoom {
         });
         clock = this.#limit(job);
         await job.run.done;
-      }
+        clearInterval(clock);
+      } while (job.wants && end.outcome === "completed");
     } catch (error) {
       end = { type: "finished", outcome: "failed", message: error instanceof Error ? error.message : String(error) };
     }
@@ -468,7 +476,7 @@ export class ControlRoom {
     agent.workspace ??= await createWorkspace(agent.repo, agent.id, this.#options.worktrees, job.from);
     if (agent.onTeam) return [];
     const teamIsBusy = agent.coordinates && this.busyTeam.length > 0;
-    const { base } = agent.workspace;
+    const { base, parts, left = [] } = agent.workspace;
     const moved = !isNew && job.catchUp && !teamIsBusy && (await catchUp(agent.workspace, agent.repo).catch(() => false));
     const latest = (job.title ?? job.inbox.at(-1) ?? "").trim();
     // What came before is merged, so this is something new. Unless it is only a word or two, such as "yes, please".
@@ -478,15 +486,62 @@ export class ControlRoom {
     }
     job.catchUp = false;
     if (!isNew && !moved) return [];
+    if (isNew && parts?.length === 0) this.#record(job, { type: "notice", text: `${agent.repo} is too big to copy. ${agent.name} sees only names in there, and asks you for the parts that the work needs.` });
+    if (isNew) this.#leftOut(job, left);
     const missing = await countUncommitted(agent.repo).catch(() => 0);
     if (missing > 0) this.#record(job, { type: "notice", text: `${missing === 1 ? "1 file" : `${missing} files`} in your own checkout changed since your last commit. ${agent.name} works from that commit and doesn't see this.` });
-    return moved ? ["Your copy now holds the person's last commit, which includes your earlier work."] : [];
+    return moved ? [`Your copy now holds ${parts ? "the person's folder as it is now" : "the person's last commit"}. Your earlier work is in there, unless they took it back.`] : [];
   }
 
-  /** What makes an agent the coordinator. */
-  async #lead(job: Job, asksFirst: boolean, canDownload: boolean): Promise<Pick<RunOptions, "instructions" | "tools">> {
+  #leftOut(job: Job, left: string[]): void {
+    if (left.length > 0) this.#record(job, { type: "notice", text: `No agent gets these files, because they can hold a key or are very big: ${short(left)}` });
+  }
+
+  /** What an agent hears about its work besides the task, and what it can do besides working in its copy. */
+  async #role(job: Job, asksFirst: boolean, canDownload: boolean): Promise<Pick<RunOptions, "instructions" | "tools">> {
+    const { agent } = job;
+    const { parts, left } = agent.workspace!;
+    const canAsk = parts !== undefined && !parts.includes(".") && !agent.onTeam;
+    const place: Place = { top: agent.repo, parts, left, canAsk };
+    const tools = canAsk ? shelfTools(this.#shelf(job)) : [];
+    if (!agent.coordinates) return { instructions: forAgent(asksFirst, canDownload, place), ...(canAsk && { tools }) };
     const ready = (await this.tools()).filter(({ readiness }) => readiness.state === "ready").map(({ provider }) => provider.id);
-    return { instructions: forCoordinator(asksFirst, canDownload, ready), tools: teamTools(this.#team(job), this.#options.providers.map(({ id }) => id)) };
+    return { instructions: forCoordinator(asksFirst, canDownload, place, ready), tools: [...teamTools(this.#team(job), this.#options.providers.map(({ id }) => id)), ...tools] };
+  }
+
+  /** Lets an agent see names in a folder that is too big for a copy, and ask for parts of it. */
+  #shelf(job: Job): Shelf {
+    const { repo } = job.agent;
+    return {
+      look: (place, search) => (search ? findName(repo, place, search) : namesOf(repo, place)),
+      take: async (given, reason) => {
+        const { top, store } = await projectAt(repo);
+        const wanted = [...new Set([...(job.wants?.paths ?? []), ...(await checkParts({ top, store: store! }, given))])];
+        job.wants = { paths: wanted, reason };
+        return "The person is asked when you end your turn, so end it now. You are woken when they have answered.";
+      },
+    };
+  }
+
+  /** Asks the person for what an agent wants from their folder, and puts that into its copy. Returns what the agent should know. */
+  async #bringIn(job: Job): Promise<string[]> {
+    const { agent, wants } = job;
+    const { paths, reason } = wants!;
+    job.wants = undefined;
+    const stop = new AbortController();
+    // The agent does nothing meanwhile, but the person can stop it.
+    job.run = { done: Promise.resolve("completed"), stop: async () => stop.abort() };
+    const detail = paths.map((path) => resolve(agent.repo, path)).join("\n");
+    const answer = await ask({ approve: (request, signal) => this.#ask(job, request, signal), onEvent: (event) => this.#record(job, event) }, { action: "copy of your files", detail, reason, cwd: agent.repo }, stop.signal);
+    if (!answer.allow) return [`The person said no to ${paths.join(", ")}${answer.reason ? `: ${answer.reason}` : "."}`];
+    try {
+      const left = await takeIn(agent.workspace!, agent.repo, paths);
+      this.#leftOut(job, left);
+      this.#save(job);
+      return [`This is in your copy now: ${paths.join(", ")}. Go on.`];
+    } catch (error) {
+      return [`${paths.join(", ")} could not be put into your copy: ${(error as Error).message}`];
+    }
   }
 
   #team(lead: Job): Team {
@@ -506,7 +561,7 @@ export class ControlRoom {
         if (state !== "ready") throw new Error(`${tool} can't be used now: ${state}.`);
         count();
         const { repo, workspace, name } = lead.agent;
-        const { agent } = this.#add(task, { provider: tool, repo, by: name, from: await takeSnapshot(workspace!) });
+        const { agent } = this.#add(task, { provider: tool, repo, by: name, from: { commit: await takeSnapshot(workspace!), parts: workspace!.parts, left: workspace!.left } });
         return `${agent.name} ${agent.state === "working" ? "is working on it" : "starts when another agent is finished"}.`;
       },
       message: async (name, text) => {

@@ -266,7 +266,8 @@ const dialog = () => h("dialog", { class: "screen", key: ui.dialog, ref: showDia
 
 // ---------- Everything together ----------
 
-const nameOf = (path: string) => path.split(/[\\/]/).at(-1);
+/** The top of a drive has no name of its own. */
+const nameOf = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 
 /** What a window shows before the person has chosen a project, or while it opens. */
 const start = () =>
@@ -274,8 +275,8 @@ const start = () =>
   h("main", { class: "start" },
     h("section", { class: "screen" },
       mark(true),
-      h("h2", null, "Which project shall we work on?"),
-      h("p", null, "Agents work on copies of it. Your own files change only when you merge."),
+      h("h2", null, isAnyReady() ? "Which folder shall we work on?" : "Then, choose a folder"),
+      h("p", null, "Any folder will do: a project, an empty one, or a whole drive. Agents work on copies. Your own files change only when you say so, and you can take that back."),
       h("div", { class: "actions" }, h("button", { class: "go", onClick: () => void openProject() }, "Choose a folder")),
       view.recent.length > 0 && h("ul", null, view.recent.map((path) => h("li", null, h("button", { onClick: () => void openProject(path) }, h("b", null, nameOf(path)), h("small", null, path)))))),
     h("section", { class: "screen" }, h("h2", null, "Your tools"), toolList()));

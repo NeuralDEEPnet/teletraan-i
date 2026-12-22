@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { TestContext } from "node:test";
+import { after, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ask, type Answer, type Outcome, type Provider, type RunOptions, type UsedUp } from "../src/types.ts";
 
@@ -32,6 +32,16 @@ export function setup(t: TestContext, files: Record<string, string> = {}) {
   git(repo, "add", "-A");
   git(repo, "commit", "-q", "--allow-empty", "-m", "start");
   return { home, repo, worktrees: join(home, ".teletraan", "worktrees") };
+}
+
+/** Has this whole test file use an empty home folder, which is where Teletraan I keeps what it knows about plain folders. */
+export function useOwnHome(): string {
+  const base = join(homedir(), ".teletraan-test");
+  mkdirSync(base, { recursive: true });
+  const home = realpathSync.native(mkdtempSync(join(base, "own-")));
+  Object.assign(process.env, { HOME: home, USERPROFILE: home });
+  after(() => rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
+  return home;
 }
 
 /** A clean environment, so that no real account, key or setting can reach a test. */

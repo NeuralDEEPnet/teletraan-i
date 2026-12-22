@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, readFileSync, rmSync } from "node:fs";
-import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { describe, test, type TestContext } from "node:test";
-import { adviceOn, beginProject, changeCounts, changedFiles, changesTo, changeSummary, createWorkspace, keepChanges, mergeBranch, placeForPackages, problemWith, removeWorkspace } from "../src/workspace.ts";
+import { adviceOn, changeCounts, changedFiles, changesTo, changeSummary, createWorkspace, keepChanges, lastMerge, mergeBranch, placeForPackages, removeWorkspace, standing, undoMerge } from "../src/workspace.ts";
 import { git, putFiles, setup } from "./setup.ts";
 
 describe("an agent's copy", { concurrency: 4, timeout: 60_000 }, () => {
@@ -16,30 +15,6 @@ describe("an agent's copy", { concurrency: 4, timeout: 60_000 }, () => {
     git(repo, "add", "-A");
     git(repo, "commit", "-q", "-m", "my own work");
   };
-
-  test("any folder of a single project can be made ready, and keys stay out of it", async (t) => {
-    const { home, repo } = setup(t);
-    const folder = join(home, "ideas", "shop");
-    putFiles(folder, { "index.html": "<h1>Shop</h1>\n", ".env": "KEY=secret\n", "node_modules/a/index.js": "1\n" });
-    assert.match((await problemWith(folder))!, /not a Git repository/);
-    await beginProject(folder);
-    assert.equal(await problemWith(folder), undefined);
-    assert.deepEqual(git(folder, "ls-files").split("\n"), [".gitignore", "index.html"]);
-    assert.equal(git(folder, "status", "--porcelain"), "");
-    await createWorkspace(folder, "first", join(home, "copies"));
-
-    // A repo without a commit keeps its own list.
-    const started = join(home, "ideas", "started");
-    putFiles(started, { ".gitignore": "*.log\n", "a.log": "", "a.txt": "a\n" });
-    git(started, "init", "-q");
-    assert.match((await problemWith(started))!, /no commit yet/);
-    await beginProject(started);
-    assert.deepEqual(git(started, "ls-files").split("\n"), [".gitignore", "a.txt"]);
-    assert.equal(readFileSync(join(started, ".gitignore"), "utf8"), "*.log\n");
-
-    for (const tooMuch of [homedir(), dirname(homedir())]) await assert.rejects(beginProject(tooMuch), /more than one project/);
-    assert.equal(await problemWith(repo), undefined);
-  });
 
   test("many can be made at the same moment", async (t) => {
     const { repo, worktrees } = setup(t, { "a.txt": "a\n" });
@@ -131,6 +106,30 @@ describe("an agent's copy", { concurrency: 4, timeout: 60_000 }, () => {
     assert.equal(git(repo, "status", "--porcelain"), "M b.txt", "what they did not commit is still there");
   });
 
+  test("a merge can be taken back, and put back in, and what the person did since then stays", async (t) => {
+    const { repo, workspace } = await open(t, { "a.txt": "old\n", "b.txt": "old\n", "gone.txt": "x\n" });
+    const text = (name: string) => readFileSync(join(repo, name), "utf8").trim();
+    putFiles(workspace.path, { "a.txt": "new\n", "more.txt": "more\n" });
+    rmSync(join(workspace.path, "gone.txt"));
+    await keepChanges(workspace, "Improve things");
+    assert.equal(await lastMerge(repo), undefined);
+    await mergeBranch(repo, workspace, "Improve things");
+    assert.equal((await lastMerge(repo))?.title, "Improve things");
+    putFiles(repo, { "b.txt": "mine\n" });
+    commitAll(repo);
+
+    assert.equal(await undoMerge(repo), "Improve things");
+    assert.deepEqual([text("a.txt"), text("b.txt"), text("gone.txt"), existsSync(join(repo, "more.txt"))], ["old", "mine", "x", false]);
+    assert.deepEqual([git(repo, "status", "--porcelain"), await standing(workspace)], ["", "taken back"]);
+    await assert.rejects(undoMerge(repo), /Nothing that Teletraan I merged here/);
+
+    await mergeBranch(repo, workspace, "Improve things");
+    assert.deepEqual([text("a.txt"), text("b.txt"), text("more.txt"), existsSync(join(repo, "gone.txt"))], ["new", "mine", "more", false]);
+    assert.equal(await standing(workspace), "merged");
+    await undoMerge(repo);
+    assert.equal(text("a.txt"), "old");
+  });
+
   test("a file with the longest name that Windows takes in a project also fits in a copy", async (t) => {
     const { repo, worktrees } = setup(t);
     const folder = "a-long-name-".repeat(8);
@@ -172,7 +171,7 @@ describe("an agent's copy", { concurrency: 4, timeout: 60_000 }, () => {
     const { repo } = setup(t);
     // Windows is the system that looks there first.
     copyFileSync(process.execPath, join(repo, process.platform === "win32" ? "git.exe" : "git"));
-    const code = `import { git } from ${JSON.stringify(new URL("../src/workspace.ts", import.meta.url))}; console.log(await git(["--version"]));`;
+    const code = `import { git } from ${JSON.stringify(new URL("../src/git.ts", import.meta.url))}; console.log(await git(["--version"]));`;
     assert.match(execFileSync(process.execPath, ["--input-type=module", "--eval", code], { cwd: repo }).toString(), /^git version /);
   });
 
