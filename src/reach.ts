@@ -137,18 +137,28 @@ export const storesIn = (folder: string, env: NodeJS.ProcessEnv): NodeJS.Process
 
 const isProxy = (name: string) => /^(https?|all|no)_proxy$/i.test(name);
 
-/** Some version managers only put a link on the PATH, which a container of Windows doesn't follow. */
 const withoutLinks = (path: string) => path.split(delimiter).map((folder) => (isAbsolute(folder) ? realTarget(folder) : folder)).join(delimiter);
+
+/** What agents need to be different on Windows. */
+const onWindows = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => ({
+  ...Object.fromEntries(Object.entries(env)
+    // Each PowerShell knows where its modules are. If another version of it started us, this would lead to the wrong ones.
+    .filter(([name]) => !/^psmodulepath$/i.test(name))
+    // Some version managers only put a link on the PATH, which a container doesn't follow.
+    .map(([name, value]) => [name, /^path$/i.test(name) && value ? withoutLinks(value) : value])),
+  // A Windows that nobody changed runs no scripts at all, and npm is one there.
+  PSExecutionPolicyPreference: "RemoteSigned",
+});
 
 /**
  * The environment for a provider's tool, without the keys of other services. Settings for a proxy that only one
  * program reads, such as npm, are left out too: they would lead it past the proxy of the sandbox.
  */
-export const agentEnv = (env: NodeJS.ProcessEnv, own: RegExp): NodeJS.ProcessEnv => ({
-  ...Object.fromEntries(Object.entries(env).filter(([name, value]) => own.test(name) || isProxy(name) || !(isSecret(name, value) || /proxy$/i.test(name)))
-    .map(([name, value]) => [name, process.platform === "win32" && /^path$/i.test(name) && value ? withoutLinks(value) : value])),
-  ...quiet,
-});
+export function agentEnv(env: NodeJS.ProcessEnv, own: RegExp): NodeJS.ProcessEnv {
+  const kept = Object.entries(env).filter(([name, value]) => own.test(name) || isProxy(name) || !(isSecret(name, value) || /proxy$/i.test(name)));
+  const forAll = { ...Object.fromEntries(kept), ...quiet };
+  return process.platform === "win32" ? onWindows(forAll) : forAll;
+}
 
 /** The environment for a command that Teletraan I puts into a sandbox itself. It has no keys, and no way past the proxy there. */
 export const commandEnv = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv =>
