@@ -40,8 +40,7 @@ const limits = (options: RunOptions, env: NodeJS.ProcessEnv, executable: string,
   },
   // The repo's own .codex folder can start programs, even in a repo the user trusts elsewhere.
   projects: { [options.cwd]: { trust_level: "untrusted" } },
-  // A hook could approve for the user. Apps, plugins and MCP servers reach outside the copy.
-  features: { hooks: false, apps: false, plugins: false },
+  // MCP servers reach outside the copy.
   mcp_servers: Object.fromEntries(Object.keys(userConfig.mcp_servers ?? {}).map((name) => [name, { enabled: false }])),
   // Search OpenAI's own index. A live search could carry data out.
   web_search: "cached",
@@ -69,6 +68,9 @@ function describe(params: any, fileChanges: Map<string, string>): string | undef
   ];
   return [detail, ...extras.filter(Boolean)].join("\n");
 }
+
+// A hook could approve for the user. Apps and plugins reach outside the copy, and Codex starts fetching plugins right away.
+const switchedOff = ["hooks", "apps", "plugins"].flatMap((feature) => ["--disable", feature]);
 
 const ownEnv = (env = process.env) => withoutSecrets(env, /^(OPENAI|CODEX)_/);
 
@@ -104,7 +106,7 @@ export const codex: Provider = {
 
     const executable = options.executable ?? findExecutable("codex", pathOf(env));
     const [program, ...args] = commandFor(executable);
-    const child = launch(program, [...args, "app-server"], options.cwd, env);
+    const child = launch(program, [...args, "app-server", ...switchedOff], options.cwd, env);
 
     const send = (message: Message) => {
       if (child.stdin.writable) child.stdin.write(JSON.stringify(message) + "\n");
