@@ -8,8 +8,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { as: person, tool: claude, what: links }
-          - { as: person, tool: codex, what: links }
+          - { as: runner, tool: claude, what: links }
     runs-on: windows-11-arm
     timeout-minutes: 12
     steps:
@@ -23,7 +22,7 @@ jobs:
         run: Get-Content windows-sandbox.ps1 -Raw | Invoke-Expression
         shell: powershell
       - if: matrix.as == 'runner'
-        run: node probe/stores.ts ${{ matrix.what }}
+        run: node probe/pnpmwait.ts
         env: { TOOL: "${{ matrix.tool }}" }
       - if: matrix.as == 'person'
         run: ./probe/person.ps1 "${{ matrix.what }}"
