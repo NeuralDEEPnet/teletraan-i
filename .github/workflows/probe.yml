@@ -28,4 +28,4 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
       - run: npm ci
-      - run: npm install --global @anthropic-ai/claude-code@2.1.354 && python3 probe/mac.py
+      - run: npm install --global @anthropic-ai/claude-code@2.1.354 && python3 probe/mac.py && echo NOW THE OLD ONE && cp probe/process-before.ts src/process.ts && python3 probe/mac.py

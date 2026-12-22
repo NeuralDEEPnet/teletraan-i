@@ -1,6 +1,9 @@
 # How the command line ends on a Mac when its window is closed.
 import os, pty, sys, time, subprocess, tempfile, signal
 root = os.getcwd(); node = subprocess.check_output(["which", "node"], text=True).strip()
+def run(*command, limit=20):
+    try: print(subprocess.run(command, timeout=limit, capture_output=True, text=True).stdout[:6000], flush=True)
+    except Exception as e: print("   ", command[:2], e, flush=True)
 def go(label, preload, fix):
     home = tempfile.mkdtemp(); repo = os.path.join(home, "things"); os.mkdir(repo); open(os.path.join(repo, "a.txt"), "w").write("a\n")
     log = os.path.join(home, "log.txt"); pre = os.path.join(home, "pre.mjs")
@@ -33,13 +36,20 @@ void inTurn("here", async () => {{ await once(process, "SIGHUP"); log("begun"); 
     else: os.close(window)
     print(f"   close took {time.time() - closer:.2f} s", flush=True)
     gone = None
-    for i in range(150):
+    for i in range(100):
         p, status = os.waitpid(pid, os.WNOHANG)
         if p: gone = (time.time() - closer, os.waitstatus_to_exitcode(status)); break
         time.sleep(0.1)
     print("   ended:", gone, flush=True)
-    if not gone:
-        subprocess.run("ps -axo pid,ppid,pgid,sess,tpgid,stat,wchan,command | grep -vE '/System|/usr/libexec|/usr/sbin' | tail -40 | cut -c1-200", shell=True); subprocess.run(["sample", str(pid), "1", "-mayDie"], timeout=30)
-        subprocess.run(["lsof", "-p", str(pid), "-a", "-d", "0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25"]); os.kill(pid, signal.SIGKILL); os.waitpid(pid, 0)
     print("   " + open(log).read().replace("\n", "\n   "), flush=True)
-for label, preload, fix in [("plain, closed at once", False, ""), ("plain, closed later", False, "drain"), ("with a merge underway", True, ""), ("with a merge underway, closed later", True, "drain")]: go(label, preload, fix)
+    if not gone:
+        look = f"ps -axo pid,ppid,pgid,sess,tpgid,stat,wchan,command | awk '$2 == {pid} || $1 == {pid}' | cut -c1-160"
+        run("sh", "-c", look)
+        kids = subprocess.run(["pgrep", "-P", str(pid)], capture_output=True, text=True).stdout.split()
+        for kid in kids:
+            run("sudo", "sample", kid, "1", "-mayDie"); run("sudo", "lsof", "-p", kid)
+        for kid in kids:
+            print("   ending", kid); os.kill(int(kid), signal.SIGKILL)
+        time.sleep(1); print("   afterwards:", os.waitpid(pid, os.WNOHANG), flush=True); run("sh", "-c", look)
+for i in range(3): go("with a merge underway", True, "")
+go("plain", False, "")

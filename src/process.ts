@@ -1,4 +1,4 @@
-import { execFile, spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import type { Socket } from "node:net";
 import { join } from "node:path";
 
@@ -46,11 +46,26 @@ export function launch(program: string, args: string[], cwd: string, env: NodeJS
   return child;
 }
 
-/** Runs a short command and returns what it printed, also when it fails. */
+const asked = new Set<ChildProcess>();
+process.once("exit", () => asked.forEach(killTree));
+
+/**
+ * Runs a short command and returns what it printed, also when it fails. It runs away from our terminal, and ends with us:
+ * on a Mac, we can't end ourselves while a program that we left behind still has a closed terminal in use.
+ */
 export const outputOf = ([program, ...args]: string[], env: NodeJS.ProcessEnv, cwd?: string): Promise<{ ok: boolean; text: string }> =>
   new Promise((resolve) => {
-    const child = execFile(program!, args, { env, cwd, timeout: 20_000, windowsHide: true }, (error, stdout, stderr) => resolve({ ok: !error, text: (stdout || stderr).trim() }));
-    child.stdin?.on("error", () => {}).end();
+    const child = spawn(program!, args, { env, cwd, stdio: ["ignore", "pipe", "pipe"], windowsHide: true, detached: process.platform !== "win32" });
+    asked.add(child);
+    const said = { stdout: "", stderr: "" };
+    for (const from of ["stdout", "stderr"] as const) child[from].setEncoding("utf8").on("data", (more: string) => (said[from] += more));
+    const late = setTimeout(() => killTree(child), 20_000);
+    const end = (code?: number | null) => {
+      clearTimeout(late);
+      asked.delete(child);
+      resolve({ ok: code === 0, text: (said.stdout || said.stderr).trim() });
+    };
+    child.once("error", () => end()).once("close", end);
   });
 
 const running = (child: ChildProcess) => child.pid !== undefined && child.exitCode === null && child.signalCode === null;
