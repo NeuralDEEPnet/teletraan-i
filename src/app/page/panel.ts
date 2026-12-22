@@ -172,6 +172,7 @@ function changesTab(agent: AgentView): ComponentChild {
   }[agent.changes];
   return h("div", { class: "changes" },
     h("p", { class: "quiet" }, about),
+    agent.changes !== "merged" && found.advice && h("p", { class: "advice" }, found.advice),
     found.files.map(({ file, added, removed }) =>
       h("details", { key: file, onToggle: (event: Event) => (event.currentTarget as HTMLDetailsElement).open && !diffs.has(file) && void loadDiff(agent.id, file) },
         h("summary", null, h("code", null, file), h("span", null, added === undefined ? "not text" : `+${added} −${removed}`)),
@@ -188,9 +189,9 @@ function limitsTab(agent: AgentView): ComponentChild {
   const detail = view.tools.find(({ id }) => id === agent.provider)?.detail;
   return h("div", { class: "limits" },
     h("h4", null, "It may, without asking"),
-    h("ul", null, h("li", null, "Read and change the files in its own copy of the project"), h("li", null, isWindows ? "Read files on this computer" : "Run commands in there, without the network"), !isWindows && h("li", null, "Read your development tools and downloaded packages")),
+    h("ul", null, h("li", null, "Read and change the files in its own copy of the project"), h("li", null, isWindows ? "Read files on this computer" : "Run commands in there"), !isWindows && [h("li", null, "Download public packages, such as with npm"), h("li", null, "Read your development tools and downloaded packages")]),
     h("h4", null, "It must ask you before it"),
-    h("ul", null, isWindows && h("li", null, "Runs any command"), h("li", null, "Uses the network"), h("li", null, "Does anything outside its copy")),
+    h("ul", null, isWindows && h("li", null, "Runs any command"), h("li", null, isWindows ? "Uses the network" : "Uses the network for anything else"), h("li", null, "Does anything outside its copy")),
     h("h4", null, "It can’t"),
     h("ul", null, h("li", null, "Change your own files or your Git branches"), !isWindows && h("li", null, "Look into the rest of your home folder"), h("li", null, "See the keys of other services")),
     h("h4", null, "Sign-in"),

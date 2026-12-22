@@ -1,6 +1,7 @@
 import { existsSync, readlinkSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 export const homeOf = (env: NodeJS.ProcessEnv): string => resolve(env.USERPROFILE ?? env.HOME ?? homedir());
 
@@ -65,15 +66,41 @@ export function toolFolders(env: NodeJS.ProcessEnv): string[] {
 const isSecret = (name: string, value = "") =>
   /KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL/i.test(name) || /:\/\/[^/\s@]*:[^/\s@]+@/.test(value);
 
-// Each of these would go online for something the task doesn't need, and the person would have to answer for it.
+// Each of these would go online for something the task doesn't need. The person would have to answer for it, or the
+// command would fail: Codex ends one that tries to reach a place that isn't open.
 const quiet = {
   NO_UPDATE_NOTIFIER: "1", npm_config_update_notifier: "false", npm_config_audit: "false", npm_config_fund: "false",
   npm_config_prefer_offline: "true", PIP_DISABLE_PIP_VERSION_CHECK: "1",
+  DO_NOT_TRACK: "1", NEXT_TELEMETRY_DISABLED: "1", NUXT_TELEMETRY_DISABLED: "1", ASTRO_TELEMETRY_DISABLED: "1", GATSBY_TELEMETRY_DISABLED: "1",
+  STORYBOOK_DISABLE_TELEMETRY: "1", TURBO_TELEMETRY_DISABLED: "1", EXPO_NO_TELEMETRY: "1", NG_CLI_ANALYTICS: "false", YARN_ENABLE_TELEMETRY: "0",
+  CHECKPOINT_DISABLE: "1", DOTNET_CLI_TELEMETRY_OPTOUT: "1",
 };
 
-/** The environment for a provider's tool, without the keys of other services. */
+// Where each tool keeps the packages that it downloads. The usual places are in the home folder, where agents can't write.
+const stores = {
+  npm_config_cache: "npm", PNPM_HOME: "pnpm", YARN_GLOBAL_FOLDER: "yarn", BUN_INSTALL_CACHE_DIR: "bun", COREPACK_HOME: "corepack",
+  PIP_CACHE_DIR: "pip", UV_CACHE_DIR: "uv", POETRY_CACHE_DIR: "poetry",
+  CARGO_HOME: "cargo", GOPATH: "go", GOMODCACHE: "go/pkg/mod", GOCACHE: "go-build", GEM_HOME: "gems", GEM_SPEC_CACHE: "gem-list",
+  electron_config_cache: "electron", PUPPETEER_CACHE_DIR: "puppeteer",
+};
+
+/** Has an agent's commands keep their packages in this folder. */
+export const storesIn = (folder: string, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => ({
+  ...Object.fromEntries(Object.entries(stores).map(([name, place]) => [name, join(folder, place)])),
+  // What the person has already is used first. That also finds their private modules.
+  GOPROXY: [pathToFileURL(join(homeOf(env), "go/pkg/mod/cache/download")), env.GOPROXY ?? "https://proxy.golang.org,direct"].join(),
+  // Otherwise the folder can't be deleted.
+  GOFLAGS: [env.GOFLAGS, "-modcacherw"].filter(Boolean).join(" "),
+});
+
+const isProxy = (name: string) => /^(https?|all|no)_proxy$/i.test(name);
+
+/**
+ * The environment for a provider's tool, without the keys of other services. Settings for a proxy that only one
+ * program reads, such as npm, are left out too: they would lead it past the proxy of the sandbox.
+ */
 export const agentEnv = (env: NodeJS.ProcessEnv, own: RegExp): NodeJS.ProcessEnv => ({
-  ...Object.fromEntries(Object.entries(env).filter(([name, value]) => own.test(name) || /_PROXY$/i.test(name) || !isSecret(name, value))),
+  ...Object.fromEntries(Object.entries(env).filter(([name, value]) => own.test(name) || isProxy(name) || !(isSecret(name, value) || /proxy$/i.test(name)))),
   ...quiet,
 });
 

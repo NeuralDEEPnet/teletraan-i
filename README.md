@@ -72,8 +72,8 @@ Teletraan starts Swift (codex): Bring README.md up to date with the commands in 
 Teletraan waits for Heron and Swift.
 
 #1 Heron asks for a command outside its limits
-  | npm ci
-  It says: I need the packages to run the tests
+  | docker compose up -d db
+  It says: The tests need the database
   /approve 1   or   /refuse 1 <why>
 > /approve 1
 
@@ -138,7 +138,9 @@ You can also give a goal or a command straight away, such as `teletraan "Fix the
 
 Four agents work at once, and the rest wait in line. Each may work for an hour on one message, not counting the time it waits for you. Change this with `teletraan --agents 6 --minutes 90`. After 20 tasks and messages to its agents, Teletraan I stops handing out work until you write again, so it can't use up your plan by going in circles. Each step of autopilot has the same limit.
 
-A copy starts from your last commit, so commit first if an agent should see your latest changes. Once you have merged what Teletraan I made, its next job starts from your newest commit. Packages are installed from your own npm, pnpm or Cargo cache where that works, and an agent asks when it needs to download more.
+A copy starts from your last commit, so commit first if an agent should see your latest changes. Once you have merged what Teletraan I made, its next job starts from your newest commit.
+
+On macOS and Linux, agents download public packages by themselves. That works for npm, pnpm, Yarn, Bun, pip, uv, Cargo, Go and Ruby. They ask for private ones that are not in your cache yet, and for other kinds, such as Maven or NuGet.
 
 ## What an agent can do
 
@@ -148,7 +150,8 @@ A copy starts from your last commit, so commit first if an agent should see your
 | Your repo's Git data | Read | Commit, push, change branches |
 | Development tools in your home folder | Read | Change |
 | The rest of your home folder, such as keys, documents and other repos | | Read or change |
-| Network, other programs, Docker | | Everything |
+| Public packages | Download | |
+| The rest of the network, other programs, Docker | | Everything |
 
 - **Commands don't ask as long as the sandbox holds them.** So agents only stop for things that matter.
 - **You see exactly what would run** outside them, on which agent's behalf, and the agent's own reason. An approval covers that one request.
@@ -163,6 +166,7 @@ A copy starts from your last commit, so commit first if an agent should see your
 - The walls around an agent are the sandboxes of Claude Code and Codex. They stop mistakes and most attacks, but their makers don't promise that they stop everything.
 - On Windows, neither tool can keep a command inside these limits, so agents ask before every command there, and autopilot gets little done without you. In [WSL](https://learn.microsoft.com/windows/wsl/) they work as on Linux.
 - What an agent reads goes to its provider's model, as in the provider's own app.
+- A package can hold harmful code. In an agent's copy the sandbox holds it, but not once you install it yourself. When a job changes your packages, `/changes` and the app tell you where to look before you merge.
 - Treat an agent's copy like a download: look at its changes before you run them or open the folder in an editor.
 
 The design is in [docs/spec.md](docs/spec.md).

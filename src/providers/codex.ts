@@ -1,7 +1,8 @@
 import { readFileSync, readlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
-import { homeOf, isInside, pathOf, secretNames, showPath, toolFolders, agentEnv } from "../reach.ts";
+import { sources } from "../gate.ts";
+import { homeOf, isInside, pathOf, secretNames, showPath, storesIn, toolFolders, agentEnv } from "../reach.ts";
 import { connect, type Handlers, type Request } from "../rpc.ts";
 import { ask, type AgentRun, type ApprovalRequest, type Limit, type Outcome, type Provider, type Readiness, type RunOptions, type UsedUp } from "../types.ts";
 import { commandFor, findExecutable } from "../which.ts";
@@ -20,8 +21,39 @@ function readable(options: RunOptions, env: NodeJS.ProcessEnv, programs: string[
   return paths.filter((path) => !paths.some((other) => isInside(other, path)));
 }
 
+// It asks for @types/node as @types%2fnode, and Codex's rules for paths refuse every address with a slash like that.
+// These are open as a whole anyway, so it is enough there that Codex only lets commands fetch.
+const npm = ["registry.npmjs.org", "registry.yarnpkg.com"];
+
+/** Codex has a gate of its own, with the same rules as ours: it only fetches, and doesn't say who asks. */
+const packages = {
+  enabled: true,
+  mode: "limited",
+  enable_socks5: false,
+  allow_upstream_proxy: true,
+  // On Linux, the sandbox has a localhost of its own. On a Mac, this would open the person's own servers.
+  allow_local_binding: process.platform === "linux",
+  domains: Object.fromEntries(Object.keys(sources).map((host) => [host, "allow"])),
+  mitm: {
+    hooks: Object.fromEntries(Object.entries(sources).filter(([host]) => !npm.includes(host)).map(([host, starts]) => [host.replaceAll(".", "_"), {
+      host,
+      methods: ["GET", "HEAD"],
+      path_prefixes: starts.map((start) => (start.includes("*") ? `pattern:${start}**` : start)),
+      action: ["unnamed"],
+    }])),
+    actions: { unnamed: { strip_request_headers: ["authorization", "cookie", "referer", "user-agent"] } },
+  },
+};
+
+const tooOld = "Codex did not accept Teletraan I's safety limits, so nothing was run. Update Codex, then try again.";
+
+/** Has Codex keep to the rules above. Without it, or in a version that doesn't know it, commands get the whole network. */
+const gateFeature = "network_proxy";
+
 /** What Codex may do without asking. These win over the user's own Codex settings. */
-const limits = (options: RunOptions, env: NodeJS.ProcessEnv, programs: string[], userConfig: any) => ({
+const limits = (options: RunOptions, env: NodeJS.ProcessEnv, programs: string[], userConfig: any, hasGate: boolean) => ({
+  features: { [gateFeature]: true },
+  default_permissions: "teletraan",
   permissions: {
     teletraan: {
       // This lists what can be read, instead of what can't. After a "deny" entry, Codex would keep even
@@ -31,9 +63,10 @@ const limits = (options: RunOptions, env: NodeJS.ProcessEnv, programs: string[],
         ":workspace_roots": { ".": "write", ".git": "read" },
         ":tmpdir": "write",
         ":slash_tmp": "write",
+        ...(options.packages && { [options.packages.folder]: "write" }),
         ...Object.fromEntries(readable(options, env, programs).map((path) => [path, "read"])),
       },
-      network: { enabled: false },
+      network: hasGate ? packages : { enabled: false },
     },
   },
   // The repo's own .codex folder can start programs, even in a repo the user trusts elsewhere.
@@ -94,7 +127,17 @@ function open(executable: string, cwd: string, env: NodeJS.ProcessEnv, handlers?
     if (!account) return requiresOpenaiAuth ? undefined : "another model service";
     return account.type === "chatgpt" ? `${account.planType} plan` : "API key";
   };
-  return { ...server, signedIn };
+  /** Whether a feature is on, in general or in one thread. Undefined if this version doesn't have it. */
+  const isOn = async (feature: string, threadId?: string): Promise<boolean | undefined> => {
+    let cursor: string | null = null;
+    do {
+      const { data, nextCursor }: any = await server.call("experimentalFeature/list", { cursor, threadId });
+      const found = data.find(({ name }: any) => name === feature);
+      if (found) return found.enabled;
+      cursor = nextCursor;
+    } while (cursor);
+  };
+  return { ...server, signedIn, isOn };
 }
 
 /** Drives the user's own Codex through `codex app-server`. Sign-in stays inside Codex. */
@@ -135,7 +178,8 @@ export const codex: Provider = {
   },
 
   start(options: RunOptions): AgentRun {
-    const env = ownEnv(options.env);
+    const own = ownEnv(options.env);
+    const env = { ...own, ...(options.packages && storesIn(options.packages.folder, own)) };
     const executable = options.executable ?? findExecutable("codex", pathOf(env));
     const abort = new AbortController();
     const fileChanges = new Map<string, string>();
@@ -228,6 +272,7 @@ export const codex: Provider = {
       if (!(await server.signedIn())) return finish("failed", "Codex is not signed in. To sign in, type: /login codex");
       // Without a folder, this leaves out the repo's own settings, which we don't load either.
       const { config } = await server.call("config/read", { includeLayers: false });
+      const hasGate = options.packages !== undefined && (await server.isOn(gateFeature).catch(() => undefined)) !== undefined;
       const started = await server.call(options.resume ? "thread/resume" : "thread/start", {
         threadId: options.resume,
         cwd: options.cwd,
@@ -237,11 +282,12 @@ export const codex: Provider = {
         approvalPolicy: "on-request",
         approvalsReviewer: "user",
         dynamicTools: options.tools?.map(({ name, description, input }) => ({ type: "function", name, description, inputSchema: z.toJSONSchema(z.object(input)) })),
-        config: limits(options, env, programFolders(server.pid), config),
+        config: limits(options, env, programFolders(server.pid), config, hasGate),
       });
       // An older Codex ignores what it does not know, and would run with the user's own settings instead.
-      if (started.activePermissionProfile?.id !== "teletraan" || started.approvalPolicy !== "on-request" || started.approvalsReviewer !== "user") {
-        return finish("failed", "Codex did not accept Teletraan I's safety limits, so nothing was run. Update Codex, then try again.");
+      const accepted = started.activePermissionProfile?.id === "teletraan" && started.approvalPolicy === "on-request" && started.approvalsReviewer === "user";
+      if (!accepted || (hasGate && !(await server.isOn(gateFeature, started.thread.id)))) {
+        return finish("failed", tooOld);
       }
       const sessionId: string = (threadId = started.thread.id);
       if (stopping) return finish("stopped");
@@ -249,7 +295,7 @@ export const codex: Provider = {
       turnId = turn.id;
       // Only now has Codex saved something that can be resumed.
       options.onEvent({ type: "started", sessionId });
-    })().catch((error: Error) => finish("failed", error.message));
+    })().catch(({ message }: Error) => finish("failed", message.startsWith("Invalid request") ? tooOld : message));
 
     return {
       done,

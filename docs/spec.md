@@ -6,7 +6,7 @@ One master coordinator sits on top. You tell it the goal, and it runs the other 
 
 ## The one rule
 
-> An agent works freely inside its own copy of the repo, with no network and no access to your keys. Anything that needs to leave the copy asks you.
+> An agent works freely inside its own copy of the repo. It can download public packages, but it can't send anything out, and it has no access to your keys. Anything else that needs to leave the copy asks you.
 
 This is what makes several agents at once useful: they don't stop for every small step, and the questions that do reach you matter.
 
@@ -16,6 +16,7 @@ This is what makes several agents at once useful: they don't stop for every smal
 | --- | --- |
 | Claude Code and Codex behind one plug-in contract | Works |
 | Several agents at once, with limits on how many and for how long | Works |
+| Public packages without a question, on macOS and Linux | Works |
 | One approval queue for all agents and their subagents | Works |
 | A searchable log of everything | Works |
 | Master coordinator | Works |
@@ -35,6 +36,7 @@ The tests drive the real app, Claude Code 2.1.354 and Codex 0.179.0 against scri
 - **Coordinator** (`src/coordinator.ts`, `src/briefing.ts`): the tools and instructions that make one of the agents the coordinator.
 - **Providers** (`src/providers`): one plug-in per tool. Each one starts a run, reports events, asks for approval and stops. Each is under 250 lines.
 - **Copies** (`src/workspace.ts`): one Git worktree and branch per agent.
+- **Gate** (`src/gate.ts`): lets sandboxed commands download packages, and nothing else.
 - **Log** (`src/log.ts`): one JSON line per event.
 - **Records** (`src/records.ts`): one file per agent next to its copy, so that a later run can carry on with it.
 - **Next steps** (`src/next.ts`): one list of what the person can do now, the most useful first.
@@ -83,7 +85,8 @@ Teletraan I starts the provider's own, unmodified program and tells it which lim
 | --- | --- | --- |
 | Writes | Its copy and a temporary folder | Its copy and the temporary folders |
 | Reads | Not the home folder, apart from its copy, the repo's Git data and development tools | Only system folders, its copy, the repo's Git data and development tools |
-| Network, Docker, localhost | Blocked | Blocked |
+| Network | Only package downloads, through our gate | Only package downloads, through its own gate with our rules |
+| Docker, servers on this computer | Blocked | Blocked |
 | Environment variables that look like keys | Removed | Removed |
 | Settings files | None are loaded | The user's, but with our limits, and without hooks, apps, plugins and MCP servers |
 | What enforces this | Its sandbox on macOS and Linux | Its sandbox on macOS and Linux |
@@ -94,6 +97,20 @@ If Claude Code can't start its sandbox on macOS or Linux, or Codex does not conf
 A command that runs in the sandbox never asks. Claude Code has its own list of commands that it asks about even there, such as pipes that it can't follow. That made 13 of 35 everyday commands ask, although the sandbox holds them just as well, so we allow them. If a company manages Claude Code with a policy, its questions stay.
 
 Git data is read-only, because a worktree shares it with the user's own checkout: an agent that can write there can delete the user's branches or plant a hook. So agents leave their changes uncommitted, and the core commits them when the person says `keep`. The core runs Git on a copy without hooks or helper programs, because an agent could have planted some.
+
+## How packages get in
+
+A copy starts without installed packages, so nearly every job needs to download some. If each download asked, autopilot would stop there and people would learn to press yes. So sandboxed commands reach the public registries through a gate, a proxy that opens each request and only lets downloads through:
+
+- **Only GET and HEAD**, without a body, to a short list of sites, and there only to the part that gives out packages.
+- **Nothing about who asks.** The gate leaves out sign-ins and cookies, and gives every program the same name.
+- **Each agent keeps its packages** in a folder next to its copy, which goes when the copy goes. So one agent can't change a package that another one uses.
+
+A list of allowed sites alone would not do. A tricked agent could publish the project as a package under someone else's account, on the same site that packages come from. Even a download can say something: PyPI publishes what programs say about themselves, and Go's server asks the website that a package is named after. That is why every program gets the same name, and why only Go packages from well-known places are open. What stays is that some registries publish how often a package is downloaded, which can tell an outsider next to nothing.
+
+Codex brings a gate of its own, and we give it the same rules. It is switched on by a feature that older versions don't have, and without that feature the same settings would open the whole network. So we ask Codex whether the feature is on in this very session before the agent gets its task.
+
+Other kinds of packages, such as Maven or NuGet, still ask, and so does everything on Windows.
 
 ## Safety rules
 
@@ -112,10 +129,9 @@ Git data is read-only, because a worktree shares it with the user's own checkout
 
 ## Next
 
-1. **Fewer questions about packages.** Agents ask each time they need to download one. A way that only fetches, and can't send anything out, would not need to ask.
-2. **Plug-ins.** One plug-in for the [Agent Client Protocol](https://agentclientprotocol.com) opens the door to dozens of agents, and to your own. Those agents bring no sandbox of their own, so Teletraan I has to supply one.
-3. **Builds.** The state of the project's builds on Windows, macOS and Linux, on the main display.
-4. **Installers** with an icon, for people who don't use a terminal.
+1. **Plug-ins.** One plug-in for the [Agent Client Protocol](https://agentclientprotocol.com) opens the door to dozens of agents, and to your own. Those agents bring no sandbox of their own, so Teletraan I has to supply one.
+2. **Builds.** The state of the project's builds on Windows, macOS and Linux, on the main display.
+3. **Installers** with an icon, for people who don't use a terminal.
 
 ## Open questions
 

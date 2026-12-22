@@ -206,7 +206,7 @@ describe("console", { concurrency: 4, timeout: 60_000 }, () => {
     assert.match(await type("status"), /^Teletraan +leading +puppet +Renew the page and show me\nHeron +working/);
     agent.finish();
     await until(() => runs.length === 4);
-    putFiles(runs[3]!.options.cwd, { "page.txt": "new\n", "title.txt": "title\n" });
+    putFiles(runs[3]!.options.cwd, { "page.txt": "new\n", "package.json": "{}\n" });
     runs[3]!.options.onEvent({ type: "text", text: "The page is new." });
     runs[3]!.finish();
     await until(() => room.coordinator!.state === "completed");
@@ -221,9 +221,9 @@ describe("console", { concurrency: 4, timeout: 60_000 }, () => {
       "Teletraan | The page is new.",
       "Teletraan is finished. It changed 2 files.",
     ]);
-    assert.match(await type("/changes"), /page\.txt[^]*title\.txt/);
+    assert.match(await type("/changes"), /page\.txt[^]*2 files changed.*\n\nLook at package\.json before you merge\./);
     assert.match(await type("/merge"), /^Merged /);
-    assert.equal(readFileSync(join(repo, "title.txt"), "utf8").trim(), "title");
+    assert.equal(readFileSync(join(repo, "package.json"), "utf8").trim(), "{}");
     await type("Now add a footer");
     await until(() => runs.length === 5);
     assert.match(await type("status"), /^Teletraan +working +puppet +Now add a footer/, "the merged job is over");

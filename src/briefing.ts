@@ -1,8 +1,14 @@
 import type { Outcome } from "./types.ts";
 
+const inSandbox = `- Installed packages are not in your copy. Install what you need, such as with npm ci: commands can download from the public package registries without approval. Private packages may be in the person's cache, such as with npm ci --offline --cache ~/.npm.
+- The rest of the network and everything outside this folder need the person's approval. Ask only when the task needs it, and say why in one short sentence.
+- Commands can't write in the home folder. If only that stops one, run it with HOME=\${TMPDIR:-/tmp}.`;
+
+const onWindows = `- Every command needs the person's approval here, and so does everything outside this folder. Run only what the task needs, keep each command easy to read, and say why in one short sentence.
+- Installed packages are not in your copy. If you need them, install all of them with one command, such as npm ci.`;
+
 const rules = `- Change files in this folder freely. Leave your changes uncommitted: Git's data is read-only here, and the person decides what to keep.
-- The network and everything outside this folder need the person's approval. Ask only when the task needs it, and say why in one short sentence.
-- Installed packages are not in your copy. If you need them, install them from the person's cache first, such as with npm ci --offline. That needs no approval.
+${process.platform === "win32" ? onWindows : inSandbox}
 - If this folder has an AGENTS.md or CLAUDE.md, read it before you start. It holds the project's own rules.`;
 
 export const forAgent = `You are one of several agents run by Teletraan I. You work in your own copy of a Git repository, and a person is in charge.

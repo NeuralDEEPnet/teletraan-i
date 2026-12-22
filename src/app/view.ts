@@ -64,6 +64,8 @@ export interface RequestView extends ApprovalRequest, Pick<Pending, "number" | "
 export interface ChangeView {
   branch: string;
   files: { file: string; added?: number; removed?: number }[];
+  /** What to look at before a merge. */
+  advice?: string;
 }
 
 /** What a window shows. */
