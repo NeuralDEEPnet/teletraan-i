@@ -4,7 +4,7 @@ permissions:
   contents: read
 jobs:
   wxc:
-    strategy: { fail-fast: false, matrix: { what: [out] } }
+    strategy: { fail-fast: false, matrix: { what: [open] } }
     runs-on: windows-11-arm
     timeout-minutes: 7
     steps:
@@ -14,8 +14,8 @@ jobs:
         with: { node-version: 24 }
       - run: npm ci
       - run: npm install --prefix sdk --ignore-scripts --no-save @microsoft/mxc-sdk@1.3.0
-      - if: matrix.what == 'out'
-        run: node probe/out.ts sdk/node_modules/@microsoft/mxc-sdk/bin/arm64/wxc-exec.exe
+      - if: matrix.what == 'open'
+        run: node probe/open.ts sdk/node_modules/@microsoft/mxc-sdk/bin/arm64/wxc-exec.exe
       - if: matrix.what == 'named-deny'
         run: node probe/named.ts sdk/node_modules/@microsoft/mxc-sdk/bin/arm64/wxc-exec.exe
         env: { GATE_LOOPBACK: deny }
