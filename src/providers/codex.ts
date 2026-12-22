@@ -2,22 +2,17 @@ import { readFileSync, readlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { sources } from "../gate.ts";
-import { homeOf, isInside, pathOf, secretNames, showPath, storesIn, toolFolders, agentEnv } from "../reach.ts";
+import { homeOf, isInside, pathOf, secretNames, showPath, storesIn, systemFolders, toolFolders, agentEnv } from "../reach.ts";
 import { connect, type Handlers, type Request } from "../rpc.ts";
 import { ask, type AgentRun, type ApprovalRequest, type Limit, type Outcome, type Provider, type Readiness, type RunOptions, type UsedUp } from "../types.ts";
 import { commandFor, findExecutable } from "../which.ts";
-
-const system = (env: NodeJS.ProcessEnv): string[] => process.platform === "win32" ? [env.SystemRoot, env.ProgramFiles, env["ProgramFiles(x86)"], env.ProgramData].filter((path) => path !== undefined) : [
-  "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/etc", "/opt", "/nix", "/snap", "/var/lib",
-  "/System", "/Library", "/Applications", "/private/etc", "/private/var/db", "/private/var/select",
-];
 
 /** What commands may read. Leaves out folders inside another one on the list, which can break Codex's sandbox on Linux. */
 function readable(options: RunOptions, env: NodeJS.ProcessEnv, programs: string[]): string[] {
   const home = homeOf(env);
   // Codex tells the model about the user's own skills, so it must be able to read them.
   const skills = [join(env.CODEX_HOME ?? join(home, ".codex"), "skills"), join(home, ".agents", "skills")];
-  const paths = [...system(env), ...toolFolders(env), ...skills, ...options.readOnly, ...programs, ...(options.packages ? [options.packages.yarn] : [])];
+  const paths = [...systemFolders(env), ...toolFolders(env), ...skills, ...options.readOnly, ...programs, ...(options.packages ? [options.packages.yarn] : [])];
   return paths.filter((path) => !paths.some((other) => isInside(other, path)));
 }
 

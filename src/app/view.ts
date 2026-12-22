@@ -1,6 +1,8 @@
+import type { Build, Builds } from "../builds.ts";
 import type { Agent, Entry, Pending, Standing } from "../core.ts";
 import type { Step } from "../next.ts";
 import type { Left } from "../plan.ts";
+import type { Unsent } from "../remote.ts";
 import type { ApprovalRequest, Readiness } from "../types.ts";
 
 // What crosses over between the app and the page in its window. All of it is plain data, and what an agent wrote is cleaned first.
@@ -10,6 +12,8 @@ export interface ToolsView {
   tools: ToolView[];
   /** What the person still has to type in a terminal before agents can make their sandbox. */
   missingStep?: string;
+  /** Set while the person signs in to GitHub. They type the code on GitHub's page. */
+  gitHubSignIn?: { code?: string };
 }
 
 export interface ToolView {
@@ -43,6 +47,25 @@ export interface DeskView {
   autopilot?: { left: number; plan?: { title: string; at: number } };
   /** What the person chose to run agents on. */
   tool?: string;
+  /** What keeps the person from seeing the builds of this project. */
+  buildsMissing?: "signed out" | "not installed";
+  /** What GitHub runs for the branch that the person is on, if it runs something. */
+  builds?: BuildsView;
+}
+
+export interface BuildsView extends Omit<Builds, "list"> {
+  /** What needs a look first. "about" is all there is to say about a build, in words. */
+  list: (Build & { about: string })[];
+  /** Whether Teletraan I was asked to fix what failed. */
+  isBeingFixed: boolean;
+}
+
+/** What a push would send, and where to. */
+export interface UnsentView extends Unsent {
+  /** Such as "GitHub". */
+  website: string;
+  branch: string;
+  project?: string;
 }
 
 export interface AgentView extends Pick<Agent, "id" | "name" | "provider" | "task" | "coordinates" | "onTeam" | "message"> {
@@ -72,6 +95,8 @@ export interface ChangeView {
 export interface View extends ToolsView {
   /** Missing in a window that waits for the person to choose a project. */
   desk?: DeskView;
+  /** The path of the project that it is about to show. */
+  opening?: string;
   /** Paths of projects that were open before, newest first. */
   recent: string[];
   /** Whether it says out loud when an agent needs the person. */
@@ -99,6 +124,10 @@ export interface DeskCalls {
   /** What an agent changed in one file. */
   diff(agent: string, file: string): Promise<string>;
   searchLog(words: string): Promise<{ at: string; text: string }[]>;
+  /** The part of a build's log that says why it failed. */
+  reason(job: number): Promise<string>;
+  /** Looks at what a push would send. Undefined if there is nothing. */
+  unsent(): Promise<UnsentView | undefined>;
 }
 
 export interface ToolCalls {
@@ -115,8 +144,8 @@ export interface WindowCalls {
   openProject(path?: string): Promise<string>;
   /** Turns the voice on or off, in every window and from now on. */
   setVoice(speaks: boolean): void;
-  /** Shows a page in the person's own browser: where to get a tool, or where to sign in to it. */
-  openPage(about: "get" | "sign in", tool: string): void;
+  /** Shows a page in the person's own browser: where to get a tool, where to sign in to it, or the builds on GitHub. */
+  openPage(about: "get" | "sign in" | "builds", tool?: string): void;
 }
 
 export type Calls = DeskCalls & ToolCalls & WindowCalls;

@@ -1,5 +1,6 @@
 import type { Entry } from "../../core.ts";
-import { agents, call, change, plural, view } from "./state.ts";
+import type { View } from "../view.ts";
+import { agents, call, change, listed, plural, view } from "./state.ts";
 
 // Says out loud when an agent needs the person, with the computer's own voice. Only sentences from this file, never what an agent wrote.
 
@@ -34,6 +35,15 @@ export function tell(entry: Entry): void {
   if (entry.type !== "finished" || !agent || agent.onTeam) return;
   if (agent.standing === "stuck") speak(`${entry.name} is stuck.`);
   if (agent.standing === "finished") speak(`${entry.name} is finished.${entry.files ? ` It changed ${plural(entry.files, "file")}.` : ""}`);
+}
+
+/** Says how a build went that was still running before. */
+export function tellBuilds({ desk }: View): void {
+  const { builds } = view.desk ?? {};
+  if (!view.speaks || !builds || desk?.builds?.commit !== builds.commit || desk.builds.state !== "running") return;
+  const failedOn = [...new Set(builds.list.flatMap(({ state, system }) => (state === "failed" && system ? [system] : [])))];
+  if (builds.state === "failed") speak(`The build failed${failedOn.length > 0 ? ` on ${listed(failedOn)}` : ""}.`);
+  if (builds.state === "passed") speak("The build passed.");
 }
 
 // Some systems look for their voices only when somebody asks.

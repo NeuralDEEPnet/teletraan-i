@@ -95,7 +95,41 @@ main { display: grid; grid-template-columns: minmax(320px, .9fr) minmax(0, 1.46f
 .tile.stuck :is(canvas, small) { color: #ffd9d3; }
 .tile.finished, .tile.stopped { background: linear-gradient(168deg, #123a5e, #07223e); }
 .tile.finished canvas, .tile.stopped canvas { color: #5d8fb5; }
-.empty { margin: 9px; padding: 14px 16px 18px; overflow: auto; }
+.empty { margin: 9px; padding: 14px 16px 18px; overflow: auto; scrollbar-color: var(--line) transparent; scrollbar-width: thin; }
+
+/* ---------- The builds ---------- */
+.builds { flex: none; margin-top: auto; padding-top: 16px; }
+.board { display: block; width: calc(100% - 18px); margin: 0 9px 9px; padding: 11px 16px 13px; text-align: left; font-size: 14px; }
+button.board:hover { filter: brightness(1.1); }
+.board[aria-pressed=true] { box-shadow: 0 0 0 5px var(--bezel), 0 0 0 9px #fff, 0 0 0 11px var(--seam), 0 5px 12px 9px #3d140255; }
+.board.failed { background: linear-gradient(168deg, #bd2431, #7a0d18); }
+.board.passed, .board.stopped { background: linear-gradient(168deg, #123a5e, #07223e); }
+.board strong { font: 400 20px var(--mono); letter-spacing: .06em; white-space: nowrap; }
+.board .buttons { display: flex; gap: 9px; margin-top: 9px; }
+.lamps { display: grid; align-items: center; gap: 6px 0; }
+.lamps b { font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lamps small { font-size: 13px; text-align: center; color: var(--dim); }
+.lamps .rest { grid-column: 1 / -1; text-align: left; }
+.board.failed small { color: #ffd9d3; }
+/* A small light behind glass, with a sign on it. */
+.lamp { position: relative; flex: none; justify-self: center; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; color: #8fc3e8; background: radial-gradient(circle at 34% 26%, #cdeeff55, transparent 42%), #0b3357; box-shadow: inset 0 0 0 2px #04203c; }
+.lamp .icon { width: 12px; height: 12px; }
+.lamp.running { color: var(--work); }
+.lamp.running .icon { width: 18px; height: 18px; animation: turn 3s linear infinite; }
+.lamp.failed { color: #fff; background: radial-gradient(circle at 34% 26%, #ffe3df99, transparent 42%), #e0313c; box-shadow: inset 0 0 0 2px #5b0911, 0 0 13px 2px #ff8d82aa; }
+.ring { position: absolute; inset: 0; transform: rotate(-90deg); fill: none; stroke: currentColor; stroke-width: 3; filter: drop-shadow(0 0 4px currentColor); }
+.ring circle:first-child { stroke-opacity: .25; }
+.ring circle:last-child { transition: stroke-dasharray 2s linear; }
+.build-head { padding-bottom: 12px !important; }
+.build-list { padding-top: 5px; }
+.build-list li { padding: 8px 0; border-bottom: 1.5px solid #2c6fa5; }
+.build-list .head { display: flex; align-items: center; gap: 11px; }
+.build-list .about { flex: 1; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; column-gap: 14px; }
+.build-list .about b { font-weight: 400; }
+.build-list .failed .about b { font-weight: 700; }
+.build-list .about span { font-size: 14px; color: var(--dim); }
+.build-list pre { margin: 9px 0 3px; }
+.build-actions { margin: 0; padding: 12px 18px 13px; border-top: 1.5px solid var(--line); }
 
 /* ---------- The main display ---------- */
 .main { position: relative; flex: 1; display: flex; flex-direction: column; min-height: 0; margin: 0 9px 9px; border-radius: 26px; overflow: hidden; }
@@ -201,6 +235,7 @@ details[open] > summary::before { content: "−"; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
 .actions button, .message button, .tool .go, .lead .go { min-height: 42px; padding: 0 16px; border: 2px solid currentColor; border-radius: 8px; corner-shape: bevel; background: none; font-weight: 700; }
 .actions button:hover:enabled { background: #ffffff1c; }
+.actions button[aria-disabled=true] { opacity: .55; }
 .actions .go, .message button, .tool .go, .lead .go { border-color: #fff; background: #fff; color: var(--navy); }
 .actions .go:hover:enabled, .message button:hover, .tool .go:hover, .lead .go:hover { background: #d5edff; }
 .ask .actions .go { border-color: #0b4a82; background: #0b4a82; color: #fff; }
@@ -216,7 +251,7 @@ textarea { padding: 9px 12px; resize: none; field-sizing: content; line-height: 
 .message textarea { flex: 1; max-height: 30vh; }
 
 .changes { display: grid; gap: 4px; }
-.changes .advice { padding: 7px 12px; border-left: 3px solid var(--ink); font-size: 14px; }
+.advice { padding: 7px 12px; border-left: 3px solid var(--ink); font-size: 14px; white-space: pre-line; overflow-wrap: anywhere; }
 .changes details { border-bottom: 1.5px solid #2c6fa5; }
 .changes summary { justify-content: space-between; align-items: center; min-height: 40px; }
 .changes summary code { flex: 1; background: none; padding: 0; }
@@ -290,8 +325,12 @@ dialog label { margin: 13px 0 4px; }
 dialog dl { margin-top: 10px; }
 dialog dl div { display: grid; grid-template-columns: 92px 1fr; gap: 12px; padding: 5px 0; border-bottom: 1.5px solid #2c6fa5; }
 dialog dt { font-weight: 700; }
+dialog .advice { margin-top: 14px; }
+.commits { margin-top: 10px; border-top: 1.5px solid #2c6fa5; }
+.commits li { padding: 6px 0; border-bottom: 1.5px solid #2c6fa5; overflow-wrap: anywhere; }
 
 .start { grid-row: 2 / 5; grid-template-columns: minmax(0, 620px) minmax(0, 400px); justify-content: center; align-content: center; align-items: start; gap: 34px; }
+.start.opening { grid-template-columns: minmax(0, 620px); }
 .start section { padding: 26px 30px 30px; }
 .start .mark { width: 74px; height: 74px; color: var(--work); }
 .start h2 { font-size: 27px; }
@@ -302,15 +341,15 @@ dialog dt { font-weight: 700; }
 .start small { color: var(--dim); overflow-wrap: anywhere; }
 
 /* ---------- Power on: metal doors open in front of the screens, and the keys light up one by one ---------- */
-.waking :is(.logins, .empty, .tile, .main, .panel, .lead) { position: relative; overflow: hidden; }
-.waking :is(.logins, .empty, .tile, .main, .panel, .lead)::before, .waking :is(.logins, .empty, .tile, .main, .panel, .lead)::after {
+.waking :is(.logins, .empty, .tile, .board, .main, .panel, .lead) { position: relative; overflow: hidden; }
+.waking :is(.logins, .empty, .tile, .board, .main, .panel, .lead)::before, .waking :is(.logins, .empty, .tile, .board, .main, .panel, .lead)::after {
   content: ""; position: absolute; z-index: 5; left: 0; right: 0; height: 50.5%; pointer-events: none;
   background: linear-gradient(#ffc67a55, #8a350a44), var(--metal-tile), var(--metal); background-size: auto, 900px, auto;
   animation: door-up .6s cubic-bezier(.75, 0, .2, 1) var(--at, .3s) both;
 }
-.waking :is(.logins, .empty, .tile, .main, .panel, .lead)::before { top: 0; border-bottom: 3px solid #dff3ff; }
-.waking :is(.logins, .empty, .tile, .main, .panel, .lead)::after { bottom: 0; border-top: 3px solid #dff3ff; animation-name: door-down; }
-.waking :is(.empty, .tile) { --at: .45s; }
+.waking :is(.logins, .empty, .tile, .board, .main, .panel, .lead)::before { top: 0; border-bottom: 3px solid #dff3ff; }
+.waking :is(.logins, .empty, .tile, .board, .main, .panel, .lead)::after { bottom: 0; border-top: 3px solid #dff3ff; animation-name: door-down; }
+.waking :is(.empty, .tile, .board) { --at: .45s; }
 .waking .panel { --at: .6s; }
 .waking :is(.lead, .logins) { --at: .8s; }
 .waking .core { animation: rise .8s cubic-bezier(.2, 1.5, .4, 1) .8s both; }
@@ -325,4 +364,7 @@ dialog dt { font-weight: 700; }
   .key { min-width: 70px; }
   .key:last-child { min-width: 96px; }
 }
+/* The agents need the room more. */
+@media (max-height: 1040px) { .with-drawer .builds { display: none; } }
+@media (max-height: 800px) { .drawer { height: 170px; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

@@ -3,21 +3,78 @@ on: push
 permissions:
   contents: read
 jobs:
-  probe:
-    strategy:
-      fail-fast: false
-      matrix:
-        tool: [claude, codex]
+  mac:
     runs-on: macos-latest
-    timeout-minutes: 15
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
+        with: { persist-credentials: false }
       - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: npm ci
-      - run: npm install --global @anthropic-ai/claude-code@2.1.354 pnpm bun corepack && brew install uv go 2>&1 | tail -2
-      - run: "sw_vers; which go cargo ruby gem bundle uv pnpm yarn bun python3 curl; go version; ruby --version; true"
-      - run: node probe/tools.ts ${{ matrix.tool }} prebuilt3 webpack
+        with: { node-version: 22 }
+      - run: git archive --format=tar.gz --prefix=teletraan-i/ --output=program.tar.gz HEAD
+      - run: time TELETRAAN_FROM="file://$PWD/program.tar.gz" sh install.sh
+      - run: npm install --global @anthropic-ai/claude-code@2.1.354 && npm ci --ignore-scripts
+      - run: |
+          APP="$HOME/Applications/Teletraan I.app"
+          sw_vers; ls -la ~/Applications "$APP/Contents/Resources" | head -40
+          plutil -p "$APP/Contents/Info.plist" | head -60
+          codesign -dv "$APP" 2>&1; codesign --verify --strict "$APP" 2>&1 && echo "seal is fine"
+          spctl -a -vv "$APP" 2>&1 || true
+          du -sh "$APP" ~/.teletraan/program/node_modules/electron/dist; df -h / | tail -1
+      - run: |
+          mkdir -p shots ~/code/lantern && cd ~/code/lantern && git init -q -b main && echo hi > a.txt && git add -A && git -c user.name=Me -c user.email=me@example.com commit -qm start && cd -
+          echo 'export ANTHROPIC_API_KEY=t; echo hello from the profile' >> ~/.zprofile; echo 'export ANTHROPIC_API_KEY=t' >> ~/.bash_profile
+          echo "SHELL is $SHELL"; dscl . -read "/Users/$USER" UserShell
+          env -i HOME="$HOME" USER="$USER" PATH=/usr/bin:/bin:/usr/sbin:/sbin open -a "Teletraan I" && sleep 8
+          screencapture -x shots/1-start.png; pgrep -fl "Teletraan I.app/Contents/MacOS" ; lsappinfo info -only name,bundleid "Teletraan I"
+          open -a "Teletraan I" ~/code/lantern && sleep 5
+          screencapture -x shots/2-dropped.png
+          osascript -e 'tell application "Teletraan I" to quit' || true; sleep 3
+          pgrep -fl "Teletraan I.app/Contents/MacOS" || echo "it is gone"
+          open -a "Teletraan I" ~/code/lantern && sleep 6; screencapture -x shots/3-cold-drop.png
+          pkill -f "Teletraan I.app/Contents/MacOS"; sleep 2
+          teletraan app ~/code/lantern && sleep 5; screencapture -x shots/4-terminal.png
+          pgrep -fl "Teletraan I.app/Contents/MacOS"; pkill -f "Teletraan I.app/Contents/MacOS"; cat ~/.teletraan/app.log | tail -5
+          cat "$HOME/Library/Application Support/Teletraan I/settings.json"
+      - run: node probe/notify.ts
+        if: always()
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: mac, path: shots }
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: git archive --format=tar.gz --prefix=teletraan-i/ --output=program.tar.gz HEAD
+      - shell: powershell
+        run: |
+          $env:TELETRAAN_FROM = "program.tar.gz"
+          Get-Content install.ps1 -Raw | Invoke-Expression
+      - run: npm install --global "@anthropic-ai/claude-code@2.1.354"; npm ci --ignore-scripts
+      - shell: powershell
+        run: |
+          New-Item shots -ItemType Directory -Force | Out-Null
+          $start = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs"
+          Get-ChildItem $start -Recurse | Select-Object FullName, Length | Format-Table -AutoSize | Out-String -Width 200
+          $link = (New-Object -ComObject WScript.Shell).CreateShortcut("$start\Teletraan I.lnk"); $link | Format-List | Out-String
+          function Shot($name) {
+            Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+            $area = [System.Windows.Forms.SystemInformation]::VirtualScreen
+            $picture = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+            [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+            $picture.Save("$PWD\shots\$name.png")
+          }
+          $env:ANTHROPIC_API_KEY = "t"
+          Start-Process "$start\Teletraan I.lnk"; Start-Sleep 9; Shot "1-start"
+          Get-Process electron -ErrorAction SilentlyContinue | Select-Object Id, MainWindowTitle, Path | Format-Table -AutoSize | Out-String -Width 200
+          Get-Process electron -ErrorAction SilentlyContinue | Stop-Process -Force
+          Get-ChildItem $start | Select-Object Name | Out-String
+      - run: node probe/notify.ts
+        if: always()
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: windows, path: shots }

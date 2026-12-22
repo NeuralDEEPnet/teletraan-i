@@ -1,9 +1,10 @@
 import type { ChildProcess } from "node:child_process";
 import { lstatSync, mkdirSync } from "node:fs";
+import { resolve } from "node:path";
 import { createSdkMcpServer, query, resolveSettings, tool, USAGE_LIMIT_ERROR_PREFIXES } from "@anthropic-ai/claude-agent-sdk";
 import { trustNames } from "../gate.ts";
 import { endTree, killTree, launch, outputOf } from "../process.ts";
-import { homeOf, pathOf, secretNames, storesIn, toolFolders, agentEnv } from "../reach.ts";
+import { homeOf, isInside, pathOf, realTarget, secretNames, storesIn, systemFolders, toolFolders, agentEnv } from "../reach.ts";
 import { ask, type AgentRun, type HostTool, type Limit, type Outcome, type Provider, type Readiness, type RunOptions, type UsedUp } from "../types.ts";
 import { commandFor, findExecutable } from "../which.ts";
 
@@ -28,6 +29,12 @@ function describe({ command, file_path, description, dangerouslyDisableSandbox, 
 const plainOptions = ["command", "description", "timeout", "run_in_background"];
 const staysInSandbox = (name: string, input: Record<string, unknown>) =>
   name === "Bash" && process.platform !== "win32" && Object.entries(input).every(([option, value]) => plainOptions.includes(option) || value === false);
+
+/** The place that one of its reading tools looks at. Undefined for other tools, and where the pattern could lead somewhere else. */
+function looksAt(name: string, { file_path, path, pattern }: Record<string, unknown>, cwd: string): string | undefined {
+  const place = name === "Read" ? file_path : name === "Grep" || (name === "Glob" && !/^([\\/~]|\w:)|\.\./.test(String(pattern))) ? path : undefined;
+  return typeof place === "string" ? realTarget(resolve(cwd, place)) : undefined;
+}
 
 /** Whether no company rules for Claude Code change our limits. Such rules can let some commands run without the sandbox. */
 const isWithoutPolicy = () =>
@@ -120,6 +127,14 @@ export const claude: Provider = {
   start(options: RunOptions): AgentRun {
     const env = ownEnv(options.env);
     const { packages } = options;
+    // The copy may be inside the home folder, and so may the repo it came from.
+    const closed = [homeOf(env), ...otherDisks];
+    const opened = [options.cwd, ...options.readOnly, ...toolFolders(env), ...(packages ? [packages.folder, packages.certificates, packages.yarn] : [])];
+    /** Whether commands can read this without asking. If so, its own tools for reading need not ask either. */
+    const isOpen = (place: string) => {
+      const isIn = (folders: string[]) => folders.map((folder) => realTarget(folder)).some((folder) => folder === place || isInside(folder, place));
+      return isIn(opened) || (isIn([...systemFolders(env), "/tmp"]) && !isIn(closed));
+    };
     const abort = new AbortController();
     let child: ChildProcess | undefined;
     let stopping = false;
@@ -171,9 +186,8 @@ export const claude: Provider = {
             failIfUnavailable: process.platform !== "win32",
             autoAllowBashIfSandboxed: true,
             filesystem: {
-              // The copy may be inside the home folder, and so may the repo it came from.
-              denyRead: [homeOf(env), ...otherDisks],
-              allowRead: [options.cwd, ...options.readOnly, ...toolFolders(env), ...(packages ? [packages.folder, packages.certificates, packages.yarn] : [])],
+              denyRead: closed,
+              allowRead: opened,
               allowWrite: packages && [packages.folder, ...pnpmLocks()],
               denyWrite: options.readOnly,
             },
@@ -187,6 +201,8 @@ export const claude: Provider = {
           if (name.startsWith(hostPrefix)) return { behavior: "allow", updatedInput: toolInput };
           // Claude Code also asks when it can't follow a command, such as a loop. The sandbox holds that one just as well.
           if (staysInSandbox(name, toolInput) && (await isWithoutPolicy())) return { behavior: "allow", updatedInput: toolInput };
+          const place = looksAt(name, toolInput, options.cwd);
+          if (place && isOpen(place)) return { behavior: "allow", updatedInput: toolInput };
           const detail = describe(toolInput);
           const request = {
             action: actions[name] ?? name,

@@ -2,14 +2,16 @@
 import { spawn, spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 import { clearLine, createInterface, cursorTo } from "node:readline";
+import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs, styleText } from "node:util";
-import { clean, describeSteps, help, readLine, words } from "./console.ts";
+import { github, outcomeOf } from "./builds.ts";
+import { clean, describeBuilds, describeSteps, help, readLine, words } from "./console.ts";
 import { isBusy } from "./core.ts";
 import type { Step } from "./next.ts";
 import { openApp } from "./open-app.ts";
 import { canMakeSandbox, openRoom, providers, sandboxStep } from "./room.ts";
 import { commandFor, installWith, lookInNewPlaces } from "./which.ts";
-import { problemWith } from "./workspace.ts";
+import { holdsHome, problemWith } from "./workspace.ts";
 
 const usage = `Usage: teletraan [options] ["what you want done" | command]
        teletraan app [folder]
@@ -71,12 +73,18 @@ if (command[0] === "update") {
 }
 lookInNewPlaces();
 if (command[0] === "app") {
-  const problem = await openApp(resolve(command[1] ?? repo)).catch((error: Error) => error.message);
+  // A new terminal starts in the home folder. From there, the app opens the last project, or asks for one.
+  const isNowhere = !command[1] && holdsHome(repo) && (await problemWith(repo)) !== undefined;
+  const problem = await openApp(isNowhere ? undefined : resolve(command[1] ?? repo)).catch((error: Error) => error.message);
   if (problem) console.error(problem);
   process.exit(problem ? 1 : 0);
 }
+if (command.length === 0 && holdsHome(repo) && (await problemWith(repo))) {
+  console.log("Teletraan I works on one project at a time, and this folder holds more than one. Go to a project, and start it there:\n  cd path/to/your/project\n  teletraan\nOr choose one in the app:\n  teletraan app");
+  process.exit(1);
+}
 /** These print something and are finished, also in a terminal. */
-const lookupOnly = ["log", "tools", "clean", "next"].includes(command[0]!);
+const lookupOnly = ["log", "tools", "clean", "next", "builds"].includes(command[0]!);
 // Only a person at a real terminal can approve anything.
 const terminal = process.stdin.isTTY && !lookupOnly ? createInterface({ input: process.stdin, output: process.stdout, completer: complete }) : undefined;
 
@@ -85,7 +93,7 @@ function complete(line: string): [string[], string] {
   const [first = "", given, ...more] = line.split(" ");
   if (!first.startsWith("/") || more.length > 0) return [[], line];
   if (given === undefined) return [words.map((word) => `/${word} `).filter((word) => word.startsWith(first)), first];
-  const names = ["/use", "/login", "/install"].includes(first) ? providers.map(({ id }) => id) : room.agents.map(({ name }) => name.toLowerCase());
+  const names = ["/use", "/login", "/install"].includes(first) ? [...providers.map(({ id }) => id), ...(first === "/login" ? [github.id] : [])] : room.agents.map(({ name }) => name.toLowerCase());
   return [names.filter((name) => name.startsWith(given.toLowerCase())).map((name) => `${name} `), given];
 }
 
@@ -102,7 +110,7 @@ function print(text: string): void {
   if (text !== "") console.log(text);
   if (!terminal) return;
   const [asking, working] = [room.pending.length, room.agents.filter(isBusy).length];
-  const state = [asking && `${asking} ${asking === 1 ? "needs" : "need"} you`, working && `${working} working`, autopilot.isOn && `autopilot, ${autopilot.left} left`].filter(Boolean).join(", ");
+  const state = [asking && `${asking} ${asking === 1 ? "needs" : "need"} you`, working && `${working} working`, builds.isRunning && "building", autopilot.isOn && `autopilot, ${autopilot.left} left`].filter(Boolean).join(", ");
   terminal.setPrompt(`${state && styleText("dim", `${state} `)}> `);
   terminal.prompt(true);
 }
@@ -128,7 +136,7 @@ const exitWhenIdle = () => {
   process.exit(lookupOnly || (room.agents.length > 0 && room.agents.every((agent) => agent.state === "completed")) ? 0 : 1);
 };
 
-const { room, console: desk, autopilot } = openRoom({
+const { room, console: desk, autopilot, builds } = openRoom({
   repo,
   tool,
   attended: terminal !== undefined,
@@ -161,21 +169,30 @@ const { room, console: desk, autopilot } = openRoom({
     const seconds = Math.round((plan.at - Date.now()) / 1000);
     if (seconds < 90) print(`Autopilot goes on in ${seconds} seconds: ${clean(plan.title)}${terminal ? "\nTo have it wait, write something. To turn it off, type /auto off." : ""}`);
   }),
+  onBuildsEnd(ended) {
+    // The coordinator's own trail says it already.
+    if (!room.coordinator) print(clean(outcomeOf(ended)));
+    ring();
+    if (!room.agents.some(isBusy)) void showNext();
+  },
+  runInTerminal: terminal && ((about, [program, ...args]) => handTo([{ about, command: [program!, ...args] }])),
 });
 
 /** Has the terminal call the person, who can be in another window. */
 const ring = () => terminal && process.stdout.write("\x07");
 
-/** Hands the terminal to other programs, one after the other. */
-async function handTo(programs: { about: string; command: [program: string, ...args: string[]] }[]): Promise<void> {
+/** Hands the terminal to other programs, one after the other. Returns whether all of them did what they should. */
+async function handTo(programs: { about: string; command: [program: string, ...args: string[]] }[]): Promise<boolean> {
   held = [];
   terminal!.pause();
   process.stdin.setRawMode(false);
+  const ends: unknown[] = [];
   try {
     for (const { about, command: [program, ...args] } of programs) {
       console.log(`\n${about}\n`);
-      await new Promise((done) => spawn(program, args, { stdio: "inherit" }).on("close", done).on("error", done));
+      ends.push(await new Promise((done) => spawn(program, args, { stdio: "inherit" }).on("close", done).on("error", done)));
     }
+    return ends.every((end) => end === 0);
   } finally {
     process.stdin.setRawMode(true);
     terminal!.resume();
@@ -187,6 +204,7 @@ async function handTo(programs: { about: string; command: [program: string, ...a
 
 /** Signs in to one tool, or to each one that needs it. The sign-in stays between the provider's own program and the person. */
 async function login(name: string | undefined): Promise<string> {
+  if (name === github.id) return loginToGitHub();
   const tools = await room.tools();
   const wanted = tools.filter(({ provider, readiness }) => (name ? provider.id === name : readiness.state === "signed out"));
   if (name && wanted.length === 0) return `Name a tool: ${providers.map(({ id }) => id).join(" or ")}`;
@@ -195,6 +213,14 @@ async function login(name: string | undefined): Promise<string> {
     command: [...commandFor(id), ...signIn],
   })));
   return desk.run(["tools"]);
+}
+
+async function loginToGitHub(): Promise<string> {
+  const { state, detail } = await github.check();
+  if (state === "ready") return `You are signed in to GitHub already, as ${clean(detail ?? "")}.`;
+  if (state === "signed out") await handTo([{ about: "Signing in to GitHub. This is its own program. Teletraan I doesn't see what you type here.", command: [...commandFor(github.program), ...github.signIn] }]);
+  await builds.look();
+  return describeBuilds(builds);
 }
 
 /** Runs the maker's own installer for a tool, once the person has seen what that is. */
@@ -216,7 +242,7 @@ const inTerminal: Record<string, (name?: string) => Promise<string>> = { login, 
 const act = (words: string[]) => (terminal && Object.hasOwn(inTerminal, words[0]!) ? inTerminal[words[0]!]!(words[1]) : desk.run(words));
 
 /** After these, the person can be at a loss for what to do. */
-const leadsOn = ["changes", "keep", "merge", "resume", "use", "install", "login", "begin", "stop", "auto", "clean"];
+const leadsOn = ["changes", "keep", "merge", "push", "builds", "resume", "use", "install", "login", "begin", "stop", "auto", "clean"];
 
 /** Does what a person typed. */
 async function answer(line: string): Promise<void> {
@@ -257,8 +283,17 @@ if (terminal) {
   print(`Teletraan I works on copies of ${repo}. Say what you want done, or type /help.`);
 }
 const problem = command[0] === "begin" ? undefined : await problemWith(repo);
-if (problem && !lookupOnly) print(terminal ? problem : `${problem}\nTo get it ready for agents, type: teletraan begin`);
-if (terminal && command.length === 0) void (problem ? showNext() : desk.run(["tools"]).then(print).then(showNext));
+if (problem && !lookupOnly) print(terminal || holdsHome(repo) ? problem : `${problem}\nTo get it ready for agents, type: teletraan begin`);
+/** Shows what there is to work with, and what the person could start with. */
+async function begin(): Promise<void> {
+  // The list also depends on the builds, but it doesn't wait long for GitHub.
+  const looked = Promise.race([builds.look(), sleep(4000)]);
+  print(await desk.run(["tools"]));
+  await looked;
+  if (builds.latest && builds.latest.state !== "passed") print(clean(outcomeOf(builds.latest)));
+  await showNext();
+}
+if (terminal && command.length === 0) void (problem ? showNext() : begin());
 // A goal is one argument with spaces in it. A single word that isn't a command is more likely a typing mistake.
 const isGoal = command.length === 1 && /\s/.test(command[0]!);
 if (isGoal && steps > 0) autopilot.start(steps);

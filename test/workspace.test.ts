@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, readFileSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, copyFileSync, existsSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, test, type TestContext } from "node:test";
@@ -82,11 +83,16 @@ describe("an agent's copy", { concurrency: 4, timeout: 60_000 }, () => {
     ]);
   });
 
-  test("changes that bring in packages are pointed out", () => {
+  test("changes that bring in packages, or that others run, are pointed out", () => {
     assert.equal(adviceOn(["src/a.ts", "docs/requirements.md", "go.modest"]), undefined);
     assert.match(adviceOn(["a.ts", "package.json", "package-lock.json"])!, /^Look at package\.json and package-lock\.json before you merge\./);
     assert.match(adviceOn(["api/pyproject.toml"])!, /^Look at api\/pyproject\.toml before/);
     assert.match(adviceOn(["a/go.mod", "b/go.mod", "c/go.mod", "d/go.mod"])!, /^Look at a\/go\.mod, b\/go\.mod, and 2 more like that before/);
+    const [packages, workflows, hooks, ...more] = adviceOn([".github/workflows/ci.yml", ".husky/pre-push", "package.json", ".github/notes.md"])!.split("\n");
+    assert.match(packages!, /^Look at package\.json before/);
+    assert.match(workflows!, /^Look at \.github\/workflows\/ci\.yml before/);
+    assert.match(hooks!, /^Look at \.husky\/pre-push before/);
+    assert.deepEqual(more, []);
   });
 
   test("its packages have a place of their own, which goes when it goes", async (t) => {
@@ -129,6 +135,14 @@ describe("an agent's copy", { concurrency: 4, timeout: 60_000 }, () => {
     const status = git(repo, "status", "--porcelain");
     await assert.rejects(mergeBranch(repo, workspace), /in the middle of a merge/);
     assert.equal(git(repo, "status", "--porcelain"), status, "the merge they are working on is still there");
+  });
+
+  test("a program in the project that is called like Git is never run", (t) => {
+    const { repo } = setup(t);
+    // Windows is the system that looks there first.
+    copyFileSync(process.execPath, join(repo, process.platform === "win32" ? "git.exe" : "git"));
+    const code = `import { git } from ${JSON.stringify(new URL("../src/workspace.ts", import.meta.url))}; console.log(await git(["--version"]));`;
+    assert.match(execFileSync(process.execPath, ["--input-type=module", "--eval", code], { cwd: repo }).toString(), /^git version /);
   });
 
   test("a program that an agent plants for Git to run is never run", async (t) => {

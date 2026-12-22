@@ -41,7 +41,12 @@
     $env:Path += ";$place"
   }
 
-  Write-Host "`nTeletraan I is installed. Go to the project you want to work on, and type one of these:"
+  Write-Host "Getting the app ready. The first time, it downloads Electron, about 120 MB ..."
+  $opens = node (Join-Path $program "src\app\add-to-apps.ts") | Select-Object -Last 1
+  if ($LASTEXITCODE -ne 0) { $opens = "The app is not ready yet. To try that again, type: teletraan update" }
+
+  Write-Host "`nTeletraan I is installed. $opens"
+  Write-Host "In a terminal, go to the project you want to work on, and type one of these:"
   Write-Host "  teletraan app    opens a window"
-  Write-Host "  teletraan        stays here in the terminal"
+  Write-Host "  teletraan        stays in the terminal"
 }

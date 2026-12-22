@@ -46,10 +46,17 @@ install_teletraan() {
     sh "$program/linux-sandbox.sh" < /dev/null || printf 'You can do this later:\n  sh ~/.teletraan/program/linux-sandbox.sh\n'
   fi
 
-  echo
-  echo "Teletraan I is installed. Go to the project you want to work on, and type one of these:"
+  # The app is of use to everyone who has a screen.
+  if [ "$(uname)" = Darwin ] || [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+    echo "Getting the app ready. The first time, it downloads Electron, about 120 MB ..."
+    if opens=$(node "$program/src/app/add-to-apps.ts"); then opens=$(printf '%s\n' "$opens" | tail -n 1)
+    else opens="The app is not ready yet. To try that again, type: teletraan update"; fi
+  fi
+
+  printf '\nTeletraan I is installed. %s\n' "${opens:-}"
+  echo "In a terminal, go to the project you want to work on, and type one of these:"
   echo "  teletraan app    opens a window"
-  echo "  teletraan        stays here in the terminal"
+  echo "  teletraan        stays in the terminal"
   case ":$PATH:" in
     *":$place:"*) ;;
     *) printf '\nYour terminal does not look in %s yet. To change that, add this line to ~/.profile or ~/.zshrc, and open a new terminal:\n  export PATH="%s:$PATH"\n' "$place" "$place" ;;

@@ -1,6 +1,7 @@
 {
   "name": "teletraan-i",
   "productName": "Teletraan I",
+  "desktopName": "teletraan-i.desktop",
   "version": "0.0.1",
   "private": true,
   "description": "A control room for coding agents.",

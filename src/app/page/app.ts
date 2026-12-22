@@ -1,6 +1,7 @@
 import { h, render, type ComponentChild } from "preact";
 import type { Entry } from "../../core.ts";
 import type { AgentView } from "../view.ts";
+import { board, pushForm, showBuilds, summary } from "./builds.ts";
 import { sendWave, spark, startDisplay } from "./display.ts";
 import { metalTile } from "./metal.ts";
 import { firstStep, planned, pressNumber, toggleAutopilot } from "./next.ts";
@@ -8,7 +9,7 @@ import { approve, panel, refuse, shownRequests } from "./panel.ts";
 import { drawPulses, firstLine, icon, iconFor, kick, lookOf, mark, styleOf, wordFor } from "./parts.ts";
 import { agents, begin, call, change, coordinator, isAnyReady, needy, plural, run, selected, toolName, ui, view } from "./state.ts";
 import { toolList } from "./tools.ts";
-import { tell, toggleVoice } from "./voice.ts";
+import { tell, tellBuilds, toggleVoice } from "./voice.ts";
 
 // The console: the hood on top, the agents, the main display and the panel in the middle, and the desk with the keys below.
 
@@ -55,7 +56,8 @@ const bank = () =>
     h("div", { class: "tag" }, h("h2", { id: "agents" }, "Agents"), h("p", null, counts())),
     agents().length > 0
       ? h("ul", { class: "bank" }, agents().map(tile))
-      : h("div", { class: "screen empty" }, isAnyReady() ? [h("h3", null, "Who can work for you"), toolList()] : h("p", null, "Your agents appear here. Each one works on its own copy of the project.")));
+      : h("div", { class: "screen empty" }, isAnyReady() ? [h("h3", null, "Who can work for you"), toolList()] : h("p", null, "Your agents appear here. Each one works on its own copy of the project.")),
+    board());
 
 // ---------- The main display ----------
 
@@ -70,10 +72,14 @@ function headline(): { text: string; about?: string; agent?: AgentView } {
   const [clash] = view.desk?.clashes ?? [];
   if (clash) return { text: `${clash.names.join(" and ")} both changed ${clash.file}`, about: "Keep one, or have the other redo it.", agent: agents().find(({ name }) => name === clash.names[1]) };
   if (first) return { text: `${first.name} is finished`, about: `Look over what it changed: ${plural(first.files, "file")}.`, agent: first };
+  const builds = view.desk?.builds;
+  const broken = builds?.isBeingFixed ? undefined : builds?.list.find(({ state }) => state === "failed");
+  if (broken) return { text: "The build failed", about: `${broken.name}${broken.about ? `, ${broken.about}` : ""}` };
   const working = agents().filter(({ standing }) => standing === "working");
   const left = view.desk?.autopilot?.left;
   const then = left === undefined ? "Nobody needs you." : `Autopilot takes ${plural(left, "more step")} after this.`;
   if (working.length > 0) return { text: "All calm", about: `${working.length === 1 ? `${working[0]!.name} is` : `${working.length} agents are`} working. ${then}` };
+  if (builds?.state === "running") return { text: "All calm", about: `The build of ${builds.branch} is running, ${summary(builds)}.${left === undefined ? "" : " Autopilot waits for it."}` };
   if (agents().length > 0) return { text: "All calm", about: "Nobody is working. Say what should happen next." };
   return isAnyReady() ? { text: "Ready when you are", about: "Say what you want done." } : { text: "One step to go", about: view.tools.some(({ state }) => state === "signed out") ? "Sign in to one of your tools." : "Get one of the tools that agents run on." };
 }
@@ -137,8 +143,10 @@ async function type(event: Event): Promise<void> {
   change({ lines: [...ui.lines, { typed: true, text: line }] });
   const login = line.match(/^\/?login\b\s*(\S*)/);
   if (login) {
-    view.tools.filter(({ id, state }) => (login[1] ? id === login[1] : state === "signed out")).forEach(({ id }) => void call("signIn", id));
-    return change({ lines: [...ui.lines, { typed: false, text: "Finish signing in, in your browser." }] });
+    const isGitHub = login[1] === "github";
+    if (isGitHub) void call("signIn", "github");
+    else view.tools.filter(({ id, state }) => (login[1] ? id === login[1] : state === "signed out")).forEach(({ id }) => void call("signIn", id));
+    return change({ lines: [...ui.lines, { typed: false, text: isGitHub ? "The code for GitHub is on the screen called Builds." : "Finish signing in, in your browser." }] });
   }
   const text = (await call("type", line)) ?? "";
   change({ lines: [...ui.lines, ...(text ? [{ typed: false, text }] : [])] });
@@ -239,7 +247,7 @@ const launchForm = () =>
 const keySheet = [
   ["N", "Show the next agent that needs you"], ["A, R", "Approve or refuse. What can’t be undone takes a second press."], ["S", "Stop the open agent. Its files stay."], ["Shift S", "Stop every agent at once"],
   ["1 to 9", "Do one of the next steps on the list"], ["P", "Autopilot: Teletraan goes on with its own best idea, for 5 steps"],
-  ["T", "Write to the open agent"], ["H", "Back to Teletraan"], ["J, K", "Next or previous agent"], ["V", "Activity, changes or limits of the open agent"], ["L, G, C", "Launch, log, command line"], ["M", "Turn the voice on or off. It says when an agent needs you."], ["Esc", "Leave a text box, or close what is open"],
+  ["T", "Write to the open agent"], ["H", "Back to Teletraan"], ["B", "Your builds on GitHub"], ["J, K", "Next or previous agent"], ["V", "Activity, changes or limits of the open agent"], ["L, G, C", "Launch, log, command line"], ["M", "Turn the voice on or off. It says when an agent needs you."], ["Esc", "Leave a text box, or close what is open"],
 ] as const;
 const help = () => [
   h("h2", null, "Keys"),
@@ -254,19 +262,22 @@ const toolsPage = () => [h("h2", null, "Your tools"), h("p", { class: "quiet" },
 function showDialog(dialog: HTMLDialogElement | null): void {
   if (dialog && !dialog.open) dialog.showModal();
 }
-const dialog = () => h("dialog", { class: "screen", key: ui.dialog, ref: showDialog, onClose: shut }, { launch: launchForm, tools: toolsPage, help }[ui.dialog!]());
+const dialog = () => h("dialog", { class: "screen", key: ui.dialog, ref: showDialog, onClose: shut }, { launch: launchForm, tools: toolsPage, help, push: pushForm }[ui.dialog!]());
 
 // ---------- Everything together ----------
 
-/** What a window shows before the person has chosen a project. */
+const nameOf = (path: string) => path.split(/[\\/]/).at(-1);
+
+/** What a window shows before the person has chosen a project, or while it opens. */
 const start = () =>
+  view.opening ? h("main", { class: "start opening" }, h("section", { class: "screen" }, mark(true), h("h2", null, `Opening ${nameOf(view.opening)}`))) :
   h("main", { class: "start" },
     h("section", { class: "screen" },
       mark(true),
       h("h2", null, "Which project shall we work on?"),
       h("p", null, "Agents work on copies of it. Your own files change only when you merge."),
       h("div", { class: "actions" }, h("button", { class: "go", onClick: () => void openProject() }, "Choose a folder")),
-      view.recent.length > 0 && h("ul", null, view.recent.map((path) => h("li", null, h("button", { onClick: () => void openProject(path) }, h("b", null, path.split(/[\\/]/).at(-1)), h("small", null, path)))))),
+      view.recent.length > 0 && h("ul", null, view.recent.map((path) => h("li", null, h("button", { onClick: () => void openProject(path) }, h("b", null, nameOf(path)), h("small", null, path)))))),
     h("section", { class: "screen" }, h("h2", null, "Your tools"), toolList()));
 
 const note = () => ui.note && h("div", { class: "screen note", role: "status" }, h("p", null, ui.note), h("button", { class: "small", onClick: () => change({ note: "" }) }, "Close"));
@@ -303,7 +314,7 @@ const step = (by: number) => {
 const keys: Record<string, () => void> = {
   a: () => answer(approve), r: () => answer(refuse), s: stop, S: stopAll, n: showNext, j: () => step(1), k: () => step(-1),
   l: () => change({ dialog: "launch" }), g: () => toggle("log"), c: () => toggle("command"), h: () => change({ selected: undefined, tab: "activity" }),
-  t: () => document.querySelector<HTMLElement>("#message")?.focus(), "?": () => change({ dialog: "help" }), p: toggleAutopilot, m: () => void toggleVoice(),
+  t: () => document.querySelector<HTMLElement>("#message")?.focus(), "?": () => change({ dialog: "help" }), p: toggleAutopilot, m: () => void toggleVoice(), b: showBuilds,
   v: () => change({ tab: ({ activity: "changes", changes: "limits", limits: "activity" } as const)[ui.tab] }),
 };
 
@@ -336,5 +347,5 @@ function onEntry(entry: Entry): void {
 }
 
 document.documentElement.style.setProperty("--metal-tile", `url(${metalTile()})`);
-begin(draw, onEntry);
+begin(draw, onEntry, tellBuilds);
 setInterval(() => document.hidden || drawPulses(agents()), 110);

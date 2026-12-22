@@ -1,5 +1,6 @@
 import { h, type ComponentChild } from "preact";
 import type { Step } from "../../next.ts";
+import { askToPush, fix } from "./builds.ts";
 import { agents, call, change, coordinator, run, settling, view } from "./state.ts";
 
 // What the person can do next. The same list as in the command line, with a number key for each.
@@ -31,6 +32,8 @@ function take({ does }: Step): void {
   if (command === "resume") return void carryOn();
   if (command === "login") return void call("signIn", word!);
   if (command === "install") return void call("install", word!);
+  if (command === "push") return void askToPush();
+  if (command === "fix") return void fix();
   if (command !== "changes") return void run(...does.command);
   const agent = word ? agents().find(({ name }) => name.toLowerCase() === word) : coordinator();
   change({ selected: agent?.id, tab: "changes" });
@@ -41,14 +44,16 @@ const button = (step: Step, index: number) =>
 
 /** The whole list. The coordinator's own ideas stand apart, because it can be wrong about what matters. */
 export function nextList(title: string): ComponentChild {
-  const numbered = steps().map((step, index) => ({ step, index }));
-  if (numbered.length === 0) return undefined;
-  const [sure, ideas] = [numbered.filter(({ step }) => "command" in step.does), numbered.filter(({ step }) => "message" in step.does)];
-  const rows = (list: typeof numbered) => list.map(({ step, index }) => button(step, index));
+  const list = steps();
+  if (list.length === 0) return undefined;
+  const isIdea = ({ does }: Step) => "message" in does;
+  const rows = list.map(button);
+  // Both kinds stay in the order of their numbers.
+  const firstOther = list.findIndex((step) => isIdea(step) !== isIdea(list[0]!));
+  const groups = firstOther < 0 ? [rows] : [rows.slice(0, firstOther), rows.slice(firstOther)];
   return h("section", { class: "next", "aria-label": "What you can do next" },
     h("h3", null, title),
-    sure.length > 0 && h("div", { class: "sure" }, rows(sure)),
-    ideas.length > 0 && rows(ideas));
+    groups.map((group, index) => (isIdea(list[index === 0 ? 0 : firstOther]!) ? group : h("div", { class: "sure" }, group))));
 }
 
 /** The first step alone, for the desk. */

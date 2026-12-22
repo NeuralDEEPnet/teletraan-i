@@ -1,6 +1,7 @@
 import { h, type ComponentChild } from "preact";
 import type { Entry } from "../../core.ts";
 import type { AgentView, ChangeView, RequestView } from "../view.ts";
+import { buildsPanel } from "./builds.ts";
 import { nextList } from "./next.ts";
 import { firstLine, icon, pill, written } from "./parts.ts";
 import { agents, call, change, coordinator, isAnyReady, listed, plural, requestsOf, run, selected, settling, toolName, trailOf, ui, view } from "./state.ts";
@@ -208,8 +209,9 @@ function send(event: Event): void {
   if (!text) return;
   box.value = "";
   const agent = selected();
-  if (!agent || agent.coordinates) void call("say", text).then((note) => change({ note: note ?? ui.note }));
-  else void run("tell", agent.name, text);
+  if (agent && !agent.coordinates) return void run("tell", agent.name, text);
+  if (ui.selected === "builds") change({ selected: undefined });
+  void call("say", text).then((note) => change({ note: note ?? ui.note }));
 }
 
 const messageBox = (label: string) =>
@@ -244,6 +246,8 @@ export function panel(): ComponentChild {
   const agent = selected();
   const requests = shownRequests();
   const ask = requests[0] && requestCard(requests[0], requests.length - 1);
+  const { builds } = view.desk!;
+  if (ui.selected === "builds" && builds) return h("aside", { class: "screen panel", key: "builds", "aria-label": "Builds" }, buildsPanel(builds), ask, messageBox("Tell Teletraan something"));
   if (!agent) return h("aside", { class: "screen panel", "aria-label": "Teletraan I" }, welcome(), ask, messageBox("What do you want done?"));
   const isBusy = ["working", "needs you", "in line", "leading"].includes(agent.standing);
   return h("aside", { class: "screen panel", key: agent.id, "aria-label": agent.name },

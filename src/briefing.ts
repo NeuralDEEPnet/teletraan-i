@@ -1,9 +1,12 @@
 import type { Outcome } from "./types.ts";
 
+// On a Mac, some programs check certificates with the system, which doesn't know our gate for packages.
+const onMac = `
+- If pip can't confirm a certificate, add --use-deprecated=legacy-certs. If Next.js can't fetch a Google font, build with next build --webpack.`;
+
 const inSandbox = `- Installed packages are not in your copy. Install what you need, such as with npm ci: commands can download from the public package registries without approval. Private packages may be in the person's cache, such as with npm ci --offline --cache ~/.npm.
 - The rest of the network and everything outside this folder need the person's approval. Ask only when the task needs it, and say why in one short sentence.
-- Commands can't write in the home folder. If only that stops one, run it with HOME=\${TMPDIR:-/tmp}.${process.platform === "darwin" ? `
-- If pip can't confirm a certificate, add --use-deprecated=legacy-certs.` : ""}`;
+- Commands can't write in the home folder. If only that stops one, run it with HOME=\${TMPDIR:-/tmp}.${process.platform === "darwin" ? onMac : ""}`;
 
 const onWindows = `- Every command needs the person's approval here, and so does everything outside this folder. Run only what the task needs, keep each command easy to read, and say why in one short sentence.
 - Installed packages are not in your copy. If you need them, install all of them with one command, such as npm ci.`;

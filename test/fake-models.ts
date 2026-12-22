@@ -10,6 +10,8 @@ export type Action =
   | { run: string; leave?: string }
   /** Create this file with the given content, through the provider's own editing tool. */
   | { write: string; content: string }
+  /** Read this file through the provider's own tool for that. */
+  | { read: string }
   /** Start a subagent that does this. */
   | { helper: Action }
   /** Use one of Teletraan I's own tools. */
@@ -81,6 +83,7 @@ function claudeTool(action: Doing): [name: string, input: object] {
   if ("helper" in action) return ["Agent", { description: "Get help", prompt: forHelper, subagent_type: "general-purpose" }];
   if ("use" in action) return [`mcp__teletraan__${action.use}`, action.with];
   if ("write" in action) return ["Write", { file_path: action.write, content: action.content }];
+  if ("read" in action) return ["Read", { file_path: action.read }];
   return ["Bash", { command: action.run, description: action.leave ?? "Test command", ...(action.leave ? { dangerouslyDisableSandbox: true } : {}) }];
 }
 
@@ -138,6 +141,8 @@ function codexTool(action: Doing, step: number): object | undefined {
     const patch = `*** Begin Patch\n*** Add File: ${action.write}\n+${action.content}\n*** End Patch`;
     return code(`text(await tools.apply_patch(${JSON.stringify(patch)}))`);
   }
+  // It has no tool of its own for that.
+  if ("read" in action) return code(`text(await tools.exec_command(${JSON.stringify({ cmd: `cat ${action.read}` })}))`);
   const leaving = action.leave ? { sandbox_permissions: "require_escalated", justification: action.leave } : {};
   return code(`text(await tools.exec_command(${JSON.stringify({ cmd: action.run, ...leaving })}))`);
 }

