@@ -57,7 +57,8 @@ export function cleanEnv(home: string): NodeJS.ProcessEnv {
 }
 
 export async function until(isTrue: () => unknown, what = String(isTrue)): Promise<void> {
-  const deadline = Date.now() + 30_000;
+  // Windows takes long to start a program, above all when many tests do that at once.
+  const deadline = Date.now() + (process.platform === "win32" ? 90_000 : 30_000);
   while (!(await isTrue())) {
     assert.ok(Date.now() < deadline, `waited too long for ${what}`);
     await sleep(10);

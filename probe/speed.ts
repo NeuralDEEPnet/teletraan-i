@@ -1,32 +1,31 @@
-// How long the first copy of 4,000 files takes, with other settings of Git.
+// How long each step takes with a folder of 4,000 files.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { projectAt } from "../src/folder.ts";
 import { git } from "../src/git.ts";
-import { createWorkspace } from "../src/workspace.ts";
+import { catchUp, createWorkspace, keepChanges, mergeBranch, undoMerge } from "../src/workspace.ts";
 const place = join(homedir(), "speed");
-const variants: Record<string, Record<string, string>> = {
-  asItIs: {}, one: { "checkout.workers": "1" }, noLoose: { "core.fsync": "committed,-loose-object" }, none: { "core.fsync": "none" }, batch: { "core.fsyncMethod": "batch" },
-  pack: { "core.bigFileThreshold": "1" }, packNone: { "core.bigFileThreshold": "1", "core.fsync": "none" }, again: {},
-};
-console.log(await git(["--version"]), process.platform, process.arch);
-for (const [name, settings] of Object.entries(variants)) {
-  const folder = join(place, name);
-  for (let group = 0; group < 80; group++) {
-    mkdirSync(join(folder, `g${group}`), { recursive: true });
-    for (let index = 0; index < 50; index++) writeFileSync(join(folder, `g${group}`, `${index}.txt`), `${name} ${group} ${index}\n`.repeat(20 + index));
-  }
-  const pairs = Object.entries(settings);
-  const env: Record<string, string> = { GIT_CONFIG_COUNT: String(pairs.length) };
-  pairs.forEach(([key, value], index) => Object.assign(env, { [`GIT_CONFIG_KEY_${index}`]: key, [`GIT_CONFIG_VALUE_${index}`]: value }));
-  Object.assign(process.env, env, { GIT_TRACE2_EVENT: "", TELETRAAN_TIMES: "yes" });
-  await projectAt(folder);
-  const steps: string[] = [];
-  (globalThis as any).onGit = (args: string[], took: number) => took > 300 && steps.push(`${args.find((arg) => /^[a-z]+(-[a-z]+)?$/.test(arg) && !/^(core|safe)/.test(arg))} ${took}`);
-  const began = Date.now();
-  await createWorkspace(folder, "one-1", join(place, "copies"));
-  const first = Date.now() - began;
-  await createWorkspace(folder, "two-1", join(place, "copies"));
-  console.log(name.padEnd(10), "first", first, "second", Date.now() - began - first, "|", steps.join(", "));
+console.log((await git(["--version"])).trim(), process.platform, process.arch);
+const folder = join(place, "things");
+for (let group = 0; group < 80; group++) {
+  mkdirSync(join(folder, `g${group}`), { recursive: true });
+  for (let index = 0; index < 50; index++) writeFileSync(join(folder, `g${group}`, `${index}.txt`), `${group} ${index}\n`.repeat(20 + index));
 }
+let [calls, steps]: [number, string[]] = [0, []];
+(globalThis as any).onGit = (args: string[], took: number) => (calls++, took > 300 && steps.push(`${args.find((arg) => /^[a-z]+(-[a-z]+)?$/.test(arg) && !/^(core|safe)/.test(arg))} ${took}`));
+async function time<T>(name: string, act: () => Promise<T>): Promise<T> {
+  [calls, steps] = [0, []];
+  const began = Date.now();
+  const result = await act();
+  console.log("TIME", name.padEnd(12), Date.now() - began, "ms", calls, "calls |", steps.join(", "));
+  return result;
+}
+await time("look", () => projectAt(folder));
+const copy = await time("first copy", () => createWorkspace(folder, "one-1", join(place, "copies")));
+await time("second copy", () => createWorkspace(folder, "two-1", join(place, "copies")));
+for (const name of ["1.txt", "2.txt", "new.txt"]) writeFileSync(join(copy.path, "g1", name), "new\n");
+await time("keep", () => keepChanges(copy, "Work"));
+await time("merge", () => mergeBranch(folder, copy, "Work"));
+await time("undo", () => undoMerge(folder));
+await time("catch up", () => catchUp(copy, folder));

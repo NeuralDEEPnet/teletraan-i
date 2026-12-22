@@ -38,7 +38,9 @@ The tests drive the real app, Claude Code 2.1.354 and Codex 0.179.0 against scri
 - **Coordinator** (`src/coordinator.ts`, `src/briefing.ts`): the tools and instructions that make one of the agents the coordinator.
 - **Providers** (`src/providers`): one plug-in per tool. Each one starts a run, reports events, asks for approval and stops.
 - **Copies** (`src/workspace.ts`): one Git worktree and branch per agent.
-- **Folders** (`src/folder.ts`): a store for each folder that Git doesn't keep, and what goes into a copy of it.
+- **Folders** (`src/folder.ts`): what keeps a folder, and what of it goes into a copy.
+- **Stores** (`src/store.ts`): what we keep for a folder that Git doesn't keep.
+- **Bringing in** (`src/bring.ts`): how an agent's work gets into such a folder, and out of it again.
 - **Gate** (`src/gate.ts`): lets sandboxed commands download packages, and nothing else.
 - **Reach** (`src/reach.ts`): which folders and settings of the person's computer agents get to see.
 - **Containers** (`src/container.ts`, `src/tunnel.ts`): the sandbox for Claude Code's commands on Windows, and their way to the gate.
@@ -94,9 +96,12 @@ People have folders without Git, and whole drives. Agents still need copies of t
 - **Files stay the same to the byte.** The store turns off everything that changes them, such as other ends of lines.
 - **A repo inside a folder is part of it.** Git would take it for one thing and not look into it. We go through its files ourselves, so agents get those too, and the person's own repo there shows a merge as changes that are not committed yet.
 - **A merge looks only at the files that the agent changed.** It takes in what the person has in them now, and merges in three ways. If that doesn't fit, or if a file is in the way that no agent saw, nothing changes.
+- **All of a merge gets in, or nothing.** Git's own merge stops halfway when Word has a file open, and writes over files that a `.gitignore` names. So in a plain folder, we write the files ourselves. We look first whether each can be written, and put all of them back if something still goes wrong. A file that is there already only gets new content, so its rights stay as they are. In a repo it is Git that merges, and we only look for ignored files in the way before that.
 - **A merge can be taken back**, in a repo too. That is another merge, of a commit that turns the result into what was there before. So what the person did since then stays. It can be put back in the same way.
-- **What stays out:** files that are there to hold a key, by their name, and files over 50 MB. The person and the agents hear which ones. What can be made again, such as `node_modules`, stays out without a word.
-- **More than 20,000 files or 500 MB is too much for a copy**, and so is the home folder, whatever is in it. Then a copy starts out empty. Agents get two tools: `look_in` shows names, sizes and dates, and `bring_in` asks the person for files or folders. The person is asked once the agent has ended its turn, and the core puts the files into the copy before it goes on. So nothing waits, and nothing writes into the copy while the agent runs.
+- **What stays out:** files that are there to hold a key, by their name, files over 50 MB, what a `.gitignore` in the folder names, and what the person can't open. The person and the agents hear what that is. What can be made again, such as `node_modules`, stays out without a word.
+- **A `.gitignore` counts for what comes back, too.** Otherwise a build would put thousands of files into the person's folder. They hear about it when an agent leaves something there.
+- **A key that the person fills in stays theirs.** If an agent adds a `.env` with a gap for the key, the next copy still has the gap. A merge into such a file only looks whether it is the same as before, and nothing of it is kept.
+- **More than 20,000 files or 500 MB is too much for a copy**, and so is the home folder, whatever is in it. Then a copy starts out empty. Agents get two tools: `look_in` shows names, sizes and dates, and `bring_in` asks the person for files or folders. The person is asked once the agent has ended its turn, and the core puts the files into the copy before it goes on. So nothing waits, and nothing writes into the copy while the agent runs. Each of those agents has a store of its own, together with its team, so what one of them got, no other one can read. Every look at the names is in the log.
 - **Why agents don't read such a folder in place:** that would be quicker for them. But it would open every key and every private file on a drive because of one task, and Windows and the tools don't agree on how to open the top of a drive.
 
 ## How builds come in, and work goes out
@@ -117,7 +122,7 @@ Teletraan I starts the provider's own, unmodified program and tells it which lim
 | | Claude Code | Codex |
 | --- | --- | --- |
 | Writes | Its copy and a temporary folder | Its copy and the temporary folders |
-| Reads | Not the home folder, apart from its copy, the repo's Git data and development tools | Only system folders, its copy, the repo's Git data and development tools |
+| Reads | Not the home folder and not the person's own project, apart from its copy, the repo's Git data and development tools | Only system folders, its copy, the repo's Git data and development tools |
 | Network | Only package downloads, through our gate | Only package downloads, through its own gate with our rules |
 | Docker, servers on this computer | Blocked | Blocked |
 | Environment variables that look like keys | Removed | Removed |

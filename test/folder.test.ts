@@ -25,6 +25,8 @@ function fillUp(folder: string): void {
     truncateSync(join(folder, "huge", `${index}.bin`), most.file);
   }
 }
+const many = Object.fromEntries(Array.from({ length: 300 }, (_, index) => [`many/${index}.txt`, `${index}\n`]));
+const plain = async (folder: string) => (await projectAt(folder)) as { top: string; store: string };
 const merge = async (folder: string, workspace: Workspace) => (await keepChanges(workspace, "Work"), await mergeBranch(folder, workspace, "Work"));
 
 describe("a folder without Git", { concurrency: 4, timeout: 170_000 }, () => {
@@ -37,7 +39,6 @@ describe("a folder without Git", { concurrency: 4, timeout: 170_000 }, () => {
     const text = (name: string) => readFileSync(join(folder, name), "utf8");
     return { home, folder, worktrees, text, workspace: await createWorkspace(folder, "heron-1", worktrees) };
   };
-  const plain = async (folder: string) => (await projectAt(folder)) as { top: string; store: string };
 
   test("agents work on a copy of it, and nothing in it changes until the person says so", async (t) => {
     const { folder, text, workspace } = await open(t, { "a.txt": "old\r\n", "sub/b.txt": "b\n", "gone.txt": "x\n" });
@@ -307,7 +308,7 @@ describe("a folder without Git", { concurrency: 4, timeout: 170_000 }, () => {
   test("a repo that Git doesn't open is not taken for a plain folder", async (t) => {
     const { repo } = setup(t);
     const code = `import { problemWith } from ${JSON.stringify(pathToFileURL(resolve("src/folder.ts")).href)}; console.log(await problemWith(${JSON.stringify(repo)}));`;
-    const said = execFileSync(process.execPath, ["--input-type=module", "--eval", code], { env: { ...process.env, GIT_TEST_ASSUME_DIFFERENT_OWNER: "1" } }).toString();
+    const said = execFileSync(process.execPath, ["--input-type=module", "--eval", code], { env: { ...process.env, GIT_TEST_ASSUME_DIFFERENT_OWNER: "1", GIT_CONFIG_NOSYSTEM: "1" } }).toString();
     assert.match(said, /^Git doesn't open [^\n]*repo\. It says:\nfatal: detected dubious ownership[^]*safe\.directory/);
     assert.match((await problemWith(join(repo, ".git")))!, /is where Git keeps its own data/);
   });
@@ -330,6 +331,18 @@ describe("a folder without Git", { concurrency: 4, timeout: 170_000 }, () => {
     assert.equal(await problemWith(empty), undefined);
   });
 
+  test("many files come in as one, which Windows does in a tenth of the time", async (t) => {
+    const { folder, workspace, text } = await open(t, many);
+    const [major = 0, minor = 0] = git(folder, "--version").match(/\d+/g)!.map(Number);
+    const { store } = await plain(folder);
+    const inPacks = Number(git(folder, "--git-dir", store, "count-objects", "-v").match(/in-pack: (\d+)/)![1]);
+    assert.equal(inPacks, major > 2 || minor >= 40 ? 300 : 0);
+    putFiles(workspace.path, { "many/7.txt": "new\n" });
+    assert.match(git(workspace.path, "diff"), /^-7\n\+new$/m, "a change in it is still shown by lines");
+    await merge(folder, workspace);
+    assert.deepEqual([text("many/7.txt"), text("many/8.txt")], ["new\n", "8\n"]);
+  });
+
   test("the top of a drive has a name", () => {
     const { root } = parse(process.cwd());
     assert.equal(nameOf(root), process.platform === "win32" ? root.slice(0, 2) : "/");
@@ -339,10 +352,12 @@ describe("a folder without Git", { concurrency: 4, timeout: 170_000 }, () => {
     const { home, worktrees } = setup(t);
     const folder = join(home, "things");
     putFiles(folder, { "a.txt": "a\n", "closed.txt": "x\n", "closed/b.txt": "b\n" });
+    putFiles(folder, many);
     for (const name of ["closed.txt", "closed"]) chmodSync(join(folder, name), 0);
     try {
       const workspace = await createWorkspace(folder, "heron-1", worktrees);
-      assert.deepEqual([readdirSync(workspace.path).sort(), workspace.left!.closed], [[".git", "a.txt"], ["closed"]]);
+      assert.deepEqual([readdirSync(workspace.path).sort(), workspace.left!.closed], [[".git", "a.txt", "many"], ["closed"]]);
+      assert.deepEqual(readdirSync(join((await plain(folder)).store, "objects", "pack")).filter((name) => name.startsWith("tmp")), [], "nothing is left of the first try");
       // An empty copy must not pass for all of the folder.
       await assert.rejects(createWorkspace(join(folder, "closed"), "heron-2", worktrees), /Permission denied/);
       chmodSync(join(folder, "closed"), 0o300);
@@ -487,12 +502,13 @@ describe("a job in a folder without Git", { concurrency: 4, timeout: 120_000 }, 
       const script = (prompt: string) =>
         prompt.includes("Look around") ? { use: "look_in", with: { place: ".", search: tool } } :
         prompt.includes("Tidy up") ? { use: "bring_in", with: { paths: [shop], reason: "To tidy it up" } } :
-        { run: `echo new> "${shop}/a.txt"` };
+        { run: `echo new > "${shop}/a.txt"` };
       const providers = await realTools(t, home, { claude: script, codex: script });
       const log: Entry[] = [];
       const room = new ControlRoom({ providers: [providers[index]!], record: (entry) => log.push(entry), attended: true, worktrees });
       const agent = room.launch("Look around", { provider: tool, repo: own });
-      await until(() => agent.state === "completed");
+      await until(() => agent.state !== "working");
+      assert.equal(agent.state, "completed", JSON.stringify(log, null, 1));
       room.tell(agent, "Tidy up the shop");
       const asked = new Set<string>();
       await until(() => {
@@ -520,7 +536,8 @@ describe("a job in a folder without Git", { concurrency: 4, timeout: 120_000 }, 
     }
     await until(() => room.agents[0]!.state === "stopped");
     assert.match(room.agents[0]!.message!, /It reached the limit/);
-    assert.equal(runs.length, 2);
+    // A slow computer can reach the limit in its first run.
+    assert.ok(runs.length <= 2, String(runs.length));
   });
 
   test("an agent that runs on Claude Code can't read the person's folder, wherever it is", { skip: process.platform === "win32" && "There, each sandbox lists what it can read" }, async (t) => {

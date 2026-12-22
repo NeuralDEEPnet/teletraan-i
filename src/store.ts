@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { appendFile, cp, lstat, mkdir, open, rename, rm, writeFile } from "node:fs/promises";
+import { appendFile, cp, lstat, mkdir, open, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { forAll, gitIn, holdsHome, leftAlone, listParts, placeIn, placesOfPrograms, storeOf, TooBig, isNoPart, type LeftOut, type Plain } from "./folder.ts";
 import { asNames, git, namesIn, succeeds } from "./git.ts";
@@ -98,10 +98,30 @@ export async function entriesIn(project: Plain, commit: string): Promise<Map<str
   }));
 }
 
-/** Has Git take files into an index as they are now, and forget those that are gone. A file that nobody can read at the moment stays as it was. */
-export async function stage(project: Plain, index: string, files: string[]): Promise<void> {
+let gitVersion: Promise<number[]> | undefined;
+/** Whether Git can put many new files into one file of its own. An older one would make one for each of them. */
+async function canPack(): Promise<boolean> {
+  const [major = 0, minor = 0] = await (gitVersion ??= git(["--version"]).then((text) => (text.match(/\d+/g) ?? []).map(Number)));
+  return major > 2 || (major === 2 && minor >= 40);
+}
+
+/**
+ * Has Git take files into an index as they are now, and forget those that are gone. A file that nobody can read at the
+ * moment stays as it was. Git makes a file of its own for each new one, and Windows needs a while for that. So if there
+ * are many new ones, all go into one. Git does that with big files, so every file is a big one for this step.
+ */
+export async function stage(project: Plain, index: string, files: string[], areManyNew = false): Promise<void> {
   if (files.length === 0) return;
-  const update = (how: string, files: string[]) => gitIn(project, ["update-index", "-z", "--add", "--remove", "--replace", how, "--stdin"].filter(Boolean), { GIT_INDEX_FILE: index }, asNames(files));
+  const packs = areManyNew && (await canPack()) ? join(project.store, "objects", "pack") : undefined;
+  const update = async (how: string, files: string[]) => {
+    try {
+      await gitIn(project, [...(packs ? ["-c", "core.bigFileThreshold=1"] : []), ...["update-index", "-z", "--add", "--remove", "--replace", how, "--stdin"].filter(Boolean)], { GIT_INDEX_FILE: index }, asNames(files));
+    } catch (error) {
+      // What it had so far can be as big as the folder.
+      for (const name of packs ? await readdir(packs).catch(() => []) : []) if (name.startsWith("tmp_pack_")) await rm(join(packs!, name), { force: true }).catch(() => {});
+      throw error;
+    }
+  };
   await update("", files).catch(async () => {
     const real = realTarget(project.top);
     const [usable, gone]: [string[], string[]] = [[], []];
@@ -117,6 +137,8 @@ export async function stage(project: Plain, index: string, files: string[]): Pro
     if (usable.length > 0) await update("", usable);
   });
 }
+
+const areMany = (files: string[]) => files.length > 200;
 
 /** Has an index forget these files. */
 export const forget = async (project: Plain, index: string, files: string[]): Promise<void> => putEntries(project, index, files.map((name) => [name]));
@@ -154,9 +176,9 @@ async function takeParts(project: Plain, parts: string[], known?: string): Promi
   // This index remembers what each file looked like. So the next time, Git only reads those that changed.
   const seen = join(project.store, "seen");
   return withIndex(project.store, seen, async (index) => {
-    const wanted = new Set(files);
-    await forget(project, index, namesIn(await gitIn(project, ["ls-files", "-z"], { GIT_INDEX_FILE: index })).filter((name) => !wanted.has(name)));
-    await stage(project, index, files);
+    const [wanted, there] = [new Set(files), new Set(namesIn(await gitIn(project, ["ls-files", "-z"], { GIT_INDEX_FILE: index })))];
+    await forget(project, index, [...there].filter((name) => !wanted.has(name)));
+    await stage(project, index, files, areMany(files.filter((name) => !there.has(name))));
     // The person can have put a real key into such a file since then. The copy keeps what it had.
     await putEntries(project, index, sealed.map((name) => [name, had.get(name)]));
     const version = await advance(project, await treeOf(project, index), "The folder as the person has it");
@@ -200,12 +222,13 @@ export const addParts = (project: Plain, base: string, parts: string[]): Promise
     const there = await entriesIn(project, base);
     return withIndex(project.store, undefined, async (index) => {
       await gitIn(project, ["read-tree", base], { GIT_INDEX_FILE: index });
-      await stage(project, index, files.filter((name) => !there.has(name)));
-      const more = await commit(project, await treeOf(project, index), [base], "More of the folder");
+      const more = files.filter((name) => !there.has(name));
+      await stage(project, index, more, areMany(more));
+      const added = await commit(project, await treeOf(project, index), [base], "More of the folder");
       // From here on, both sides know these files. So a merge can tell what the agent changed in them.
       const tip = await tipOf(project);
-      await advance(project, (await gitIn(project, ["rev-parse", `${tip}^{tree}`])).trim(), "More of the folder is in use", more);
-      return { commit: more, left };
+      await advance(project, (await gitIn(project, ["rev-parse", `${tip}^{tree}`])).trim(), "More of the folder is in use", added);
+      return { commit: added, left };
     });
   });
 

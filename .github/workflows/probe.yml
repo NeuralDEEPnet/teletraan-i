@@ -39,6 +39,6 @@ jobs:
           git checkout src/git.ts
       - shell: bash
         run: |
-          sed -i 's/t.after(() => \[anthropic, openai\].forEach((model) => model.close()));/t.after(() => [anthropic, openai].forEach((model) => { const last = JSON.parse(model.requests.at(-1) ?? "{}"); console.log("LAST", JSON.stringify((last.messages ?? last.input ?? []).slice(-3))); model.close(); }));/' test/real-tools.ts
-          grep -n LAST test/real-tools.ts
-          HELD=yes node --test --test-reporter=spec --test-timeout=180000 --test-name-pattern "itself, which finds" test/folder.test.ts | cut -c1-6000
+          sed -i 's/      const log: Entry\[\] = \[\];/      const log: Entry[] = []; const began = Date.now(); const watch = setInterval(() => console.log("STATE", Date.now() - began, agent.state, log.map((entry) => entry.type).join(" ")), 5000); t.after(() => (clearInterval(watch), console.log("LOG", JSON.stringify(log)))); setTimeout(() => console.log("PROCESSES", execFileSync("powershell", ["-NoProfile", "-Command", "Get-CimInstance Win32_Process | Where-Object { $_.Name -match (\x27codex|cmd|node|git|wxc\x27) } | ForEach-Object { [string]$_.ProcessId + \x27 \x27 + $_.ParentProcessId + \x27 \x27 + $_.CreationDate.ToString(\x27HH:mm:ss\x27) + \x27 \x27 + $_.CommandLine }"]).toString()), 25000).unref();/' test/folder.test.ts
+          grep -c PROCESSES test/folder.test.ts
+          HELD=yes node --test --test-reporter=spec --test-timeout=180000 --test-name-pattern "codex itself, which finds" test/folder.test.ts | cut -c1-9000

@@ -254,6 +254,8 @@ describe("work that goes into a repo", { concurrency: 4, timeout: 120_000 }, () 
 
   test("after an undo, the agent hears about it, and its work can still come back", async (t) => {
     const { repo, worktrees } = setup(t, { "a.txt": "a\n" });
+    // Git for Windows would change the ends of the lines.
+    git(repo, "config", "core.autocrlf", "false");
     const workspace = await createWorkspace(repo, "heron-1", worktrees);
     putFiles(workspace.path, { "a.txt": "new\n" });
     await merge(repo, workspace);

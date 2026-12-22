@@ -125,8 +125,7 @@ jobs:
         run: |
           Get-Process electron -ErrorAction SilentlyContinue | Stop-Process -Force
           Start-Process "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Teletraan I.lnk"
-          Start-Sleep 8
-          if (-not (Get-Process electron | Where-Object MainWindowTitle -like "*Teletraan I")) { throw "There is no window" }
+          for ($second = 0; -not (Get-Process electron -ErrorAction SilentlyContinue | Where-Object MainWindowTitle -like "*Teletraan I"); $second++) { if ($second -eq 60) { throw "There is no window" }; Start-Sleep 1 }
       - name: Open the app on a whole drive of Windows, which is no Git repository
         if: runner.os == 'Windows'
         shell: powershell
@@ -136,5 +135,8 @@ jobs:
           subst V: "$PWD\things"
           Set-Location V:\
           teletraan app
-          Start-Sleep 8
-          if (-not (Get-Process electron | Where-Object MainWindowTitle -eq "V: - Teletraan I")) { throw "There is no window for V:" }
+          for ($second = 0; -not ($titles -eq "V: - Teletraan I"); $second++) {
+            if ($second -eq 60) { throw "There is no window for V:, but there is: $titles" }
+            Start-Sleep 1
+            $titles = @(Get-Process electron -ErrorAction SilentlyContinue | ForEach-Object MainWindowTitle | Where-Object { $_ })
+          }

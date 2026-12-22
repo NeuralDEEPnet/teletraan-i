@@ -50,7 +50,7 @@ One tool is enough. With both, Teletraan I can have one check what the other wro
 
 In all of them, `/undo` or **Take it back** takes back what you merged last, and keeps what you did since then.
 
-Files that often hold keys, such as `.env` or `id_rsa`, never go into a copy of a folder without Git. Neither do files over 50 MB, or what can be made again, such as `node_modules`. Teletraan I tells you which files it left out.
+Files that often hold keys, such as `.env` or `id_rsa`, never go into a copy of a folder without Git. Neither do files over 50 MB, or what can be made again, such as `node_modules`. If there is a `.gitignore` in the folder, as in a project from the web, it counts too: what it names doesn't go into a copy, and doesn't come back from one. Teletraan I tells you what it left out.
 
 <details>
 <summary>What gets installed, and how to update or remove it</summary>
@@ -61,7 +61,7 @@ On Linux, agents need two more packages for their sandbox, `bubblewrap` and `soc
 
 On Windows 11, Claude Code has no sandbox of its own. So the installer also gets a [small program by Microsoft](https://github.com/microsoft/mxc) that runs a command in a container of Windows, a download of about 43 MB. Microsoft says that it [reports to them](https://github.com/microsoft/mxc/blob/main/docs/telemetry.md) when a container starts, ends or fails, but not what ran in it, and that this can't be turned off. You can read what the installer does in [windows-sandbox.ps1](windows-sandbox.ps1).
 
-To remove everything, type `/clean` in each project. Then delete `~/.teletraan`, which also holds the log and what it keeps about folders without Git, the file `teletraan`, and the app: "Teletraan I" in the Start menu on Windows, in the Applications folder of your home folder on a Mac, or `~/.local/share/applications/teletraan-i.desktop` on Linux.
+To remove everything, type `/clean` in each project. Then delete `~/.teletraan`, which also holds the log and what it keeps about folders without Git, the files called `teletraan` that start it, and the app: "Teletraan I" in the Start menu on Windows, in the Applications folder of your home folder on a Mac, or `~/.local/share/applications/teletraan-i.desktop` on Linux.
 
 </details>
 
