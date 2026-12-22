@@ -21,19 +21,19 @@ export interface Workspace {
   commonDir: string;
 }
 
-/** What an agent's commands need for packages. It is next to the copy, and goes with it. */
-const packagesOf = ({ path }: Workspace) => ({ folder: `${path}.packages`, certificates: `${path}.pem` });
+/** What an agent's commands need besides its copy. It is next to the copy, and goes with it. */
+const packagesOf = ({ path }: Workspace) => ({ folder: `${path}.packages`, notes: `${path}.notes`, certificates: `${path}.pem` });
 
 /** Makes a place for the packages that an agent's commands download, and for what gets them through the gate. */
 export async function placeForPackages(workspace: Workspace, gate?: Gate): Promise<Packages> {
-  const { folder, certificates } = packagesOf(workspace);
+  const { folder, notes, certificates } = packagesOf(workspace);
   await mkdir(folder, { recursive: true });
-  if (!gate) return { folder };
+  if (!gate) return { folder, notes };
   await writeFile(certificates, gate.authorities);
   // Yarn also reads the settings in the folders above.
   const yarn = join(dirname(workspace.path), ".yarnrc.yml");
   await writeFile(yarn, 'httpProxy: "${HTTP_PROXY-}"\nhttpsProxy: "${HTTPS_PROXY-}"\n');
-  return { folder, gate: { port: gate.port, certificates, yarn } };
+  return { folder, notes, gate: { port: gate.port, certificates, yarn } };
 }
 
 export async function git(args: string[], env?: NodeJS.ProcessEnv, triesLeft = 5): Promise<string> {

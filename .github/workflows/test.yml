@@ -30,7 +30,7 @@ jobs:
       - run: ${{ runner.os == 'Linux' && 'xvfb-run -a npm test' || 'npm test' }}
         timeout-minutes: 8
 
-  # Windows 11 can hold the commands of Codex, which the Windows above can't.
+  # Windows 11 can hold the commands of agents, which the Windows above can't.
   windows-11:
     runs-on: windows-11-arm
     timeout-minutes: 8
@@ -43,9 +43,12 @@ jobs:
           node-version: 22
       - run: npm ci
       - run: npm install --global @anthropic-ai/claude-code@2.1.354
-      - run: node --test --test-timeout=180000 --test-name-pattern codex test/providers.test.ts
+      - name: Set up the sandbox for Claude Code, as the installer does
+        shell: powershell
+        run: Get-Content windows-sandbox.ps1 -Raw | Invoke-Expression
+      - run: node --test --test-timeout=180000 test/providers.test.ts
         env:
-          HELD: codex
+          HELD: "yes"
 
   install:
     strategy:

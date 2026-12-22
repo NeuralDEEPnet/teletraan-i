@@ -190,7 +190,7 @@ for (const { provider, fake, executable, configure, looseHome } of cases) {
 
   describe(provider.id, { concurrency: 4 }, () => {
     // Set for the checks on a Windows that is new enough.
-    if (process.env.HELD === provider.id) test("its commands are held here", () => assert.ok(contained));
+    if (process.env.HELD) test("its commands are held here", () => assert.ok(contained));
 
     check("it shows whether the person is signed in, and with what", async (t) => {
       const { home } = setup(t);
@@ -471,7 +471,7 @@ describe("codex only", { concurrency: 4 }, () => {
     const events: AgentEvent[] = [];
     const env = { ...cleanEnv(home), CODEX_HOME: join(home, ".codex") };
     putFiles(home, { ".codex/config.toml": "" });
-    const packages = { folder: join(home, "packages"), gate: { certificates: join(home, "all.pem"), yarn: join(home, ".yarnrc.yml"), port: 1 } };
+    const packages = { folder: join(home, "packages"), notes: join(home, "notes"), gate: { certificates: join(home, "all.pem"), yarn: join(home, ".yarnrc.yml"), port: 1 } };
     const run = codex.start({ prompt: "Hello", cwd: repo, readOnly: [], packages, approve: async () => no, onEvent: (event) => events.push(event), executable, env });
     return { run, events, repo };
   };

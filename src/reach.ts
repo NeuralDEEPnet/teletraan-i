@@ -114,5 +114,9 @@ export const agentEnv = (env: NodeJS.ProcessEnv, own: RegExp): NodeJS.ProcessEnv
   ...quiet,
 });
 
+/** The environment for a command that Teletraan I puts into a sandbox itself. It has no keys, and no way past the proxy there. */
+export const commandEnv = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv =>
+  Object.fromEntries(Object.entries(env).filter(([name, value]) => !isSecret(name, value) && !isProxy(name)));
+
 /** What a tool needs for itself, but the commands it runs must not see. */
 export const secretNames = (env: NodeJS.ProcessEnv): string[] => Object.keys(env).filter((name) => isSecret(name, env[name]));
