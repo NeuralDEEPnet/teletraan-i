@@ -17,7 +17,9 @@ export interface Lead extends Pick<Agent, "name" | "provider" | "coordinates" | 
 }
 
 export interface Situation {
-  tools: { id: string; name: string; state: Readiness["state"] }[];
+  /** Whether Git doesn't keep this folder yet. */
+  isNew?: boolean;
+  tools: { id: string; name: string; state: Readiness["state"]; canInstall?: boolean }[];
   leads: Lead[];
   /** What the last run here was about, if it left something to carry on with. */
   lastTime?: string;
@@ -31,10 +33,12 @@ const lookAround: Step = {
 };
 
 /** What the person can do next, the most useful first. Empty while there is nothing to do but wait. */
-export function nextSteps({ tools, leads, lastTime, branch = "your branch" }: Situation): Step[] {
+export function nextSteps({ isNew, tools, leads, lastTime, branch = "your branch" }: Situation): Step[] {
+  if (isNew) return [{ title: "Get this folder ready for agents", does: { command: ["begin"] } }];
   const signIns = tools.filter(({ state }) => state === "signed out").map(({ id, name }): Step => ({ title: `Sign in to ${name}`, does: { command: ["login", id] } }));
   const ready = tools.filter(({ state }) => state === "ready");
-  if (ready.length === 0) return signIns;
+  const installs = tools.filter(({ state, canInstall }) => state === "not installed" && canInstall).map(({ id, name }): Step => ({ title: `Install ${name}`, does: { command: ["install", id] } }));
+  if (ready.length === 0) return [...signIns, ...installs];
   if (leads.length === 0) return [...(lastTime ? [{ title: `Carry on with: ${lastTime}`, does: { command: ["resume"] } }] : []), lookAround, ...signIns];
 
   const steps = leads.flatMap(({ name, provider, coordinates, usedUp, ideas = [], standing, changes }): Step[] => {

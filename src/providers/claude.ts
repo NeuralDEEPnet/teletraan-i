@@ -53,6 +53,7 @@ export const claude: Provider = {
   id: "claude",
   name: "Claude Code",
   website: "https://code.claude.com/docs/en/setup",
+  installer: { posix: "curl -fsSL https://claude.ai/install.sh | bash", windows: "irm https://claude.ai/install.ps1 | iex" },
   signIn: ["auth", "login"],
 
   async check(from): Promise<Readiness> {
@@ -71,6 +72,7 @@ export const claude: Provider = {
     const env = ownEnv(from);
     const abort = new AbortController();
     const deadline = setTimeout(() => abort.abort(), 15_000);
+    let child: ChildProcess | undefined;
     let end!: () => void;
     const ended = new Promise<void>((resolve) => (end = resolve));
     // Nobody says anything in this session, so it never reaches a model.
@@ -81,6 +83,7 @@ export const claude: Provider = {
       prompt: silence(),
       options: {
         cwd: homeOf(env), env, abortController: abort, pathToClaudeCodeExecutable: findExecutable("claude", pathOf(env)),
+        spawnClaudeCodeProcess: ({ command, args, cwd, env }) => (child = launch(command, args, cwd ?? homeOf(env), env)) as ReturnType<typeof launch>,
         tools: [], settingSources: [], strictMcpConfig: true, persistSession: false, settingsDelivery: "initialize", settings: { disableClaudeAiConnectors: true },
       },
     });
@@ -88,13 +91,11 @@ export const claude: Provider = {
       const { rate_limits: limits } = await session.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true });
       return ([[300, limits?.five_hour], [10_080, limits?.seven_day]] as const).flatMap(([minutes, limit]) =>
         typeof limit?.utilization === "number" ? { minutes, used: limit.utilization / 100, until: limit.resets_at ?? undefined } : []);
-    } catch {
-      // An older or newer Claude Code may not know this. Then there is just nothing to show.
-      return [];
     } finally {
       clearTimeout(deadline);
       end();
       session.close();
+      if (child) await endTree(child);
     }
   },
 

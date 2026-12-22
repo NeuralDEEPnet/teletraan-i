@@ -18,6 +18,10 @@ export interface ToolView {
   state: Readiness["state"] | "looking";
   /** What kind of account it uses, or what went wrong. */
   detail?: string;
+  /** What its maker's installer is, as a line for a terminal, if it is not on this computer. */
+  installLine?: string;
+  /** The last thing that the installer said, while it runs. */
+  installing?: string;
   /** What is left of the person's plan, if the tool says. */
   left?: Left;
   /** Whether the provider's program waits for the person to sign in, in the browser. */
@@ -98,6 +102,8 @@ export interface DeskCalls {
 export interface ToolCalls {
   signIn(tool: string): void;
   cancelSignIn(tool: string): void;
+  /** Runs the installer that belongs to a tool. */
+  install(tool: string): void;
 }
 
 export interface WindowCalls {

@@ -21,7 +21,7 @@ This is what makes several agents at once useful: they don't stop for every smal
 | Master coordinator | Works |
 | Command line | Works |
 | Desktop app | Works |
-| Installing with one command | Works |
+| Installing with one command, and setting up what is missing | Works |
 | Next steps to pick from, and an autopilot | Works |
 | Going on with another tool when a plan is used up | Works |
 | Plug-ins for other agents | Next |

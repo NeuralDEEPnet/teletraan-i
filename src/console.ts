@@ -2,10 +2,10 @@ import { parseArgs, stripVTControlCharacters } from "node:util";
 import type { Autopilot } from "./autopilot.ts";
 import { isCutOff, type Agent, type ControlRoom, type Entry, type Pending } from "./core.ts";
 import { lastEntries } from "./log.ts";
-import { leftOf } from "./plan.ts";
+import { askWhatIsLeft } from "./plan.ts";
 import { nextSteps, type Lead, type Situation, type Step } from "./next.ts";
 import { removeRecord, type EarlierRoom } from "./records.ts";
-import { branchOf, changesTo, changeSummary, keepChanges, mergeBranch, removeWorkspace, standing, type Workspace } from "./workspace.ts";
+import { beginProject, branchOf, changesTo, changeSummary, keepChanges, mergeBranch, problemWith, removeWorkspace, standing, type Workspace } from "./workspace.ts";
 
 export const help = `/next                      what you can do now. To do one of these, type its number
 /approve <number> [--yes]  allow one request, once
@@ -25,7 +25,9 @@ export const help = `/next                      what you can do now. To do one o
 /log [words]               search everything that happened
 /tools                     which tools are installed and signed in
 /use <tool>                run Teletraan and new agents on this tool. Teletraan takes its work along
+/install [tool]            get a tool, with its maker's own installer
 /login [tool]              sign in, in each tool's own program
+/begin                     get this folder ready for agents, if Git doesn't keep it yet
 /quit                      stop every agent and leave`;
 
 /**
@@ -61,11 +63,11 @@ export const needsYou = (pending: Pick<Pending, "number" | "request" | "risks">,
   `${describeRequest(name, pending)}\n  /approve ${pending.number}   or   /refuse ${pending.number} <why>`;
 
 /** One tool, and what to do when it can't be used yet. */
-export function describeTool({ provider: { id, website }, readiness: { state, detail } }: Awaited<ReturnType<ControlRoom["tools"]>>[number]): string {
+export function describeTool({ provider: { id, website, installer }, readiness: { state, detail } }: Awaited<ReturnType<ControlRoom["tools"]>>[number]): string {
   const about = {
     "ready": `ready${detail ? ` (${clean(detail)})` : ""}`,
     "signed out": `not signed in. To sign in, type: /login ${id}`,
-    "not installed": `not installed. Get it from ${website}`,
+    "not installed": `not installed. ${installer ? `To install it, type: /install ${id}` : `Get it from ${website}`}`,
   };
   return `${id.padEnd(8)}${about[state]}`;
 }
@@ -205,8 +207,9 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
       return { ...agent, standing: room.standing(agent), changes: !isOpen ? "none" : seen.has(agent) ? "looked at" : "new" };
     });
     const task = agents.length === 0 ? await lastTime().catch(() => undefined) : undefined;
-    tools ??= (await room.tools()).map(({ provider: { id, name }, readiness: { state } }) => ({ id, name, state }));
-    return nextSteps({ tools, leads: await Promise.all(leads), lastTime: task && short(task, 60), branch: await branchOf(repo).catch(() => undefined) });
+    tools ??= (await room.tools()).map(({ provider: { id, name, installer }, readiness: { state } }) => ({ id, name, state, canInstall: installer !== undefined }));
+    const isNew = agents.length === 0 && (await problemWith(repo)) !== undefined;
+    return nextSteps({ isNew, tools, leads: await Promise.all(leads), lastTime: task && short(task, 60), branch: await branchOf(repo).catch(() => undefined) });
   };
 
   const commands: Record<string, (words: string[]) => string | Promise<string>> = {
@@ -214,12 +217,19 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
     next: async () => describeSteps(await next()) || "Nothing. Teletraan is working on it.",
     async tools() {
       const rows = (await room.tools()).map(async (tool) => {
-        const left = tool.readiness.state === "ready" ? leftOf((await tool.provider.limits?.()) ?? []) : undefined;
+        const left = tool.readiness.state === "ready" ? await askWhatIsLeft(tool.provider) : undefined;
         return [describeTool(tool), ...(left ? [`${" ".repeat(8)}${clean(left.about)}`] : [])].join("\n");
       });
       return (await Promise.all(rows)).join("\n");
     },
     login: () => "Signing in needs a terminal of its own. Open teletraan first, then type: /login",
+    install: () => "Installing a tool needs a terminal of its own. Open teletraan first, then type: /install",
+
+    async begin() {
+      if (!(await problemWith(repo))) return "This folder is ready already.";
+      await beginProject(repo);
+      return "Git keeps this folder now, and what is in it is the first version. Agents work on copies of that.";
+    },
 
     async use([id]) {
       const tools = await room.tools();

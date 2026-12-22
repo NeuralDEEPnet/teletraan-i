@@ -30,6 +30,7 @@ function take({ does }: Step): void {
   const [command, word] = does.command;
   if (command === "resume") return void carryOn();
   if (command === "login") return void call("signIn", word!);
+  if (command === "install") return void call("install", word!);
   if (command !== "changes") return void run(...does.command);
   const agent = word ? agents().find(({ name }) => name.toLowerCase() === word) : coordinator();
   change({ selected: agent?.id, tab: "changes" });

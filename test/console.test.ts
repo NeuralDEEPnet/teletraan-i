@@ -6,6 +6,7 @@ import { Autopilot } from "../src/autopilot.ts";
 import { createConsole, describeSteps, readLine } from "../src/console.ts";
 import { ControlRoom, type Entry } from "../src/core.ts";
 import { openLog } from "../src/log.ts";
+import { nextSteps, type Situation } from "../src/next.ts";
 import type { Provider } from "../src/types.ts";
 import { git, puppet, putFiles, setup, until } from "./setup.ts";
 
@@ -171,6 +172,16 @@ describe("console", { concurrency: 4, timeout: 60_000 }, () => {
     await until(() => room.coordinator!.state === "failed");
     assert.deepEqual(await list(), ["Try again", "Go on with Second /use second"]);
     assert.equal(describeSteps(await desk.next()), "What next? Type a number, or say what you want done.\n  1  Try again\n  2  Go on with Second   /use second");
+  });
+
+  test("before the first job, it leads through what is still missing", () => {
+    type State = Situation["tools"][number]["state"];
+    const tools = (one: State, two: State): Situation["tools"] => [{ id: "one", name: "One", state: one, canInstall: true }, { id: "two", name: "Two", state: two, canInstall: true }];
+    const list = (situation: Partial<Situation>) => nextSteps({ tools: [], leads: [], ...situation }).map(({ title }) => title);
+    assert.deepEqual(list({ isNew: true, tools: tools("not installed", "ready") }), ["Get this folder ready for agents"]);
+    assert.deepEqual(list({ tools: tools("not installed", "not installed") }), ["Install One", "Install Two"]);
+    assert.deepEqual(list({ tools: tools("not installed", "signed out") }), ["Sign in to Two", "Install One"]);
+    assert.deepEqual(list({ tools: tools("not installed", "ready") }), ["Look around, and suggest what to do"]);
   });
 
   test("plain words go to the coordinator, and only what matters is shown", async (t) => {

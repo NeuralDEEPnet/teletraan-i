@@ -1,4 +1,5 @@
 import { accessSync, constants, readFileSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
 
 /**
@@ -22,6 +23,19 @@ export function commandFor(name: string, path?: string): [program: string, ...ar
   if (!file.endsWith(".js")) return [file];
   // In the desktop app, this program is the app and not Node.
   return [process.versions.electron ? findExecutable("node", path) : process.execPath, file];
+}
+
+/** How to run an installer that is one line for the shell of each system. */
+export function installWith({ posix, windows }: { posix: string; windows: string }): { line: string; command: [program: string, ...args: string[]] } {
+  if (process.platform !== "win32") return { line: posix, command: ["sh", "-c", posix] };
+  return { line: windows, command: ["powershell", "-NoProfile", "-ExecutionPolicy", "ByPass", "-Command", windows] };
+}
+
+/** Also looks where the makers' own installers put their tools. What was open before such an installer ran doesn't know these places. */
+export function lookInNewPlaces(): void {
+  const { PATH = "", LOCALAPPDATA } = process.env;
+  const places = [join(homedir(), ".local", "bin"), ...(LOCALAPPDATA ? [join(LOCALAPPDATA, "Programs", "OpenAI", "Codex", "bin")] : [])];
+  process.env.PATH = [...new Set([...PATH.split(delimiter), ...places])].join(delimiter);
 }
 
 function isProgram(file: string): boolean {

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 import { clearLine, createInterface, cursorTo } from "node:readline";
 import { parseArgs, styleText } from "node:util";
@@ -8,15 +8,16 @@ import { isBusy } from "./core.ts";
 import type { Step } from "./next.ts";
 import { openApp } from "./open-app.ts";
 import { canMakeSandbox, openRoom, providers, sandboxStep } from "./room.ts";
-import { commandFor } from "./which.ts";
+import { commandFor, installWith, lookInNewPlaces } from "./which.ts";
 import { problemWith } from "./workspace.ts";
 
 const usage = `Usage: teletraan [options] ["what you want done" | command]
        teletraan app [folder]
+       teletraan update
 
 Opens the control room for the repo in this folder. Say what you want done, in your own words.
 Teletraan plans it, runs the agents, checks their work and reports back.
-"teletraan app" opens the same in a window.
+"teletraan app" opens the same in a window. "teletraan update" gets the newest version.
 
 Options
   --repo      the repo to work on, if not this folder
@@ -63,6 +64,12 @@ if (command[0] === "help") {
   console.log(usage);
   process.exit(0);
 }
+if (command[0] === "update") {
+  const from = "https://raw.githubusercontent.com/NeuralDEEPnet/teletraan-i/main/install";
+  const [program, ...args] = installWith({ posix: `curl -fsSL ${from}.sh | sh`, windows: `irm ${from}.ps1 | iex` }).command;
+  process.exit(spawnSync(program, args, { stdio: "inherit" }).status ?? 1);
+}
+lookInNewPlaces();
 if (command[0] === "app") {
   const problem = await openApp(resolve(command[1] ?? repo)).catch((error: Error) => error.message);
   if (problem) console.error(problem);
@@ -78,7 +85,7 @@ function complete(line: string): [string[], string] {
   const [first = "", given, ...more] = line.split(" ");
   if (!first.startsWith("/") || more.length > 0) return [[], line];
   if (given === undefined) return [words.map((word) => `/${word} `).filter((word) => word.startsWith(first)), first];
-  const names = ["/use", "/login"].includes(first) ? providers.map(({ id }) => id) : room.agents.map(({ name }) => name.toLowerCase());
+  const names = ["/use", "/login", "/install"].includes(first) ? providers.map(({ id }) => id) : room.agents.map(({ name }) => name.toLowerCase());
   return [names.filter((name) => name.startsWith(given.toLowerCase())).map((name) => `${name} `), given];
 }
 
@@ -159,23 +166,15 @@ const { room, console: desk, autopilot } = openRoom({
 /** Has the terminal call the person, who can be in another window. */
 const ring = () => terminal && process.stdout.write("\x07");
 
-/**
- * Signs in to one tool, or to each one that needs it. This hands the terminal to the provider's own program,
- * so that the sign-in stays between that program and the person.
- */
-async function login(name: string | undefined): Promise<string> {
-  const tools = await room.tools();
-  const wanted = tools.filter(({ provider, readiness }) => (name ? provider.id === name : readiness.state === "signed out"));
-  if (name && wanted.length === 0) return `Name a tool: ${providers.map(({ id }) => id).join(" or ")}`;
+/** Hands the terminal to other programs, one after the other. */
+async function handTo(programs: { about: string; command: [program: string, ...args: string[]] }[]): Promise<void> {
   held = [];
   terminal!.pause();
   process.stdin.setRawMode(false);
   try {
-    for (const { provider, readiness } of wanted) {
-      if (readiness.state === "not installed") continue;
-      console.log(`\nSigning in to ${provider.name}. This is its own program. Teletraan I doesn't see what you type here.\n`);
-      const [program, ...args] = commandFor(provider.id);
-      await new Promise((done) => spawn(program, [...args, ...provider.signIn], { stdio: "inherit" }).on("close", done).on("error", done));
+    for (const { about, command: [program, ...args] } of programs) {
+      console.log(`\n${about}\n`);
+      await new Promise((done) => spawn(program, args, { stdio: "inherit" }).on("close", done).on("error", done));
     }
   } finally {
     process.stdin.setRawMode(true);
@@ -184,13 +183,40 @@ async function login(name: string | undefined): Promise<string> {
     held = undefined;
     missed.forEach(print);
   }
+}
+
+/** Signs in to one tool, or to each one that needs it. The sign-in stays between the provider's own program and the person. */
+async function login(name: string | undefined): Promise<string> {
+  const tools = await room.tools();
+  const wanted = tools.filter(({ provider, readiness }) => (name ? provider.id === name : readiness.state === "signed out"));
+  if (name && wanted.length === 0) return `Name a tool: ${providers.map(({ id }) => id).join(" or ")}`;
+  await handTo(wanted.filter(({ readiness }) => readiness.state !== "not installed").map(({ provider: { id, name, signIn } }) => ({
+    about: `Signing in to ${name}. This is its own program. Teletraan I doesn't see what you type here.`,
+    command: [...commandFor(id), ...signIn],
+  })));
   return desk.run(["tools"]);
 }
 
-const act = (words: string[]) => (words[0] === "login" && terminal ? login(words[1]) : desk.run(words));
+/** Runs the maker's own installer for a tool, once the person has seen what that is. */
+async function install(given: string | undefined): Promise<string> {
+  const missing = (await room.tools()).filter(({ provider, readiness }) => readiness.state === "not installed" && provider.installer);
+  const [tool] = given ? missing.filter(({ provider }) => provider.id === given) : missing;
+  if (!tool) return desk.run(["tools"]);
+  const { name, installer } = tool.provider;
+  const { line, command } = installWith(installer!);
+  print(`This is the installer that the makers of ${name} give out:\n  ${line}`);
+  const sure = await new Promise<string>((done) => terminal!.question("Run it? [y/N] ", done));
+  if (!/^\s*y/i.test(sure)) return "Nothing was installed.";
+  await handTo([{ about: `Installing ${name}.`, command }]);
+  return desk.run(["tools"]);
+}
+
+/** These need the terminal for themselves. */
+const inTerminal: Record<string, (name?: string) => Promise<string>> = { login, install };
+const act = (words: string[]) => (terminal && Object.hasOwn(inTerminal, words[0]!) ? inTerminal[words[0]!]!(words[1]) : desk.run(words));
 
 /** After these, the person can be at a loss for what to do. */
-const leadsOn = ["changes", "keep", "merge", "resume", "use", "login", "stop", "auto", "clean"];
+const leadsOn = ["changes", "keep", "merge", "resume", "use", "install", "login", "begin", "stop", "auto", "clean"];
 
 /** Does what a person typed. */
 async function answer(line: string): Promise<void> {
@@ -230,9 +256,9 @@ if (terminal) {
   void canMakeSandbox().then((can) => can || print(`This computer doesn't let agents make their sandbox yet. Set that up once, in another terminal:\n  ${sandboxStep}`));
   print(`Teletraan I works on copies of ${repo}. Say what you want done, or type /help.`);
 }
-const problem = await problemWith(repo);
-if (problem && !lookupOnly) print(problem);
-else if (terminal && command.length === 0) void desk.run(["tools"]).then(print).then(showNext);
+const problem = command[0] === "begin" ? undefined : await problemWith(repo);
+if (problem && !lookupOnly) print(terminal ? problem : `${problem}\nTo get it ready for agents, type: teletraan begin`);
+if (terminal && command.length === 0) void (problem ? showNext() : desk.run(["tools"]).then(print).then(showNext));
 // A goal is one argument with spaces in it. A single word that isn't a command is more likely a typing mistake.
 const isGoal = command.length === 1 && /\s/.test(command[0]!);
 if (isGoal && steps > 0) autopilot.start(steps);

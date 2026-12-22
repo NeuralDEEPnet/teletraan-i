@@ -75,7 +75,7 @@ function headline(): { text: string; about?: string; agent?: AgentView } {
   const then = left === undefined ? "Nobody needs you." : `Autopilot takes ${plural(left, "more step")} after this.`;
   if (working.length > 0) return { text: "All calm", about: `${working.length === 1 ? `${working[0]!.name} is` : `${working.length} agents are`} working. ${then}` };
   if (agents().length > 0) return { text: "All calm", about: "Nobody is working. Say what should happen next." };
-  return isAnyReady() ? { text: "Ready when you are", about: "Say what you want done." } : { text: "One step to go", about: "Sign in to one of your tools." };
+  return isAnyReady() ? { text: "Ready when you are", about: "Say what you want done." } : { text: "One step to go", about: view.tools.some(({ state }) => state === "signed out") ? "Sign in to one of your tools." : "Get one of the tools that agents run on." };
 }
 
 function core(): ComponentChild {
@@ -86,7 +86,7 @@ function core(): ComponentChild {
     ? ["hot", [h("b", null, asking), h("span", null, asking === 1 ? "needs you" : "need you")]]
     : stuck > 0
       ? ["bad", [h("b", null, stuck), h("span", null, "stuck")]]
-      : ["", [mark(lead?.standing === "working" || lead?.standing === "leading"), h("span", null, lead ? wordFor(lead) : isAnyReady() ? "Ready" : "Sign in")]];
+      : ["", [mark(lead?.standing === "working" || lead?.standing === "leading"), h("span", null, lead ? wordFor(lead) : isAnyReady() ? "Ready" : view.tools.some(({ state }) => state === "signed out") ? "Sign in" : "Get a tool")]];
   return h("button", { class: `core ${look}`, title: "Show what needs you, or Teletraan I", onClick: () => (isAnyReady() ? showNext() : change({ dialog: "tools" })) }, content);
 }
 

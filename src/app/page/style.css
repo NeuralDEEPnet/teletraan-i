@@ -240,6 +240,10 @@ textarea { padding: 9px 12px; resize: none; field-sizing: content; line-height: 
 .tool > div { flex: 1 1 130px; line-height: 1.3; }
 .tool b { font-family: var(--title); font-size: 16px; }
 .tool p { font-size: 14px; color: var(--dim); }
+.tool details { flex: 1 0 100%; padding-left: 24px; }
+.tool details[open] summary { display: none; }
+.tool summary { width: fit-content; align-items: center; }
+.tool pre { margin: 5px 0 9px; padding: 8px 11px; border-radius: 7px; background: var(--navy); }
 .tool.not-installed b, .tool.not-installed .icon { color: var(--dim); }
 
 /* ---------- The desk ---------- */

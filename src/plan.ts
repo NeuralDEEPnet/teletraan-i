@@ -1,4 +1,4 @@
-import type { Limit } from "./types.ts";
+import type { Limit, Provider } from "./types.ts";
 
 /** The time, with the day when that is not today. */
 export const timeOf = (at: number) =>
@@ -14,7 +14,10 @@ export interface Left {
   about: string;
 }
 
-/** Says what is left of a plan, if the tool told us about its limits. */
+/** Asks a tool what is left of the person's plan. Gives nothing if there is no plan with limits, or if this version of the tool can't say. */
+export const askWhatIsLeft = async ({ limits }: Provider, env?: NodeJS.ProcessEnv): Promise<Left | undefined> =>
+  leftOf((await limits?.(env).catch(() => [])) ?? []);
+
 export function leftOf(limits: Limit[]): Left | undefined {
   if (limits.length === 0) return undefined;
   const left = limits.map(({ used }) => (used >= 1 ? 0 : Math.min(100, Math.max(1, Math.round((1 - used) * 100)))));

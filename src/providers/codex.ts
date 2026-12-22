@@ -102,6 +102,8 @@ export const codex: Provider = {
   id: "codex",
   name: "Codex",
   website: "https://learn.chatgpt.com/docs",
+  // Without this setting, it asks whether to start Codex right away.
+  installer: { posix: "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh", windows: "$env:CODEX_NON_INTERACTIVE=1; irm https://chatgpt.com/codex/install.ps1 | iex" },
   signIn: ["login"],
 
   async check(from): Promise<Readiness> {
@@ -126,9 +128,6 @@ export const codex: Provider = {
       const { rateLimits: { primary, secondary } } = await server.call("account/rateLimits/read", { excludeResetCreditDetails: true });
       return [primary, secondary].flatMap((limit) =>
         limit ? { minutes: limit.windowDurationMins ?? 300, used: limit.usedPercent / 100, until: limit.resetsAt ? new Date(limit.resetsAt * 1000).toISOString() : undefined } : []);
-    } catch {
-      // There is no plan with an API key or another model service.
-      return [];
     } finally {
       clearTimeout(deadline);
       await server.close();

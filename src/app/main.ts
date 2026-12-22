@@ -7,7 +7,8 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, powerSaveBlock
 import type { Entry } from "../core.ts";
 import { outputOf } from "../process.ts";
 import { providers } from "../room.ts";
-import { topOf } from "../workspace.ts";
+import { lookInNewPlaces } from "../which.ts";
+import { beginProject, problemWith, topOf } from "../workspace.ts";
 import { openDesk, type Desk } from "./desk.ts";
 import { openToolbox, type Toolbox } from "./toolbox.ts";
 import type { News, WindowCalls } from "./view.ts";
@@ -109,8 +110,20 @@ function openWindow(repo?: string): void {
   };
 
   const useProject = async (path: string): Promise<string> => {
-    const top = await topOf(path).catch(() => undefined);
-    if (!top) return "That folder is not a Git repository. Teletraan I needs one to work on.";
+    const problem = await problemWith(path);
+    if (problem) {
+      const { response } = await dialog.showMessageBox(window, {
+        type: "question",
+        message: "Get this folder ready for agents?",
+        detail: `${problem}\n\nTeletraan I can have Git keep it, with everything in it as the first version. All of that stays on this computer.`,
+        buttons: ["Get it ready", "Cancel"],
+        defaultId: 0,
+        cancelId: 1,
+      });
+      if (response !== 0) return "";
+      await beginProject(path);
+    }
+    const top = await topOf(path);
     remember(top);
     const already = withProject(top);
     if (already) {
@@ -124,7 +137,7 @@ function openWindow(repo?: string): void {
     }
     await open.desk?.close();
     window.setTitle(`${top.split(/[\\/]/).at(-1)} - Teletraan I`);
-    const tools = () => toolbox.view().tools.flatMap(({ id, name, state }) => (state === "looking" ? [] : { id, name, state }));
+    const tools = () => toolbox.view().tools.flatMap(({ id, name, state, installLine }) => (state === "looking" ? [] : { id, name, state, canInstall: installLine !== undefined }));
     open.desk = openDesk(top, tools, {
       onEntry(entry) {
         fresh.push(entry);
@@ -159,7 +172,7 @@ function openWindow(repo?: string): void {
       async openProject(path) {
         // The page can only name a project that the person opened before.
         if (path !== undefined) return settings.recent.includes(path) ? useProject(path) : "";
-        const { filePaths } = await dialog.showOpenDialog(window, { title: "Open a project", buttonLabel: "Open", properties: ["openDirectory"] });
+        const { filePaths } = await dialog.showOpenDialog(window, { title: "Open a project", buttonLabel: "Open", properties: ["openDirectory", "createDirectory", "promptToCreate"] });
         return filePaths[0] ? useProject(filePaths[0]) : "";
       },
       setVoice(speaks) {
@@ -215,7 +228,7 @@ function openWindow(repo?: string): void {
   window.webContents.on("render-process-gone", () => isLeaving || window.webContents.reload());
 
   void window.loadURL(address);
-  if (repo) void useProject(repo).then((problem) => void (problem && dialog.showMessageBox(window, { type: "info", message: problem, detail: repo })));
+  if (repo) void useProject(repo).catch(({ message }: Error) => message).then((problem) => void (problem && dialog.showMessageBox(window, { type: "info", message: problem, detail: repo })));
 }
 
 const types: Record<string, string> = { ".html": "text/html", ".css": "text/css", ".ts": "text/javascript", ".woff2": "font/woff2" };
@@ -317,6 +330,7 @@ else {
     });
     openWindow(givenFolder() ?? settings.recent[0]);
     await useShellPath();
+    lookInNewPlaces();
     await toolbox.look();
   });
   app.on("will-quit", () => toolbox?.close());

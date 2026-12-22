@@ -1,22 +1,28 @@
 import { h, type ComponentChild } from "preact";
 import type { ToolView } from "../view.ts";
 import { icon } from "./parts.ts";
-import { call, run, view } from "./state.ts";
+import { call, isAnyReady, run, view } from "./state.ts";
 
 // Which tools the agents can run on, and the one-time set-up.
 
-function toolRow({ id, name, state, detail, signingIn, left }: ToolView): ComponentChild {
+function toolRow({ id, name, state, detail, signingIn, left, installLine, installing }: ToolView): ComponentChild {
   const isUsed = state === "ready" && (view.desk?.tool ?? view.tools.find((tool) => tool.state === "ready")?.id) === id;
-  const about = signingIn ? "Finish signing in, in your browser." : { looking: "Looking for it.", ready: detail ? `Ready, ${detail}` : "Ready", "signed out": "Installed, not signed in", "not installed": "Not on this computer" }[state];
+  const missing = detail?.startsWith("That did not work") ? detail : "Not on this computer";
+  const about = signingIn ? "Finish signing in, in your browser." : installing ? `Installing: ${installing}` : { looking: "Looking for it.", ready: detail ? `Ready, ${detail}` : "Ready", "signed out": "Installed, not signed in", "not installed": missing }[state];
   return h("li", { class: `tool ${state.replaceAll(" ", "-")}`, key: id },
-    icon(signingIn || state === "looking" ? "working" : state === "ready" ? "finished" : state === "signed out" ? "needs you" : "stopped"),
+    icon(signingIn || installing || state === "looking" ? "working" : state === "ready" ? "finished" : state === "signed out" ? "needs you" : "stopped"),
     h("div", null, h("b", null, name), h("p", null, about), left && h("p", null, left.about), isUsed && h("p", null, "Teletraan I runs on this one.")),
     signingIn && [
       h("button", { class: "small", onClick: () => void call("openPage", "sign in", id) }, "Open the page again"),
       h("button", { class: "small", onClick: () => void call("cancelSignIn", id) }, "Cancel"),
     ],
     !signingIn && state === "signed out" && h("button", { class: "go", onClick: () => void call("signIn", id) }, "Sign in"),
-    !signingIn && state === "not installed" && h("button", { class: "small", onClick: () => void call("openPage", "get", id) }, "Get it"),
+    !installing && state === "not installed" && h("button", { class: "small", onClick: () => void call("openPage", "get", id) }, "Its website"),
+    !installing && installLine && h("details", { open: !isAnyReady() },
+      h("summary", { class: "small" }, "Install it"),
+      h("p", null, "This is the installer that its makers give out:"),
+      h("pre", null, installLine),
+      h("button", { class: "go", onClick: () => void call("install", id) }, "Run it")),
     !signingIn && state === "ready" && !isUsed && view.desk && h("button", { class: "small", onClick: () => void run("use", id) }, "Use this one"));
 }
 

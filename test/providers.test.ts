@@ -6,6 +6,7 @@ import { createServer, type AddressInfo } from "node:net";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { describe, test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
+import { askWhatIsLeft } from "../src/plan.ts";
 import { claude } from "../src/providers/claude.ts";
 import { codex } from "../src/providers/codex.ts";
 import type { AgentEvent, Answer, ApprovalRequest, Approver } from "../src/types.ts";
@@ -173,7 +174,7 @@ for (const { provider, fake, executable, configure, looseHome } of cases) {
       const { state, detail } = await provider.check({ ...env, ...ready, ANTHROPIC_API_KEY: "test-only" });
       assert.equal(state, "ready");
       assert.match(detail!, /api.?key/i);
-      assert.deepEqual(await provider.limits!({ ...env, ...ready, ANTHROPIC_API_KEY: "test-only" }), [], "an API key has no plan");
+      assert.equal(await askWhatIsLeft(provider, { ...env, ...ready, ANTHROPIC_API_KEY: "test-only" }), undefined, "an API key has no plan");
     });
 
     const harmless: [name: string, action: Action][] = [

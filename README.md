@@ -8,7 +8,7 @@ A control room for coding agents. Say what you want done, and Teletraan I plans 
 
 ## Start
 
-You need Git, [Node](https://nodejs.org) 22.18 or later, and [Claude Code](https://code.claude.com/docs/en/setup) or [Codex](https://learn.chatgpt.com/docs) (or both).
+You need [Git](https://git-scm.com), [Node](https://nodejs.org) 22.18 or later, and a subscription or API key for [Claude Code](https://code.claude.com/docs/en/setup) or [Codex](https://learn.chatgpt.com/docs) (or both).
 
 On macOS and Linux, type this in a terminal:
 
@@ -31,14 +31,18 @@ teletraan app
 
 `teletraan app` opens a window, and `teletraan` on its own stays in the terminal. The first time, the app also downloads [Electron](https://www.electronjs.org), about 120 MB.
 
-It shows which tools are ready. If one isn't signed in yet, press **Sign in**, or type `/login` in the terminal. That happens once, in the provider's own program, with your own subscription or API key. Teletraan I never sees or stores it.
+It leads you through what is still missing, one step at a time:
+
+- **No Claude Code or Codex yet?** It shows you the installer that their makers give out, and runs it when you say so.
+- **Not signed in yet?** That happens once, in the provider's own program, in your browser. Teletraan I never sees or stores it.
+- **A plain folder without Git?** It has Git keep the folder, with everything in it as the first version. Files that often hold keys, such as `.env`, stay out.
 
 One tool is enough. With both, Teletraan I can have one check what the other wrote, and carry on with the other when one reaches its usage limit.
 
 <details>
 <summary>What gets installed, and how to update or remove it</summary>
 
-The program goes into `~/.teletraan/program`, and a small file called `teletraan` goes on your `PATH`. To update, run the same line again.
+The program goes into `~/.teletraan/program`, and a small file called `teletraan` goes on your `PATH`. To update, type `teletraan update`.
 
 On Linux, agents need two more packages for their sandbox, `bubblewrap` and `socat`. Ubuntu 24.04 and later also need two rules that let bubblewrap and the app make a sandbox. The installer asks for your password to add these. You can read what it does in [linux-sandbox.sh](linux-sandbox.sh), and run that file by itself later.
 
@@ -126,7 +130,9 @@ Anything that starts with a slash is a command. The app has them too, under **Co
 | `/log [words]` | Searches everything that happened |
 | `/tools` | Which tools are installed, what each is signed in with, and how much is left of your plan |
 | `/use <tool>` | Runs Teletraan I and new agents on this tool. What it is working on goes along. |
+| `/install [tool]` | Gets a tool, with its maker's own installer |
 | `/login [tool]` | Signs in, in each tool's own program |
+| `/begin` | Gets a folder ready for agents, if Git doesn't keep it yet |
 
 You can also give a goal or a command straight away, such as `teletraan "Fix the failing tests"` or `teletraan log npm`.
 

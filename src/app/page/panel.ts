@@ -230,8 +230,8 @@ function fill(text: string): void {
 function welcome(): ComponentChild {
   const isReady = isAnyReady();
   return h("div", { class: "scroll welcome" },
-    h("h2", null, isReady ? "What do you want done?" : "First, sign in once"),
-    h("p", null, isReady ? "Say it in your own words. Teletraan I plans the work, runs the agents, checks what they did, and asks you before anything leaves their copies." : "Teletraan I runs on the coding tools you already have. Each one signs in with its own program, in your browser. Teletraan I never sees a password."),
+    h("h2", null, isReady ? "What do you want done?" : view.tools.some(({ state }) => state === "signed out") ? "First, sign in once" : "First, get a tool"),
+    h("p", null, isReady ? "Say it in your own words. Teletraan I plans the work, runs the agents, checks what they did, and asks you before anything leaves their copies." : "Teletraan I runs on the coding tools of your own subscriptions. Each one signs in with its own program, in your browser. Teletraan I never sees a password."),
     !isReady && toolList(),
     isReady && nextList("Or start with one of these"),
     isReady && h("div", { class: "examples" }, h("h3", null, "You could also write"), examples.map((text) => h("button", { onClick: () => fill(text) }, text))));

@@ -89,10 +89,12 @@ export interface Provider {
   name: string;
   /** Where the person gets the provider's own program. */
   website: string;
+  /** The maker's own installer, as one line for the shell of each system. */
+  installer?: { posix: string; windows: string };
   /** What to pass to that program to sign in. The sign-in itself never passes through Teletraan I. */
   signIn: string[];
   check(env?: NodeJS.ProcessEnv): Promise<Readiness>;
-  /** Asks the provider's program how much of the person's plan is used. That costs nothing. Empty when there is no plan with limits, or when it doesn't say. */
+  /** Asks the provider's program how much of the person's plan is used. That costs nothing. Fails or gives nothing when it doesn't say. */
   limits?(env?: NodeJS.ProcessEnv): Promise<Limit[]>;
   start(options: RunOptions): AgentRun;
 }
