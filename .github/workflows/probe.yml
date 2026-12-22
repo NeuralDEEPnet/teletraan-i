@@ -3,42 +3,13 @@ on: push
 permissions:
   contents: read
 jobs:
-  trial:
-    strategy: { fail-fast: false, matrix: { tool: [claude, codex] } }
-    runs-on: windows-11-arm
-    timeout-minutes: 14
-    steps:
-      - uses: actions/checkout@v4
-        with: { persist-credentials: false, fetch-depth: 0 }
-      - uses: actions/setup-node@v4
-        with: { node-version: 24 }
-      - run: npm ci && npx install-electron && npm install --global @anthropic-ai/claude-code@2.1.354
-        shell: bash
-      - run: ./probe/trial.ps1 ${{ matrix.tool }}
-        shell: powershell
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: "shots-${{ matrix.tool }}", path: shots }
-  why:
-    strategy: { fail-fast: false, matrix: { os: [windows-11-arm, windows-latest] } }
-    runs-on: ${{ matrix.os }}
+  mac:
+    runs-on: macos-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
-      - run: npm ci && npm install --global @anthropic-ai/claude-code@2.1.354
-        shell: bash
-      - run: Get-Content windows-sandbox.ps1 -Raw | Invoke-Expression
-        shell: powershell
-      - shell: bash
-        run: |
-          sed -i 's/  try {\r\?$/  const began = Date.now(); try {/; s/    return (await running).stdout;/    const said = (await running).stdout; (globalThis as any).onGit?.(args, Date.now() - began); return said;/' src/git.ts
-          node probe/speed.ts
-          git checkout src/git.ts
-      - shell: bash
-        run: |
-          sed -i 's/      const log: Entry\[\] = \[\];/      const log: Entry[] = []; const began = Date.now(); const watch = setInterval(() => console.log("STATE", Date.now() - began, agent.state, log.map((entry) => entry.type).join(" ")), 5000); t.after(() => (clearInterval(watch), console.log("LOG", JSON.stringify(log)))); setTimeout(() => console.log("PROCESSES", execFileSync("powershell", ["-NoProfile", "-Command", "Get-CimInstance Win32_Process | Where-Object { $_.Name -match (\x27codex|cmd|node|git|wxc\x27) } | ForEach-Object { [string]$_.ProcessId + \x27 \x27 + $_.ParentProcessId + \x27 \x27 + $_.CreationDate.ToString(\x27HH:mm:ss\x27) + \x27 \x27 + $_.CommandLine }"]).toString()), 25000).unref();/' test/folder.test.ts
-          grep -c PROCESSES test/folder.test.ts
-          HELD=yes node --test --test-reporter=spec --test-timeout=180000 --test-name-pattern "codex itself, which finds" test/folder.test.ts | cut -c1-9000
+      - run: npm ci
+      - run: bash probe/mac.sh

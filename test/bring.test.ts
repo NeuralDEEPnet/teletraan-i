@@ -75,8 +75,10 @@ describe("work that goes into a plain folder", { concurrency: 4, timeout: 170_00
   });
 
   test("a name that the system has for another place gets nothing in", { skip: !isWindows && "Only Windows gives short names" }, async (t) => {
-    const { folder, workspace } = await open(t, { "a.txt": "a\n", "a long name/b.txt": "b\n" });
+    const { folder, workspace } = await open(t, { "a.txt": "a\n" });
     putFiles(workspace.path, { "ALONGN~1/c.txt": "c\n" });
+    // The person has that place only now. In the copy, the name would lead there as well.
+    putFiles(folder, { "a long name/b.txt": "b\n" });
     const isShort = existsSync(join(folder, "ALONGN~1"));
     const said = await merge(folder, workspace).then(() => "", ({ message }) => message);
     // An administrator can have switched them off for a drive.
