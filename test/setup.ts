@@ -79,6 +79,8 @@ export function puppet() {
       let settle!: (outcome: Outcome) => void;
       const done = new Promise<Outcome>((resolve) => (settle = resolve));
       const finish = (outcome: Outcome = "completed", message?: string, usedUp?: UsedUp) => {
+        // As with the real ones, a run ends once, also if it is stopped in the moment in which it finishes.
+        if (abort.signal.aborted) return;
         abort.abort();
         options.onEvent({ type: "finished", outcome, message, usedUp });
         settle(outcome);

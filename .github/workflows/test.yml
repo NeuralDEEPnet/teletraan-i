@@ -131,8 +131,8 @@ jobs:
         shell: powershell
         run: |
           Get-Process electron -ErrorAction SilentlyContinue | Stop-Process -Force
-          New-Item things -ItemType Directory | Out-Null
-          subst V: "$PWD\things"
+          New-Item ..\things -ItemType Directory | Out-Null
+          subst V: (Resolve-Path ..\things)
           Set-Location V:\
           teletraan app
           for ($second = 0; -not ($titles -eq "V: - Teletraan I"); $second++) {
