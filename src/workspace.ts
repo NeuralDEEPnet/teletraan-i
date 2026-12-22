@@ -36,9 +36,12 @@ export async function placeForPackages(workspace: Workspace, gate?: Gate): Promi
   return { folder, notes, gate: { port: gate.port, certificates, yarn } };
 }
 
+/** A copy lies deeper than its project. On Windows, Git takes no path of more than 260 letters unless it is told to. */
+const longPaths = process.platform === "win32" ? ["-c", "core.longpaths=true"] : [];
+
 export async function git(args: string[], env?: NodeJS.ProcessEnv, triesLeft = 5): Promise<string> {
   try {
-    const { stdout } = await promisify(execFile)(gitProgram(), args, { maxBuffer: 256 * 1024 * 1024, env: { ...process.env, ...env }, windowsHide: true });
+    const { stdout } = await promisify(execFile)(gitProgram(), [...longPaths, ...args], { maxBuffer: 256 * 1024 * 1024, env: { ...process.env, ...env }, windowsHide: true });
     return stdout;
   } catch (error) {
     const message = (error as { stderr?: string }).stderr?.trim() || String(error);
