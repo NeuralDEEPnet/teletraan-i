@@ -1,13 +1,12 @@
 import { parseArgs, stripVTControlCharacters } from "node:util";
 import type { Autopilot } from "./autopilot.ts";
 import { aboutBuild, github, namesOf, outcomeOf, type BuildWatch } from "./builds.ts";
-import { isCutOff, type Agent, type ControlRoom, type Entry, type Pending } from "./core.ts";
+import { isCutOff, type Agent, type Asked, type ControlRoom, type Entry, type Pending, type Tool } from "./core.ts";
 import { lastEntries } from "./log.ts";
 import { askWhatIsLeft } from "./plan.ts";
 import { nextSteps, type Lead, type Situation, type Step } from "./next.ts";
 import { removeRecord, type EarlierRoom } from "./records.ts";
 import { nameOf, push, pushCommand, PushProblem, targetOf, unsentOf, type Target } from "./remote.ts";
-import { asksFirst } from "./room.ts";
 import type { Answer } from "./types.ts";
 import { adviceOn, beginProject, branchOf, changedFiles, changesTo, changeSummary, headOf, holdsHome, keepChanges, mergeBranch, problemWith, removeWorkspace, standing, type Workspace } from "./workspace.ts";
 
@@ -58,7 +57,7 @@ const short = (text: string, length = 100) => {
 };
 
 /** A request in full. Nothing is shortened, because the person decides on what they see here. */
-function describeRequest(name: string, { number, request, risks, isRepeat }: Pick<Pending, "number" | "request" | "risks"> & { isRepeat?: boolean }): string {
+function describeRequest(name: string, { number, request, risks, isRepeat, asksFirst }: Asked): string {
   return [
     `#${number} ${name} asks for ${request.action === "command" ? `a command${asksFirst ? "" : " outside its limits"}` : `a ${clean(request.action)}`}`,
     quote(request.detail),
@@ -69,11 +68,19 @@ function describeRequest(name: string, { number, request, risks, isRepeat }: Pic
 }
 
 /** A request that is open now, and how to answer it. */
-export const needsYou = (pending: Pick<Pending, "number" | "request" | "risks">, name: string) =>
+export const needsYou = (pending: Asked, name: string) =>
   `${describeRequest(name, pending)}\n  /approve ${pending.number}   or   /refuse ${pending.number} <why>`;
 
+/** Which tools ask before every command here, and what the person can do about that. Nothing if none does. */
+export function aboutAsking(tools: { name: string; asksFirst?: boolean }[]): string | undefined {
+  const those = (asks: boolean) => list(tools.filter(({ asksFirst }) => asksFirst === asks).map(({ name }) => name));
+  if (!those(true)) return undefined;
+  const others = those(false) ? `Agents on ${those(false)} have one, and work on their own. Inside WSL, all of them do.` : "Inside WSL, they work on their own.";
+  return `On Windows, agents on ${those(true)} ask you before every command, because they have no sandbox there. ${others}`;
+}
+
 /** One tool, and what to do when it can't be used yet. */
-export function describeTool({ provider: { id, website, installer }, readiness: { state, detail } }: Awaited<ReturnType<ControlRoom["tools"]>>[number]): string {
+export function describeTool({ provider: { id, website, installer }, readiness: { state, detail } }: Tool): string {
   const about = {
     "ready": `ready${detail ? ` (${clean(detail)})` : ""}`,
     "signed out": `not signed in. To sign in, type: /login ${id}`,
@@ -272,11 +279,12 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
     help: () => help,
     next: async () => describeSteps(await next()) || "Nothing. Teletraan is working on it.",
     async tools() {
-      const rows = (await room.tools()).map(async (tool) => {
+      const tools = await room.tools();
+      const rows = tools.map(async (tool) => {
         const left = tool.readiness.state === "ready" ? await askWhatIsLeft(tool.provider) : undefined;
         return [describeTool(tool), ...(left ? [`${" ".repeat(8)}${clean(left.about)}`] : [])].join("\n");
       });
-      return (await Promise.all(rows)).join("\n");
+      return [...(await Promise.all(rows)), aboutAsking(tools.map(({ provider: { name }, asksFirst }) => ({ name, asksFirst })))].filter(Boolean).join("\n");
     },
     login: () => "Signing in needs a terminal of its own. Open teletraan first, then type: /login",
     install: () => "Installing a tool needs a terminal of its own. Open teletraan first, then type: /install",

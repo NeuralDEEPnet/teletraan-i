@@ -97,12 +97,12 @@ describe("an agent's copy", { concurrency: 4, timeout: 60_000 }, () => {
 
   test("its packages have a place of their own, which goes when it goes", async (t) => {
     const { workspace } = await open(t, { "a.txt": "a\n" });
-    const packages = await placeForPackages(workspace, { port: 1, authorities: "trust me" });
-    putFiles(packages.folder, { "npm/oil.tgz": "oil" });
-    assert.equal(readFileSync(packages.certificates, "utf8"), "trust me");
+    const { folder, gate } = await placeForPackages(workspace, { port: 1, authorities: "trust me" });
+    putFiles(folder, { "npm/oil.tgz": "oil" });
+    assert.equal(readFileSync(gate!.certificates, "utf8"), "trust me");
     assert.deepEqual(await changedFiles(workspace), [], "they are not a change");
     await removeWorkspace(workspace, false);
-    for (const place of [workspace.path, packages.folder, packages.certificates]) assert.ok(!existsSync(place), place);
+    for (const place of [workspace.path, folder, gate!.certificates]) assert.ok(!existsSync(place), place);
   });
 
   test("a merge brings its branch into the person's, next to what they did meanwhile", async (t) => {

@@ -72,9 +72,9 @@ export function openDesk(repo: string, tools: () => Situation["tools"], { onEntr
   let next: DeskView["next"] = [];
 
   const viewOf = (agent: Agent): AgentView => {
-    const { id, name, provider, task, coordinates, onTeam, message, workspace } = cleaned(agent);
+    const { id, name, provider, task, coordinates, onTeam, asksFirst, message, workspace } = cleaned(agent);
     const about = changes.get(id) ?? { changes: "none", files: 0 };
-    return { id, name, provider, task, coordinates, onTeam, message, standing: room.standing(agent), branch: workspace?.branch, ...about };
+    return { id, name, provider, task, coordinates, onTeam, asksFirst, message, standing: room.standing(agent), branch: workspace?.branch, ...about };
   };
 
   const viewOfBuilds = (): DeskView["builds"] => {
@@ -137,7 +137,7 @@ export function openDesk(repo: string, tools: () => Situation["tools"], { onEntr
     view: () => ({
       project: { name: basename(repo), path: repo },
       agents: room.agents.toSorted((a, b) => Number(b.coordinates) - Number(a.coordinates)).map(viewOf),
-      requests: room.pending.map(({ number, risks, isRepeat, agent, request }) => ({ number, risks, isRepeat, agent: agent.id, until: autopilot.patience(number), ...cleaned(request) })),
+      requests: room.pending.map(({ number, risks, isRepeat, asksFirst, agent, request }) => ({ number, risks, isRepeat, asksFirst, agent: agent.id, until: autopilot.patience(number), ...cleaned(request) })),
       everyTime: cleaned([...room.everyTime]),
       clashes,
       next,

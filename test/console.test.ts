@@ -171,6 +171,22 @@ describe("console", { concurrency: 4, timeout: 60_000 }, () => {
     await until(() => runs.length === 3);
   });
 
+  test("where a tool has no sandbox, both the person and the agent know that every command asks", async (t) => {
+    const { type, runs } = open(t, [{ id: "bare", name: "Bare", asksFirst: async () => true }]);
+    assert.match(await type("/tools"), /\nOn Windows, agents on Bare ask you before every command, because they have no sandbox there\. Agents on Puppet have one, /);
+    await type("/launch --tool bare Fix it");
+    await until(() => runs.length === 1);
+    await type("/launch Fix it");
+    await until(() => runs.length === 2);
+    const [bare, held] = runs;
+    assert.match(bare!.options.instructions!, /Every command needs the person's approval here/);
+    assert.doesNotMatch(held!.options.instructions!, /Every command needs/);
+    assert.deepEqual([bare!.options.packages, typeof held!.options.packages], [undefined, "object"]);
+    void bare!.ask("npm test");
+    void held!.ask("npm publish");
+    assert.match(await type("/status"), /asks for a command\n {2}\| npm test\n[^]*asks for a command outside its limits\n {2}\| npm publish\n/);
+  });
+
   test("it always says what comes next, and the ideas come from the coordinator", async (t) => {
     const { type, desk, list, room, runs } = open(t, [{ id: "second", name: "Second" }]);
     assert.deepEqual(await list(), ["Look around, and suggest what to do"]);
@@ -301,7 +317,7 @@ describe("console", { concurrency: 4, timeout: 60_000 }, () => {
     assert.deepEqual(screen.filter(Boolean).map((line) => line.split("\n")[line.startsWith("\n") ? 1 : 0]), [
       "Teletraan is on it, with puppet.",
       "Teletraan starts Heron (puppet): Write the page",
-      `#1 Heron asks for a command${process.platform === "win32" ? "" : " outside its limits"}`,
+      "#1 Heron asks for a command outside its limits",
       "Heron's request was approved: npm install",
       "Teletraan waits for Heron.",
       "Teletraan waits for Heron.",

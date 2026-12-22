@@ -93,6 +93,9 @@ export const claude: Provider = {
     }
   },
 
+  // Its sandbox needs macOS or Linux.
+  asksFirst: async () => process.platform === "win32",
+
   async limits(from): Promise<Limit[]> {
     const env = ownEnv(from);
     const abort = new AbortController();
@@ -126,10 +129,10 @@ export const claude: Provider = {
 
   start(options: RunOptions): AgentRun {
     const env = ownEnv(options.env);
-    const { packages } = options;
+    const { packages, packages: { gate } = {} } = options;
     // The copy may be inside the home folder, and so may the repo it came from.
     const closed = [homeOf(env), ...otherDisks];
-    const opened = [options.cwd, ...options.readOnly, ...toolFolders(env), ...(packages ? [packages.folder, packages.certificates, packages.yarn] : [])];
+    const opened = [options.cwd, ...options.readOnly, ...toolFolders(env), ...(packages ? [packages.folder] : []), ...(gate ? [gate.certificates, gate.yarn] : [])];
     /** Whether commands can read this without asking. If so, its own tools for reading need not ask either. */
     const isOpen = (place: string) => {
       const isIn = (folders: string[]) => folders.map((folder) => realTarget(folder)).some((folder) => folder === place || isInside(folder, place));
@@ -160,7 +163,7 @@ export const claude: Provider = {
         abortController: abort,
         pathToClaudeCodeExecutable: options.executable ?? findExecutable("claude", pathOf(env)),
         // Without background work, the first result means that the agent and its subagents are finished.
-        env: { ...env, ...(packages && { ...storesIn(packages.folder, env), ...trust(packages.certificates) }), CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" },
+        env: { ...env, ...(packages && storesIn(packages.folder, env)), ...(gate && trust(gate.certificates)), CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" },
         spawnClaudeCodeProcess: ({ command, args, cwd, env, signal }) => {
           const started = launch(command, args, cwd ?? options.cwd, env);
           signal.addEventListener("abort", () => killTree(started), { once: true });
@@ -188,7 +191,7 @@ export const claude: Provider = {
               allowWrite: packages && [packages.folder, ...pnpmLocks()],
               denyWrite: options.readOnly,
             },
-            network: packages && { httpProxyPort: packages.port, socksProxyPort: packages.port },
+            network: gate && { httpProxyPort: gate.port, socksProxyPort: gate.port },
             credentials: { envVars: secretNames(env).map((name) => ({ name, mode: "deny" as const })) },
           },
         },

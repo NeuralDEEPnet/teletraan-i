@@ -84,7 +84,7 @@ describe("control room", { concurrency: 4, timeout: 60_000 }, () => {
     const [one, two] = [await running("one"), await running("two")];
     const everyTime = { allow: true, as: "every time" } as const;
     const first = one.ask("npm start");
-    assert.deepEqual([room.pending[0]!.canRepeat, room.pending[0]!.isRepeat], [true, false]);
+    assert.deepEqual([room.pending[0]!.canRepeat, room.pending[0]!.isRepeat], [true, undefined]);
     room.answer(1, yes);
     assert.deepEqual(await first, yes);
 
@@ -104,11 +104,11 @@ describe("control room", { concurrency: 4, timeout: 60_000 }, () => {
     room.answer(room.pending[3]!.number, everyTime, true);
     assert.deepEqual(await push, yes);
     void two.ask("git push");
-    assert.equal(room.pending[3]!.isRepeat, false, "what goes public needs a look every time");
+    assert.ok(!room.pending[3]!.isRepeat, "what goes public needs a look every time");
 
     room.askAgain();
     void two.ask("npm start");
-    assert.deepEqual([room.everyTime, room.pending[4]!.isRepeat], [[], false]);
+    assert.deepEqual([room.everyTime, room.pending[4]!.isRepeat], [[], undefined]);
   });
 
   test("with nobody there, every request is refused", async (t) => {

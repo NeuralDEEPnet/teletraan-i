@@ -59,12 +59,16 @@ export function showPath(path: string): string {
   return real === path ? path : `${path}\nleads to: ${real}`;
 }
 
+/** Go keeps what it needs next to the folder of its program. Elsewhere, that can be a folder of the person's own. */
+const goAround = (folder: string): string[] =>
+  existsSync(join(folder, process.platform === "win32" ? "go.exe" : "go")) && existsSync(join(folder, "../src/runtime")) ? [join(folder, "..")] : [];
+
 /** Where development tools live: the folders on the PATH, the libraries next to them, and the usual places in the home folder. */
 export function toolFolders(env: NodeJS.ProcessEnv): string[] {
   const home = homeOf(env);
   // On Windows Subsystem for Linux, /mnt/c holds the Windows programs, which can't be used from inside a sandbox.
   const onPath = (pathOf(env) ?? "").split(delimiter).filter((path) => isAbsolute(path) && !/^\/mnt\/[a-z]\//.test(path));
-  const paths = [...onPath.flatMap((path) => [path, join(path, "../lib"), join(path, "../libexec")]), ...known.map((path) => join(home, path))];
+  const paths = [...onPath.flatMap((path) => [path, join(path, "../lib"), join(path, "../libexec"), ...goAround(path)]), ...known.map((path) => join(home, path))];
   // Never the home folder itself, or a folder that holds it.
   return [...new Set(paths.map((path) => resolve(path)))].filter((path) => path !== home && !isInside(path, home) && existsSync(path));
 }

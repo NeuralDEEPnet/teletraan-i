@@ -12,7 +12,7 @@ export interface ToolsView {
   tools: ToolView[];
   /** What the person still has to type in a terminal before agents can make their sandbox. */
   missingStep?: string;
-  /** Set where agents ask before every command, and says why. */
+  /** Set where some agents ask before every command, and says why. */
   aboutAsking?: string;
   /** Set while the person signs in to GitHub. They type the code on GitHub's page. */
   gitHubSignIn?: { code?: string };
@@ -24,6 +24,8 @@ export interface ToolView {
   state: Readiness["state"] | "looking";
   /** What kind of account it uses, or what went wrong. */
   detail?: string;
+  /** Whether its agents ask before every command here. */
+  asksFirst?: boolean;
   /** What its maker's installer is, as a line for a terminal, if it is not on this computer. */
   installLine?: string;
   /** The last thing that the installer said, while it runs. */
@@ -72,7 +74,7 @@ export interface UnsentView extends Unsent {
   project?: string;
 }
 
-export interface AgentView extends Pick<Agent, "id" | "name" | "provider" | "task" | "coordinates" | "onTeam" | "message"> {
+export interface AgentView extends Pick<Agent, "id" | "name" | "provider" | "task" | "coordinates" | "onTeam" | "asksFirst" | "message"> {
   standing: Standing;
   /** Where its changes are now. Always "none" for the coordinator's agents, because it takes over what they did. */
   changes: "none" | "to look over" | "kept" | "merged";
@@ -81,7 +83,7 @@ export interface AgentView extends Pick<Agent, "id" | "name" | "provider" | "tas
   branch?: string;
 }
 
-export interface RequestView extends ApprovalRequest, Pick<Pending, "number" | "risks" | "isRepeat"> {
+export interface RequestView extends ApprovalRequest, Pick<Pending, "number" | "risks" | "isRepeat" | "asksFirst"> {
   /** The id of the agent that asks. */
   agent: string;
   /** When autopilot refuses it, in milliseconds. */

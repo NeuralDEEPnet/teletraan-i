@@ -1,9 +1,10 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { homedir } from "node:os";
 import { github } from "../builds.ts";
-import { clean } from "../console.ts";
+import { aboutAsking, clean } from "../console.ts";
+import { lookAt } from "../core.ts";
 import { askWhatIsLeft } from "../plan.ts";
-import { aboutAsking, asksFirst, canMakeSandbox, providers, sandboxStep } from "../room.ts";
+import { canMakeSandbox, providers, sandboxStep } from "../room.ts";
 import { commandFor, installWith } from "../which.ts";
 import type { ToolCalls, ToolsView, ToolView } from "./view.ts";
 
@@ -32,11 +33,10 @@ export function openToolbox(onChange: () => void): Toolbox {
   const toolOf = (id: string) => tools.find((tool) => tool.id === id);
 
   async function look(): Promise<void> {
-    tools = await Promise.all(providers.map(async (provider) => {
-      const { state, detail } = await provider.check();
-      const installLine = state === "not installed" && provider.installer ? installWith(provider.installer).line : undefined;
-      return { id: provider.id, name: provider.name, state, installLine, detail: detail && clean(detail), left: state === "ready" ? toolOf(provider.id)?.left : undefined };
-    }));
+    tools = (await lookAt(providers)).map(({ provider: { id, name, installer }, readiness: { state, detail }, asksFirst }) => {
+      const installLine = state === "not installed" && installer ? installWith(installer).line : undefined;
+      return { id, name, state, asksFirst, installLine, detail: detail && clean(detail), left: state === "ready" ? toolOf(id)?.left : undefined };
+    });
     missingStep = (await canMakeSandbox()) ? undefined : sandboxStep;
     onChange();
     void measure();
@@ -110,7 +110,7 @@ export function openToolbox(onChange: () => void): Toolbox {
   }
 
   return {
-    view: () => ({ tools: tools.map((tool) => ({ ...tool, signingIn: signIns.has(tool.id), installing: installs.get(tool.id) })), missingStep, aboutAsking: asksFirst ? aboutAsking : undefined, gitHubSignIn: signIns.has(github.id) ? { code: signIns.get(github.id)!.code } : undefined }),
+    view: () => ({ tools: tools.map((tool) => ({ ...tool, signingIn: signIns.has(tool.id), installing: installs.get(tool.id) })), missingStep, aboutAsking: aboutAsking(tools), gitHubSignIn: signIns.has(github.id) ? { code: signIns.get(github.id)!.code } : undefined }),
     calls: {
       signIn,
       install,

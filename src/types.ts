@@ -44,16 +44,22 @@ export interface HostTool {
   run(input: any): Promise<string>;
 }
 
-/** What lets sandboxed commands download packages, and nothing else. */
+/** How sandboxed commands get packages. */
 export interface Packages {
-  /** Where they may keep what they download. Next to the copy, so that it doesn't count as a change. */
+  /** Where they may keep what they download, and what tools build for the next time. Next to the copy, so that it doesn't count as a change. */
   folder: string;
-  /** The gate that they come through. A proxy on this computer. */
-  port: number;
-  /** A file with the certificate authorities that they should trust. */
-  certificates: string;
-  /** Settings for newer versions of Yarn, which don't look for a proxy where all others do. It finds them by itself. */
-  yarn: string;
+  /**
+   * What lets them download packages, and nothing else. Not on Windows. Its sandbox can't open a way to the gate
+   * without opening everything else on this computer that listens.
+   */
+  gate?: {
+    /** A proxy on this computer. */
+    port: number;
+    /** A file with the certificate authorities that they should trust. */
+    certificates: string;
+    /** Settings for newer versions of Yarn, which don't look for a proxy where all others do. It finds them by itself. */
+    yarn: string;
+  };
 }
 
 export interface RunOptions {
@@ -67,7 +73,7 @@ export interface RunOptions {
   /** Paths outside the copy that its commands may read, but never change. */
   readOnly: string[];
   tools?: HostTool[];
-  /** Not on Windows. Commands ask first there, and then run without a sandbox. */
+  /** Not where commands ask first, because they then run without a sandbox. */
   packages?: Packages;
   approve: Approver;
   onEvent: (event: AgentEvent) => void;
@@ -111,6 +117,8 @@ export interface Provider {
   /** What to pass to that program to sign in. The sign-in itself never passes through Teletraan I. */
   signIn: string[];
   check(env?: NodeJS.ProcessEnv): Promise<Readiness>;
+  /** Whether each command asks first, because the tool can't hold commands in a sandbox on this computer. If it doesn't say, it can. */
+  asksFirst?(env?: NodeJS.ProcessEnv): Promise<boolean>;
   /** Asks the provider's program how much of the person's plan is used. That costs nothing. Fails or gives nothing when it doesn't say. */
   limits?(env?: NodeJS.ProcessEnv): Promise<Limit[]>;
   start(options: RunOptions): AgentRun;

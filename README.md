@@ -180,7 +180,7 @@ On macOS and Linux, agents download public packages by themselves. That works fo
 ### Limits to know about
 
 - The walls around an agent are the sandboxes of Claude Code and Codex. They stop mistakes and most attacks, but their makers don't promise that they stop everything.
-- On Windows, neither tool can keep a command inside these limits, so agents ask before every command there, and autopilot gets little done without you. In [WSL](https://learn.microsoft.com/windows/wsl/) they work as on Linux.
+- On Windows, Claude Code has no sandbox. So its agents ask before every command there, and autopilot gets little done without you. Codex has one on an up-to-date Windows 11, where its agents work on their own and only ask for the network and what is outside their copies. In [WSL](https://learn.microsoft.com/windows/wsl/), all agents work as on Linux.
 - What an agent reads goes to its provider's model, as in the provider's own app.
 - A package can hold harmful code. In an agent's copy the sandbox holds it, but not once you install it yourself. When a job changes your packages, what GitHub runs, or a Git hook, `/changes` and the app tell you where to look before you merge.
 - Treat an agent's copy like a download: look at its changes before you run them or open the folder in an editor.
