@@ -19,6 +19,7 @@ const inside = (name: string) => page.screenshot({ path: `shots/${name}.png` });
 const size = () => app.evaluate(({ BrowserWindow, screen }) => { const w = BrowserWindow.getAllWindows()[0]!; const d = screen.getPrimaryDisplay(); return JSON.stringify({ window: w.getBounds(), zoom: w.webContents.getZoomFactor(), work: d.workArea, scale: d.scaleFactor }); });
 const end = async (code: number) => { console.log(at(), "end", code); await Promise.race([app.evaluate(({ app }) => app.exit()).catch(() => {}), sleep(3000)]); a.close(); o.close(); process.exit(code); }; setTimeout(() => { console.log("!! out of time"); desktop("9-late"); void end(1); }, 150_000).unref();
 await page.locator(".tool.ready, .logins, #message").first().waitFor({ timeout: 40_000 }); await sleep(2500); console.log(at(), await size()); desktop("1-start");
+if (process.env.TOOL) { await page.evaluate((tool) => (globalThis as any).teletraan.call("run", "use", tool), process.env.TOOL).catch((e) => console.log("use", String(e).slice(0, 200))); await sleep(1500); desktop("1b-chosen"); console.log((await words("body")).replace(/\s+/g, " ").slice(0, 900)); }
 await page.fill("#message", goal); await page.keyboard.press("Enter"); console.log(at(), "goal sent"); const asked: string[] = []; let pictured = false;
 for (;;) {
   await sleep(250); const ask = await words(".ask"); const all = await words("body");

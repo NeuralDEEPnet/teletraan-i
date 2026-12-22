@@ -3,7 +3,17 @@ on: push
 permissions:
   contents: read
 jobs:
-  boxed:
+  tools:
+    runs-on: windows-11-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: node probe/boxed2.ts
+  atwork:
     runs-on: windows-11-arm
     timeout-minutes: 12
     steps:
@@ -11,9 +21,23 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - run: npm ci
-        shell: bash
-      - shell: bash
+      - run: git archive --format=tar.gz --prefix=teletraan-i/ --output=program.tar.gz HEAD
+      - shell: powershell
         run: |
-          which go cargo python dotnet || true
-          timeout 480 node probe/boxed.ts "go build" cargo "git bash"
+          $env:TELETRAAN_FROM = "program.tar.gz"
+          Get-Content install.ps1 -Raw | Invoke-Expression
+      - run: npm install --global "@anthropic-ai/claude-code@2.1.354"; npm ci
+      - run: node probe/atwork.ts
+        env: { TOOL: codex }
+      - if: always()
+        shell: powershell
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          Get-ChildItem shots -Filter *.png | ForEach-Object {
+            $p = [System.Drawing.Image]::FromFile($_.FullName); $c = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object MimeType -eq "image/jpeg"
+            $o = New-Object System.Drawing.Imaging.EncoderParameters 1; $o.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality, [long]62)
+            $p.Save(($_.FullName -replace "png$", "jpg"), $c, $o)
+          }
+      - if: always()
+        shell: bash
+        run: ls -la shots; bash probe/show.sh shots/*.jpg
