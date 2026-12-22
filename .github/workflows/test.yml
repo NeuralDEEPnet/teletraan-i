@@ -7,7 +7,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tool: [claude]
+        tool: [codex]
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
@@ -20,4 +20,4 @@ jobs:
       - run: npm ci
       - run: npm install --global @anthropic-ai/claude-code@2.1.354 pnpm bun corepack && brew install uv go 2>&1 | tail -2
       - run: "sw_vers; which go cargo ruby gem bundle uv pnpm yarn bun python3 curl; go version; ruby --version; true"
-      - run: node probe/tools.ts ${{ matrix.tool }}
+      - run: node probe/tools.ts ${{ matrix.tool }} npm npx pnpm yarn yarn4 bun corepack pip piplegacy uv uv2 curl cargo go gem bundle electron prebuilt next tmp
