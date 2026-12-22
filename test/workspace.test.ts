@@ -131,6 +131,23 @@ describe("an agent's copy", { concurrency: 4, timeout: 60_000 }, () => {
     assert.equal(git(repo, "status", "--porcelain"), "M b.txt", "what they did not commit is still there");
   });
 
+  test("a file with the longest name that Windows takes in a project also fits in a copy", async (t) => {
+    const { repo, worktrees } = setup(t);
+    const folder = "a-long-name-".repeat(8);
+    const file = `${folder}/${"x".repeat(255 - join(repo, folder).length)}.md`;
+    putFiles(repo, { [file]: "old\n" });
+    commitAll(repo);
+    const workspace = await createWorkspace(repo, "heron-1", worktrees);
+    assert.ok(join(workspace.path, file).length > 260);
+    putFiles(workspace.path, { [file]: "new\n" });
+    assert.deepEqual(await changedFiles(workspace), [file]);
+    await keepChanges(workspace, "Improve things");
+    await mergeBranch(repo, workspace);
+    assert.equal(readFileSync(join(repo, file), "utf8").trim(), "new");
+    await removeWorkspace(workspace, false);
+    assert.ok(!existsSync(workspace.path));
+  });
+
   test("a merge that doesn't fit changes nothing", async (t) => {
     const { repo, workspace } = await open(t, { "a.txt": "old\n" });
     putFiles(workspace.path, { "a.txt": "new\n" });

@@ -233,6 +233,13 @@ for (const { provider, fake, executable, configure, looseHome } of cases) {
       assert.ok(existsSync(inCopy("said.txt")), story());
     });
 
+    if (isWindows) check("npm starts where Windows runs no scripts", async (t) => {
+      const env = { PSExecutionPolicyPreference: "Restricted" };
+      const { run, inCopy, story } = await begin(t, { run: "npm --version > version.txt" }, { env, answer: contained ? no : yes });
+      assert.equal(await run.done, "completed", story());
+      assert.match(readFileSync(inCopy("version.txt"), "utf8").replaceAll("\0", ""), /\d+\.\d+/, story());
+    });
+
     check("a plan that is used up is told apart from other failures, with the time when there is more", async (t) => {
       // Only a plan has such a limit, and not an API key.
       const env = provider === claude ? { ANTHROPIC_API_KEY: undefined, CLAUDE_CODE_OAUTH_TOKEN: "test-only" } : {};
