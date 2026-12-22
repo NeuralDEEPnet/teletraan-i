@@ -1,0 +1,4 @@
+node_modules/
+.teletraan/
+*.log
+.env*
