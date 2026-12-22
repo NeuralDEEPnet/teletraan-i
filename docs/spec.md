@@ -34,9 +34,11 @@ The tests drive the real app, Claude Code 2.1.354 and Codex 0.179.0 against scri
 
 - **Core** (`src/core.ts`): agents, the approval queue, limits. It knows nothing about screens or providers.
 - **Coordinator** (`src/coordinator.ts`, `src/briefing.ts`): the tools and instructions that make one of the agents the coordinator.
-- **Providers** (`src/providers`): one plug-in per tool. Each one starts a run, reports events, asks for approval and stops. Each is under 250 lines.
+- **Providers** (`src/providers`): one plug-in per tool. Each one starts a run, reports events, asks for approval and stops.
 - **Copies** (`src/workspace.ts`): one Git worktree and branch per agent.
 - **Gate** (`src/gate.ts`): lets sandboxed commands download packages, and nothing else.
+- **Reach** (`src/reach.ts`): which folders and settings of the person's computer agents get to see.
+- **Containers** (`src/container.ts`, `src/tunnel.ts`): the sandbox for Claude Code's commands on Windows, and their way to the gate.
 - **Log** (`src/log.ts`): one JSON line per event.
 - **Records** (`src/records.ts`): one file per agent next to its copy, so that a later run can carry on with it.
 - **Builds** (`src/builds.ts`): what GitHub runs for the person's branch, and why something failed.

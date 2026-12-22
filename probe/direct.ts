@@ -1,0 +1,16 @@
+// Runs small things in containers directly, and says what Microsoft's program answers. For a person without admin rights.
+import { spawnSync } from "node:child_process"; import { mkdirSync, mkdtempSync, writeFileSync, realpathSync } from "node:fs"; import { homedir } from "node:os"; import { dirname, join } from "node:path";
+import { contain, containerProgram } from "../src/container.ts"; import { toolFolders, systemFolders, agentEnv, commandEnv } from "../src/reach.ts";
+const base = mkdtempSync(join(homedir(), "direct-")); const cwd = join(base, "copy"); mkdirSync(cwd); const node = dirname(realpathSync(process.execPath));
+const go = (what: string, command: string, more: { read?: string[]; write?: string[]; env?: string[]; ui?: object; top?: object } = {}) => {
+  const file = join(base, "c.json"); writeFileSync(file, JSON.stringify({ version: "1.0.0", containment: "processcontainer", process: { commandLine: command, cwd, ...(more.env && { env: more.env }) }, filesystem: { readonlyPaths: more.read ?? [], readwritePaths: more.write ?? [cwd] }, network: { egress: { default: "deny" }, ingress: { default: "deny", hostLoopback: "deny" } }, ui: { disable: false, clipboard: "none", injection: false }, processContainer: { ui: { isolation: "container", desktopSystemControl: false, ime: false } }, ...more.top }));
+  const t = Date.now(); const r = spawnSync(containerProgram, [file], { encoding: "utf8", timeout: 20000 }); console.log(`== ${what}: ${r.status ?? r.signal}, ${Date.now() - t} ms\n   ${(r.stdout + r.stderr).trim().replaceAll("\n", "\n   ").slice(0, 700)}`);
+};
+const env = Object.entries(process.env).map(([n, v]) => `${n}=${v}`);
+go("cmd alone", "cmd.exe /c echo hi"); go("cmd, nothing to write", "cmd.exe /c echo hi", { write: [] }); go("cmd with our env", "cmd.exe /c echo hi", { env });
+go("whoami", "whoami.exe /all"); go("node", `"${join(node, "node.exe")}" -p 1+1`, { read: [node], env }); go("powershell", "powershell.exe -NoProfile -Command 1+1", { env });
+const tools = toolFolders(process.env); console.log(tools.length, "tool folders");
+for (const folder of tools) { const r = spawnSync(containerProgram, [(writeFileSync(join(base, "d.json"), JSON.stringify({ version: "1.0.0", containment: "processcontainer", process: { commandLine: "cmd.exe /c echo hi", cwd, env }, filesystem: { readonlyPaths: [folder], readwritePaths: [cwd] }, network: { egress: { default: "deny" }, ingress: { default: "deny", hostLoopback: "deny" } }, ui: { disable: false, clipboard: "none", injection: false }, processContainer: { ui: { isolation: "container", desktopSystemControl: false, ime: false } } })), join(base, "d.json"))], { encoding: "utf8", timeout: 20000 }); if (!/^hi/.test(r.stdout)) console.log("fails with", folder, r.status, (r.stdout + r.stderr).trim().slice(0, 300)); }
+go("all tool folders", "cmd.exe /c echo hi", { read: tools, env });
+const line = await contain("Write-Output hello; node -p 2+2", { cwd, read: [...tools, ...systemFolders(process.env)], write: [cwd], env: commandEnv(agentEnv(process.env, /^$/)), notes: join(base, "notes"), gate: 9 });
+const r = spawnSync("powershell", ["-NoProfile", "-Command", line], { encoding: "utf8", timeout: 40000 }); console.log("== ours:", r.status, (r.stdout + r.stderr).trim().slice(0, 1500));

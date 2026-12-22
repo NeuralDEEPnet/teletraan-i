@@ -5,5 +5,5 @@ New-Item $env:TEMP -ItemType Directory -Force | Out-Null
 whoami; whoami /groups | findstr Label; whoami /priv | findstr Se
 cmd /c mklink /D "$env:TEMP\link" C:\work
 powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Content C:\work\windows-sandbox.ps1 -Raw | Invoke-Expression"
-& "$h\.teletraan\containers\1.3.0\wxc-exec.exe" --probe
+node C:\work\probe\direct.ts
 node C:\work\probe\stores.ts @args

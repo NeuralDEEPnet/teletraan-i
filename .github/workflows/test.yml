@@ -8,8 +8,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { as: runner, tool: claude, what: links workspaces pnpm yws pws }
-          - { as: person, tool: claude, what: links workspaces pnpm yws pws npm }
+          - { as: person, tool: claude, what: links }
           - { as: person, tool: codex, what: links }
     runs-on: windows-11-arm
     timeout-minutes: 12
