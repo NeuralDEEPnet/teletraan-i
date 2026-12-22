@@ -4,16 +4,16 @@ permissions:
   contents: read
 jobs:
   win11:
-    strategy: { fail-fast: false, matrix: { what: [links.ts symlink, links.ts junction] } }
+    strategy: { fail-fast: false, matrix: { what: [npm pnpm yarn1 yarn4 bun curl fetch, pip uv cargo go, ruby net] } }
     runs-on: windows-11-arm
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - run: npm ci && npm install --global @anthropic-ai/claude-code@2.1.354
+      - run: npm ci && npm install --global @anthropic-ai/claude-code@2.1.354 pnpm@10 bun; python -m pip install uv; which cargo go ruby bundle dotnet bun uv pnpm yarn python || true
         shell: bash
       - run: Get-Content windows-sandbox.ps1 -Raw | Invoke-Expression
         shell: powershell
-      - run: node probe/${{ matrix.what }}
+      - run: node probe/stores.ts ${{ matrix.what }}
