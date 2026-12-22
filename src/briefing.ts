@@ -71,6 +71,13 @@ export interface Report {
   busy: string[];
 }
 
+type Changes = NonNullable<Report["changes"]>;
+const toRead = ({ base, now }: Changes) => `git diff ${base} ${now}`;
+const toTakeOver = ({ base, now }: Changes) => `git diff --binary ${base} ${now} | git apply`;
+const toReadNews = ({ before, now }: Changes) => `git diff ${before} ${now}`;
+/** The commands in a report, word for word. They only read, or change the copy that they run in. */
+export const commandsIn = (changes: Changes): string[] => [toRead, toTakeOver, toReadNews].map((write) => write(changes));
+
 /** What the coordinator hears when one of its agents ends a piece of work. */
 export function report({ name, outcome, message, said, changes, busy }: Report): string {
   const how = {
@@ -86,9 +93,9 @@ export function report({ name, outcome, message, said, changes, busy }: Report):
         ? "It changed nothing."
         : [
             `What it changed:\n${changes.summary.trimEnd()}`,
-            `To read that: git diff ${changes.base} ${changes.now}`,
-            `To take it into your copy: git diff --binary ${changes.base} ${changes.now} | git apply`,
-            changes.before && changes.before !== changes.now && `Only what is new since its last report: git diff ${changes.before} ${changes.now}`,
+            `To read that: ${toRead(changes)}`,
+            `To take it into your copy: ${toTakeOver(changes)}`,
+            changes.before && changes.before !== changes.now && `Only what is new since its last report: ${toReadNews(changes)}`,
           ].filter(Boolean).join("\n")),
     busy.length > 0 ? `Still busy: ${busy.join(", ")}.` : "None of your agents is busy now.",
   ].filter(Boolean).join("\n\n");

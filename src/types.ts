@@ -18,8 +18,11 @@ export interface UsedUp {
 
 export type Outcome = "completed" | "stopped" | "failed";
 
-/** The agent is told the reason for a no. */
-export type Answer = { allow: true } | { allow: false; reason?: string };
+/**
+ * The agent is told the reason for a no. A yes can count every time that the same command comes up. A command that
+ * Teletraan I itself wrote needs no person.
+ */
+export type Answer = { allow: true; as?: "every time" | "our own" } | { allow: false; reason?: string };
 
 export interface ApprovalRequest {
   /** "command", "file change", or the name of another tool. */

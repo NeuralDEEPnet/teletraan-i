@@ -41,6 +41,8 @@ export interface DeskView {
   agents: AgentView[];
   /** Requests waiting for an answer, oldest first. */
   requests: RequestView[];
+  /** Commands that run without asking, because the person allowed them every time. */
+  everyTime: string[];
   /** Files that more than one agent changed. */
   clashes: { file: string; names: string[] }[];
   /** What the person can do next, the most useful first. */
@@ -79,7 +81,7 @@ export interface AgentView extends Pick<Agent, "id" | "name" | "provider" | "tas
   branch?: string;
 }
 
-export interface RequestView extends ApprovalRequest, Pick<Pending, "number" | "risks"> {
+export interface RequestView extends ApprovalRequest, Pick<Pending, "number" | "risks" | "isRepeat"> {
   /** The id of the agent that asks. */
   agent: string;
   /** When autopilot refuses it, in milliseconds. */

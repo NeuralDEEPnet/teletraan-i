@@ -127,8 +127,9 @@ Anything that starts with a slash is a command. The app has them too, under **Co
 | --- | --- |
 | `/next` | What you can do now |
 | `/auto [steps]` or `/auto off` | Turns autopilot on or off |
-| `/approve <number>` | Allows one request, once. If it looks hard to undo, it asks again. |
+| `/approve <number>` | Allows one request, once. If it looks hard to undo, it asks again. With `--always`, the same command needs no more asking until the job is done. |
 | `/refuse <number> [why]` | Says no. The agent is told why. |
+| `/forget` | Has agents ask again about the commands that you allowed every time. |
 | `/status` | Every agent, and what needs you |
 | `/changes [name] [file]` | What Teletraan I changed, or another agent |
 | `/merge [name]` | Brings those changes into the branch you are on |
@@ -169,7 +170,7 @@ On macOS and Linux, agents download public packages by themselves. That works fo
 | The rest of the network, other programs, Docker | | Everything |
 
 - **Commands don't ask as long as the sandbox holds them.** So agents only stop for things that matter.
-- **You see exactly what would run** outside them, on which agent's behalf, and the agent's own reason. An approval covers that one request.
+- **You see exactly what would run** outside them, on which agent's behalf, and the agent's own reason. An approval covers that one request. When a command comes up again, you can allow it every time until the job is done, but never one that looks hard to undo.
 - **An approved command runs with your own rights.** It is not limited any more, and it can run scripts that the agent wrote.
 - **Only you can approve.** Teletraan I runs under the same limits as its agents, and it can't answer a request for them.
 - **No answer means no.** Without a person at the app or a real terminal, every request is refused.

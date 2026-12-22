@@ -1,5 +1,6 @@
 import { h, type ComponentChild } from "preact";
 import type { Entry } from "../../core.ts";
+import type { Answer } from "../../types.ts";
 import type { AgentView, ChangeView, RequestView } from "../view.ts";
 import { buildsPanel } from "./builds.ts";
 import { nextList } from "./next.ts";
@@ -50,6 +51,11 @@ export function approve(request: RequestView): void {
   void run("approve", String(request.number), ...(request.risks.length > 0 ? ["--yes"] : []));
 }
 
+/** Allows it now, and the same command from now on until the job is done. Only offered for one that the person allowed before. */
+function approveEveryTime(request: RequestView): void {
+  if (isSettled(request)) void run("approve", String(request.number), "--always");
+}
+
 export function refuse(request: RequestView): void {
   const why = document.querySelector<HTMLInputElement>("#why");
   void run("refuse", String(request.number), ...(why?.value.trim() ? [why.value.trim()] : []));
@@ -63,7 +69,7 @@ const wants: Record<string, string> = { "command": "wants to run a command", "fi
 const lookAlikes = /([\p{Script=Cyrillic}\p{Script=Greek}]+)/u;
 
 function requestCard(request: RequestView, more: number): ComponentChild {
-  const { number, agent, action, detail, reason, risks, until } = request;
+  const { number, agent, action, detail, reason, risks, isRepeat, until } = request;
   const canApprove = isSettled(request);
   return h("section", { class: "ask", key: number, "aria-labelledby": "asks" },
     h("div", null,
@@ -73,11 +79,13 @@ function requestCard(request: RequestView, more: number): ComponentChild {
       h("i", { "data-end": number, ref: watch }),
       reason && h("p", null, h("b", null, "It says: "), reason),
       risks.length > 0 && h("p", null, "Look twice. To approve this, you press twice."),
+      isRepeat && h("p", null, "You allowed this before. With “Every time”, it runs without asking until this job is done, even if the agent changes the files behind it."),
       until && h("p", null, `Autopilot refuses this at ${time(new Date(until))} and goes on, unless you answer before.`),
       more > 0 && h("p", { class: "more" }, `${plural(more, "more request")} after this one.`)),
     h("div", { class: "actions" },
       h("button", { class: `go ${isArmed(request) ? "armed" : ""}`, disabled: !canApprove, onClick: () => approve(request) },
         isArmed(request) ? "Press again" : canApprove || ui.seen.has(number) ? "Approve once" : "Read to the end"),
+      isRepeat && h("button", { disabled: !canApprove, onClick: () => approveEveryTime(request) }, "Every time"),
       h("button", { onClick: () => refuse(request) }, "Refuse"),
       h("input", { id: "why", placeholder: "Why not?", "aria-label": "Reason, if you refuse", autocomplete: "off" })));
 }
@@ -92,6 +100,9 @@ function steps(entries: Extract<Entry, { type: "tool" }>[], isLast: boolean): Co
     h("ol", null, entries.map(({ at, tool, detail }) => h("li", null, h("small", null, `${time(at)} ${tool}`), h("pre", null, detail)))));
 }
 
+const decided = (answer: Answer) =>
+  !answer.allow ? "Refused" : answer.as === "every time" ? "Approved, as every time" : answer.as === "our own" ? "Written by Teletraan I, so it didn’t ask" : "Approved";
+
 function saying(entry: Entry, agent: AgentView): ComponentChild {
   switch (entry.type) {
     case "launched": return h("div", { class: "you" }, h("small", null, `${entry.by ?? "You"}, ${time(entry.at)}`), written(entry.task));
@@ -103,7 +114,7 @@ function saying(entry: Entry, agent: AgentView): ComponentChild {
       return h("div", { class: "you" }, h("small", null, `${entry.by ?? "You"}, ${time(entry.at)}`), written(entry.text));
     case "text": return h("div", { class: "said" }, written(entry.text));
     case "notice": return h("p", { class: "notice" }, entry.text);
-    case "approval": return h("p", { class: "event" }, icon(entry.answer.allow ? "finished" : "stuck"), h("span", null, entry.answer.allow ? "Approved: " : "Refused: ", h("code", null, firstLine(entry.request.detail)), !entry.answer.allow && entry.answer.reason && ` ${entry.answer.reason}`));
+    case "approval": return h("p", { class: "event" }, icon(entry.answer.allow ? "finished" : "stuck"), h("span", null, `${decided(entry.answer)}: `, h("code", null, firstLine(entry.request.detail)), !entry.answer.allow && entry.answer.reason && ` ${entry.answer.reason}`));
     case "finished": return h("p", { class: `event ${entry.outcome}` }, icon({ completed: "finished", stopped: "stopped", failed: "stuck" }[entry.outcome] as "finished"),
       h("span", null, { completed: "Finished", stopped: "Stopped", failed: "Stuck" }[entry.outcome], entry.message ? `: ${entry.message}` : ".", entry.files ? ` ${plural(entry.files, "file")} changed so far.` : ""));
     default: return undefined;
@@ -188,10 +199,16 @@ function changesTab(agent: AgentView): ComponentChild {
 
 function limitsTab(agent: AgentView): ComponentChild {
   const isWindows = navigator.userAgent.includes("Windows");
+  const known = view.desk?.everyTime ?? [];
   const detail = view.tools.find(({ id }) => id === agent.provider)?.detail;
   return h("div", { class: "limits" },
     h("h4", null, "It may, without asking"),
     h("ul", null, h("li", null, "Read and change the files in its own copy of the project"), h("li", null, isWindows ? "Read files on this computer" : "Run commands in there"), !isWindows && [h("li", null, "Download public packages, such as with npm"), h("li", null, "Read your development tools and downloaded packages")]),
+    known.length > 0 && [
+      h("h4", null, "It may, because you said “every time”"),
+      h("ul", null, known.map((command) => h("li", null, h("code", null, firstLine(command))))),
+      h("button", { class: "small", onClick: () => void run("forget") }, "Ask me again about these"),
+    ],
     h("h4", null, "It must ask you before it"),
     h("ul", null, isWindows && h("li", null, "Runs any command"), h("li", null, isWindows ? "Uses the network" : "Uses the network for anything else"), h("li", null, "Does anything outside its copy")),
     h("h4", null, "It can’t"),

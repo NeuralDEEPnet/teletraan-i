@@ -56,7 +56,7 @@ export async function until(isTrue: () => unknown, what = String(isTrue)): Promi
 
 /** A provider plug-in whose every step the test decides. */
 export function puppet() {
-  const runs: { options: RunOptions; ask: (detail: string, reason?: string) => Promise<Answer>; finish: (outcome?: Outcome, message?: string, usedUp?: UsedUp) => void }[] = [];
+  const runs: { options: RunOptions; ask: (detail: string, reason?: string, cwd?: string) => Promise<Answer>; finish: (outcome?: Outcome, message?: string, usedUp?: UsedUp) => void }[] = [];
   const provider: Provider = {
     id: "puppet",
     name: "Puppet",
@@ -73,7 +73,7 @@ export function puppet() {
         settle(outcome);
       };
       options.onEvent({ type: "started", sessionId: options.resume ?? `session-${runs.length + 1}` });
-      runs.push({ options, finish, ask: (detail, reason) => ask(options, { action: "command", detail, reason, cwd: options.cwd }, abort.signal) });
+      runs.push({ options, finish, ask: (detail, reason, cwd = options.cwd) => ask(options, { action: "command", detail, reason, cwd }, abort.signal) });
       return { done, stop: async () => finish("stopped") };
     },
   };

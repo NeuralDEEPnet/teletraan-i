@@ -128,7 +128,8 @@ export function openDesk(repo: string, tools: () => Situation["tools"], { onEntr
     view: () => ({
       project: { name: basename(repo), path: repo },
       agents: room.agents.toSorted((a, b) => Number(b.coordinates) - Number(a.coordinates)).map(viewOf),
-      requests: room.pending.map(({ number, risks, agent, request }) => ({ number, risks, agent: agent.id, until: autopilot.patience(number), ...cleaned(request) })),
+      requests: room.pending.map(({ number, risks, isRepeat, agent, request }) => ({ number, risks, isRepeat, agent: agent.id, until: autopilot.patience(number), ...cleaned(request) })),
+      everyTime: cleaned([...room.everyTime]),
       clashes,
       next,
       autopilot: autopilot.isOn ? cleaned({ left: autopilot.left, plan: autopilot.plan }) : undefined,
