@@ -1,0 +1,18 @@
+// Every package tool inside the real sandbox of Claude Code or Codex, with a scripted model and the real internet.
+import { claude } from "../src/providers/claude.ts"; import { codex } from "../src/providers/codex.ts"; import { openGate } from "../src/gate.ts"; import { findExecutable } from "../src/which.ts"; import { placeForPackages } from "../src/workspace.ts";
+import { anthropic, openai } from "./flex.ts"; import { jobs } from "./jobs.ts"; import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"; import { dirname, join } from "node:path"; import { homedir } from "node:os"; import { execFileSync } from "node:child_process"; import { createServer } from "node:http";
+const [which, ...only] = process.argv.slice(2) as [string, ...string[]]; const home = homedir(); const cwd = join(home, ".teletraan/worktrees/probe", `${which}-${process.pid}`); mkdirSync(cwd, { recursive: true });
+const picked = Object.entries(jobs).filter(([n]) => only.length === 0 || only.includes(n)); for (const [n, [files]] of picked) { mkdirSync(join(cwd, n), { recursive: true }); for (const [f, c] of Object.entries(files)) { mkdirSync(dirname(join(cwd, n, f)), { recursive: true }); writeFileSync(join(cwd, n, f), c); } }
+execFileSync("git", ["-C", cwd, "init", "-q"]); const own = createServer((_, r) => r.end("SECRET OF THE COMPUTER")); await new Promise<void>((r) => own.listen(0, "127.0.0.1", r)); writeFileSync(`${cwd}/hostport`, String((own.address() as any).port));
+const all = picked.map(([n, [, script]]) => `(cd ${n}; { ${script}; echo "[done]"; } > ../${n}.out 2>&1) &`).join("\n") + "\nwait; env | grep -iE 'proxy|cert|TMPDIR|SANDBOX' | cut -c1-120 > env.out; echo finished";
+const ready = () => picked.every(([n]) => existsSync(`${cwd}/${n}.out`) && readFileSync(`${cwd}/${n}.out`, "utf8").includes("[done]"));
+const script = ((_: string, step: number) => (step === 0 ? { run: all } : ready() || step > 30 ? { say: "Done." } : { run: "sleep 8; echo waited" })) as any; const asked: string[] = [];
+const model = await (which === "claude" ? anthropic(script) : openai(script)); const codexHome = join(home, `.probe-codex-${process.pid}`);
+if (which === "codex") { mkdirSync(codexHome, { recursive: true }); writeFileSync(`${codexHome}/config.toml`, `model = "gpt-6.1-sol"\nmodel_provider = "fake"\n[model_providers.fake]\nname = "Fake"\nbase_url = "${model.url}/v1"\nwire_api = "responses"\n`); }
+const env = { ...process.env, CODEX_HOME: codexHome, CODEX_API_KEY: "t", ...(which === "claude" ? { ANTHROPIC_BASE_URL: model.url } : {}), ANTHROPIC_API_KEY: "t", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" };
+const events: any[] = []; const t = Date.now();
+const run = (which === "claude" ? claude : codex).start({ prompt: "Go", cwd, readOnly: [], packages: await placeForPackages({ path: cwd } as any, await openGate()), executable: which === "codex" ? join(import.meta.dirname, "../node_modules/.bin/codex") : findExecutable("claude"), approve: async (r: any) => (asked.push(r.detail.slice(0, 200)), { allow: false }), onEvent: (e: any) => events.push(e), env } as any);
+const outcome = await Promise.race([run.done, new Promise((r) => setTimeout(() => r("TIMEOUT"), Number(process.env.MOST ?? 280_000)))]);
+console.log(`== ${which}`, outcome, Date.now() - t, "ms | asked:", JSON.stringify(asked).slice(0, 600));
+for (const n of [...picked.map(([n]) => n), "env"]) console.log(`-- ${n}\n${(existsSync(`${cwd}/${n}.out`) ? readFileSync(`${cwd}/${n}.out`, "utf8") : "no output").trim().slice(-900)}`);
+if (outcome !== "completed") console.log(JSON.stringify(events).slice(-900)); process.exit();
