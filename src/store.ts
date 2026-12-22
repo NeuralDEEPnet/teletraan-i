@@ -1,11 +1,12 @@
 import { randomBytes } from "node:crypto";
 import { appendFile, cp, link, lstat, mkdir, open, readdir, readFile, rename, rm, utimes, writeFile } from "node:fs/promises";
-import { hostname } from "node:os";
+import { homedir, hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { forAll, gitIn, holdsHome, leftAlone, letters, listParts, placeIn, placesOfPrograms, storeOf, TooBig, isNoPart, type LeftOut, type Plain } from "./folder.ts";
 import { asNames, git, namesIn, succeeds } from "./git.ts";
 import { realTarget } from "./reach.ts";
+import { isOpen, markOpen, seeOpen } from "./records.ts";
 
 // What Teletraan I keeps for a folder that Git doesn't keep.
 
@@ -20,6 +21,7 @@ const settings = `[user]
 	safecrlf = false
 	longpaths = true
 	looseCompression = 1
+	fsync = objects,derived-metadata,reference
 [checkout]
 	workers = 0
 [commit]
@@ -47,6 +49,25 @@ async function openStore({ top, store }: Plain): Promise<void> {
   } finally {
     await rm(fresh, { recursive: true, force: true });
   }
+}
+
+/** Has the system write a file to the disk now. Otherwise that can take half a minute, and the power can go before. Not every drive can do it. */
+export async function settle(file: string): Promise<void> {
+  const handle = await open(file, "r+").catch(() => open(file, "r")).catch(() => undefined);
+  await handle?.sync().catch(() => {});
+  await handle?.close();
+}
+/** Writes a list of ours so that the whole of it is there, or the one before, also if the power goes. */
+export async function writeWhole(file: string, text: string): Promise<void> {
+  const fresh = `${file}.${randomBytes(4).toString("hex")}`;
+  await writeFile(fresh, text, { flush: true });
+  await rename(fresh, file).catch(async () => {
+    // On Windows, someone can be reading the old one right now.
+    await writeFile(file, text, { flush: true });
+    await rm(fresh, { force: true });
+  });
+  // The new name is only in the folder.
+  await settle(dirname(file));
 }
 
 const queues = new Map<string, Promise<unknown>>();
@@ -82,52 +103,74 @@ export async function marking<T>(file: string, act: () => Promise<T>): Promise<T
   }
 }
 
-/** Whether the program that made this mark still runs, if we can tell. */
-function isRunning(mark: string): boolean | undefined {
-  const [, pid, computer] = mark.split(" ");
-  if (computer !== hostname()) return undefined;
-  try {
-    process.kill(Number(pid), 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
+const doors = () => join(homedir(), ".teletraan", "open");
+let ownDoor: Promise<string> | undefined;
+/** The name of a door that is open for as long as this program is there, also while it is paused. Its number would not tell that: another program can have the same one later. */
+async function openDoor(): Promise<string> {
+  const name = `lock-${randomBytes(4).toString("hex")}`;
+  markOpen(doors(), name);
+  // Not every drive can have one.
+  return (await isOpen(doors(), name)) ? name : "";
+}
+/** Whether the program that made this mark is still there, if we can tell. */
+async function isThere(mark: string): Promise<boolean | undefined> {
+  const [, door, computer] = mark.split(" ");
+  return door && computer === hostname() ? seeOpen(doors(), door) : undefined;
 }
 
-const patience = { step: 200, gone: 15_000, most: 300_000 };
-/** Does something that no other program of ours can do at the same time, such as the app next to a terminal. */
-export async function alone<T>(lock: string, act: () => Promise<T>): Promise<T> {
+const patience = { step: 200, look: 5000, gone: 15_000, most: 300_000 };
+/**
+ * Does something that no other program of ours can do at the same time, such as the app next to a terminal. Whoever
+ * stands still for long can lose the turn if nobody can tell that they are there. So `isMine` is for before each step.
+ */
+export async function alone<T>(lock: string, act: (isMine: () => Promise<boolean>) => Promise<T>): Promise<T> {
   await mkdir(dirname(lock), { recursive: true, mode: 0o700 });
-  const mark = `${randomBytes(4).toString("hex")} ${process.pid} ${hostname()}`;
+  const mark = `${randomBytes(4).toString("hex")} ${await (ownDoor ??= openDoor().catch(() => ""))} ${hostname()}`;
   const markOf = (file: string) => readFile(file, "utf8").catch(() => "");
   const claim = () => writeFile(lock, mark, { flag: "wx" }).then(() => true, ({ code }: NodeJS.ErrnoException) => {
     // Windows says the others about a file that is on its way out.
     if (code !== "EEXIST" && !(process.platform === "win32" && /^(EPERM|EACCES|EBUSY)$/.test(code!))) throw new Error(`Teletraan I can't write in ${dirname(lock)}: ${code}`);
     return false;
   });
-  let [seen, since] = ["", 0];
+  /** Only one at a time takes an old mark away. Otherwise a slow one could take away the mark of a faster one. */
+  const takeAway = async (old: string) => {
+    const broom = `${lock}.old`;
+    if (await succeeds(writeFile(broom, mark, { flag: "wx" }))) {
+      if ((await markOf(lock)) === old) await rm(lock, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
+      return rm(broom, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
+    }
+    // This takes a moment, so an old one is of a program that ended just then.
+    if (Date.now() - ((await lstat(broom).catch(() => undefined))?.mtimeMs ?? Infinity) > patience.gone) await rm(broom, { force: true }).catch(() => {});
+    await sleep(patience.step / 4);
+  };
+  let [last, seen, since, looked, answer] = ["", "", 0, 0, undefined as boolean | undefined];
   for (let waited = 0; !(await claim()); waited += patience.step) {
-    if (waited > patience.most) throw new Error("Another window of Teletraan I has been busy with this folder for minutes. Try that again later.");
+    if (waited > patience.most) throw new Error("Another window of Teletraan I has been busy with this folder for minutes, or is paused. Try that again later.");
     const [other, about] = [await markOf(lock), await lstat(lock).catch(() => undefined)];
     const now = `${other} ${about?.mtimeMs}`;
     if (now !== seen) [seen, since] = [now, waited];
+    // Too many looks would fill up the queue at the door of a program that is paused.
+    if (other !== last || waited - looked >= patience.look) [last, looked, answer] = [other, waited, await isThere(other)];
     // Counts only the time in which we were awake ourselves, because the whole computer can have been asleep.
-    if (about && (isRunning(other) === false || waited - since > patience.gone)) {
-      const old = `${lock}.${randomBytes(4).toString("hex")}`;
-      await rename(lock, old).catch(() => {});
-      // Someone else can have been faster, and then this is theirs.
-      if ((await markOf(old)) !== other) await link(old, lock).catch(() => {});
-      await rm(old, { force: true });
-    } else await sleep(patience.step);
+    if (about && (answer === false || (answer === undefined && waited - since > patience.gone))) await takeAway(other);
+    else await sleep(patience.step);
   }
+  let sure = Date.now();
+  const isMine = async () => {
+    // It takes longer than this to lose it.
+    if (Date.now() - sure < 1000) return true;
+    const isSo = (await markOf(lock)) === mark;
+    if (isSo) sure = Date.now();
+    return isSo;
+  };
   try {
-    return await marking(lock, act);
+    return await marking(lock, () => act(isMine));
   } finally {
     if ((await markOf(lock)) === mark) await rm(lock, { force: true, maxRetries: 3 });
   }
 }
 /** Does something with our Git data for a folder, one after the other, also if two programs are at it. */
-export const withStore = <T>(store: string, act: () => Promise<T>): Promise<T> => inTurn(store, () => alone(`${store}.lock`, act));
+export const withStore = <T>(store: string, act: (isMine: () => Promise<boolean>) => Promise<T>): Promise<T> => inTurn(store, () => alone(`${store}.lock`, act));
 
 /** Works on an index of its own, which can begin as a copy of another one. */
 export async function withIndex<T>(store: string, from: string | undefined, use: (index: string) => Promise<T>): Promise<T> {

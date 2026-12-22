@@ -94,7 +94,9 @@ if (problem) {
   console.error(problem);
   process.exit(1);
 }
+const waits = setTimeout(() => console.log("Another window is busy with this folder, or a merge that was cut off is put back. One moment."), 2000);
 const mended = await mendFolder(repo).catch(({ message }: Error) => message);
+clearTimeout(waits);
 if (mended) console.log(`${mended}\n`);
 /** These print something and are finished, also in a terminal. */
 const lookupOnly = ["log", "tools", "clean", "next", "builds"].includes(command[0]!);

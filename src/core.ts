@@ -9,7 +9,7 @@ import { isInside, programsAround } from "./reach.ts";
 import { risks, type Risk } from "./risk.ts";
 import { checkParts } from "./store.ts";
 import { ask, type AgentEvent, type AgentRun, type Answer, type ApprovalRequest, type Outcome, type Packages, type Provider, type Readiness, type RunOptions, type UsedUp } from "./types.ts";
-import { catchUp, changedFiles, changeSummary, countUncommitted, createWorkspace, ignoredBy, placeForPackages, startAt, takeIn, takeSnapshot, topOf, type News, type Start, type Workspace } from "./workspace.ts";
+import { catchUp, changedFiles, changeSummary, countUncommitted, createWorkspace, ignoredBy, newsOf, placeForPackages, startAt, takeIn, takeSnapshot, topOf, type News, type Start, type Workspace } from "./workspace.ts";
 
 const names = [
   "Heron", "Swift", "Plover", "Merlin", "Kestrel", "Tern", "Curlew", "Avocet", "Dunlin", "Fulmar", "Lapwing", "Petrel",
@@ -484,11 +484,18 @@ export class ControlRoom {
     const { agent } = job;
     const isNew = !agent.workspace;
     agent.workspace ??= await createWorkspace(agent.repo, agent.id, this.#options.worktrees, job.from);
+    // An earlier merge can have been cut off, and is put back by then.
+    const passOn = async () => {
+      const news = await newsOf(agent.repo).catch(() => undefined);
+      if (news) this.#record(job, { type: "notice", text: news });
+    };
+    await passOn();
     if (agent.onTeam) return [];
     const teamIsBusy = agent.coordinates && this.busyTeam.length > 0;
     const { base, parts, left, outgrown } = agent.workspace;
     const isBehind = !isNew && job.catchUp && !teamIsBusy;
     const { moved, takenBack, hasMore }: News = (isBehind && (await catchUp(agent.workspace, agent.repo).catch(() => undefined))) || { moved: false, takenBack: [], hasMore: false };
+    await passOn();
     if (agent.workspace.outgrown && !outgrown) this.#record(job, { type: "notice", text: `${agent.repo} is too big to copy by now. ${agent.name} keeps what it has, and asks you for anything else that the work needs.` });
     const latest = (job.title ?? job.inbox.at(-1) ?? "").trim();
     // What came before is merged, so this is something new. Unless it is only a word or two, such as "yes, please".

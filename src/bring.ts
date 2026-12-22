@@ -1,12 +1,13 @@
 import { randomBytes } from "node:crypto";
 import { createReadStream, createWriteStream, type Stats } from "node:fs";
-import { chmod, lstat, lutimes, mkdir, open, readdir, readFile, readlink, rename, rm, rmdir, symlink, truncate, unlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, lutimes, mkdir, open, readdir, readFile, readlink, rename, rm, rmdir, statfs, symlink, truncate, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
+import { setTimeout as sleep } from "node:timers/promises";
 import { forAll, gitIn, isKey, isOurs, letters, most, otherLetters, type Plain } from "./folder.ts";
 import { asNames, contentOf, git, namesIn, noPrograms, succeeds } from "./git.ts";
 import { realTarget } from "./reach.ts";
-import { advance, commit, entriesIn, entriesOf, marking, own, putEntries, stage, tipOf, treeOf, withIndex, withStore, type Entry } from "./store.ts";
+import { advance, commit, entriesIn, entriesOf, own, putEntries, settle, stage, tipOf, treeOf, withIndex, withStore, type Entry } from "./store.ts";
 
 // Puts an agent's work into a folder that Git doesn't keep. Git's own merge is no help there: it stops halfway when a
 // program has a file open, writes over files that a .gitignore names, and puts a new file in the place of the old one,
@@ -107,6 +108,10 @@ async function blobOf(project: Plain, place: string, about: Stats): Promise<stri
   return (await said).trim();
 }
 
+/** Puts files as an index has them next to the store. */
+const copyOut = (project: Plain, index: string, work: string, version: "old" | "new", names: string[]) =>
+  gitIn(project, ["checkout-index", "--force", `--prefix=${join(work, version).replaceAll("\\", "/")}/`, "-z", "--stdin"], { GIT_INDEX_FILE: index }, asNames(names));
+
 /** Brings together what two sides did to a text. Nothing comes back if both did something to the same place. */
 async function mergeText({ store }: Plain, work: string, was: Entry, now: Entry, will: Entry): Promise<Entry | undefined> {
   if ([was, now, will].some(isLink)) return undefined;
@@ -130,7 +135,7 @@ export type Rights = Record<string, number>;
  * had, and what goes now has its own in the answer.
  */
 export const bringInto = (project: Plain, theirs: string, rights: Rights = {}): Promise<{ before: string; after: string; files: string[]; rights: Rights }> =>
-  withStore(project.store, async () => {
+  withStore(project.store, async (isMine) => {
     const { top, store } = project;
     const tip = (await tipOf(project))!;
     const base = (await gitIn(project, ["merge-base", tip, theirs])).trim();
@@ -193,19 +198,18 @@ export const bringInto = (project: Plain, theirs: string, rights: Rights = {}): 
         none(clash.sort(), (files) => `you changed the same place in the meantime: ${files}.`);
 
         const before = await advance(project, await treeOf(project, index), "The folder before a merge");
-        const copyOut = (version: string, names: string[]) => gitIn(project, ["checkout-index", `--prefix=${join(work, version).replaceAll("\\", "/")}/`, "-z", "--stdin"], { GIT_INDEX_FILE: index }, asNames(names));
         const inSteps = (which: "now" | "next") => steps.filter((step) => step[which] && !isLink(step[which])).map(({ name }) => name);
-        await copyOut("old", inSteps("now"));
+        await copyOut(project, index, work, "old", inSteps("now"));
         await putEntries(project, index, steps.filter(({ next }) => !next).map(({ name }) => [name]));
         await putEntries(project, index, steps.filter(({ next }) => next).map(({ name, next }) => [name, next]));
-        await copyOut("new", inSteps("next"));
+        await copyOut(project, index, work, "new", inSteps("next"));
         const after = await commit(project, await treeOf(project, index), [before, theirs], "The folder with the work of an agent");
         const comesFrom = steps.some(({ next }) => !next) ? await movesBetween(project, base, theirs) : new Map<string, string>();
-        const taken = await change(project, after, steps, work, rights, comesFrom, () => gitIn(project, ["update-ref", own, after, before]));
+        const taken = await change(project, after, steps, work, rights, comesFrom, isMine, () => gitIn(project, ["update-ref", own, after, before]));
         return { before, after, files: steps.map(({ name }) => name), rights: taken };
       });
     } finally {
-      await rm(work, { recursive: true, force: true }).catch(() => {});
+      await discard(work);
     }
   });
 
@@ -216,6 +220,8 @@ const foldersAround = (name: string): string[] => (dirname(name) === "." ? [] : 
 
 /** What it takes to put everything back. It is also written down, in case this program or the computer ends in the middle. */
 interface Plan {
+  /** What tells the folder from another one that is in its place later, such as on another stick with the same letter. */
+  folder: string;
   /** The commit that it brings in. */
   after: string;
   steps: Step[];
@@ -225,12 +231,40 @@ interface Plan {
   fresh: string[];
 }
 const planFile = (work: string) => join(work, "plan.json");
+async function identityOf(top: string): Promise<string> {
+  const { ino, birthtimeMs } = await lstat(top);
+  if (birthtimeMs) return `${ino} ${birthtimeMs}`;
+  // Some drives don't know when a folder was made. Then the size of the drive tells more than nothing.
+  const { type, bsize, blocks } = await statfs(top);
+  return `${ino} ${type} ${bsize * blocks}`;
+}
+
 /** Where the old and new versions of files are during a merge. Under the other name it stays, because the person can still need the old ones. */
 const [working, kept] = ["work-", "kept-"];
-export const isKept = (name: string): boolean => name.startsWith(kept);
+export const isKept = (name: string): boolean => name.startsWith(kept) || name.startsWith(working);
+/** Signs in such a folder: it must stay, it can go, and the person has heard about it. */
+const signs = { stays: "stays", over: "over", told: "told" };
+const sign = (work: string, name: string) => writeFile(join(work, name), "");
+const hasSign = (work: string, name: string) => succeeds(lstat(join(work, name)));
+
+const staying = new Set<string>();
 async function keepOld(work: string): Promise<string> {
+  staying.add(work);
+  // Windows doesn't rename it for as long as a virus scanner reads something in there.
+  await sign(work, signs.stays).catch(() => {});
   const place = join(dirname(work), basename(work).replace(working, kept));
-  return `As they were before, they are in ${join(await rename(work, place).then(() => place, () => work), "old")}.`;
+  for (let tries = 0; tries < 5; tries++) {
+    if (await succeeds(rename(work, place))) return `As they were before, they are in ${join(place, "old")}.`;
+    await sleep(200);
+  }
+  return `As they were before, they are in ${join(work, "old")}.`;
+}
+/** Deletes such a folder, unless it must stay. The plan goes first, so that nobody follows it once more. */
+async function discard(work: string): Promise<void> {
+  if (staying.has(work) || (await hasSign(work, signs.stays))) return;
+  const remove = (path: string) => rm(path, { recursive: true, force: true, maxRetries: 4 });
+  await remove(planFile(work)).catch(() => sign(work, signs.over)).catch(() => {});
+  await remove(work).catch(() => {});
 }
 
 /** Puts one version of a file in its place. */
@@ -250,12 +284,36 @@ async function holds({ top, store }: Plain, work: string, { name, now, next }: S
 }
 
 /**
+ * Whether a file holds nothing but blocks of the old and the new version, as after a write that was cut off. Where the
+ * system didn't get to write, there are zeros. The time of a file would not tell that: one that is moved or copied
+ * into the folder can bring an old time along.
+ */
+async function isCutOff({ top }: Plain, work: string, { name, now, next }: Step, there: Facts | undefined): Promise<boolean> {
+  if (!there?.isFile) return !there;
+  const nothing = Buffer.alloc(0);
+  const contentIn = (version: "old" | "new", entry: Entry | undefined) => (entry && !isLink(entry) ? readFile(join(work, version, name)) : nothing);
+  const versions = [await contentIn("old", now), await contentIn("new", next), nothing];
+  if (there.size > Math.max(...versions.map(({ length }) => length))) return false;
+  const found = await readFile(join(top, name));
+  const zeros = Buffer.alloc(512);
+  for (let start = 0; start < found.length; start += zeros.length) {
+    const part = found.subarray(start, start + zeros.length);
+    const isFrom = (version: Buffer) => {
+      const same = version.subarray(start, start + part.length);
+      return part.subarray(0, same.length).equals(same) && part.subarray(same.length).equals(zeros.subarray(same.length, part.length));
+    };
+    if (!versions.some(isFrom)) return false;
+  }
+  return true;
+}
+
+/**
  * Puts back everything as it was before these steps. What the person saved since then stays: `isTheirs` tells that
  * about a file that is neither the old nor the new one. Returns the names of that, and of what could not be put back.
  */
-async function putBack(project: Plain, work: string, { steps, around, fresh }: Plan, isTheirs: (name: string, there: Facts | undefined) => boolean): Promise<{ saved: string[]; lost: string[] }> {
+async function putBack(project: Plain, work: string, { steps, around, fresh }: Pick<Plan, "steps" | "around" | "fresh">, isTheirs: (step: Step, there: Facts | undefined) => boolean | Promise<boolean>): Promise<{ saved: string[]; lost: string[] }> {
   const { top } = project;
-  const [lost, saved]: [string[], string[]] = [[], []];
+  const [lost, saved, written]: [string[], string[], string[]] = [[], [], []];
   // First what makes room, because the drive can be full: new files go, and then those come first that get smaller, or grow the least.
   const growth = new Map<Step, number>();
   for (const step of steps) growth.set(step, step.now ? (step.about?.size ?? 0) - ((await look(join(top, step.name)).catch(() => undefined))?.size ?? 0) : -Infinity);
@@ -271,7 +329,7 @@ async function putBack(project: Plain, work: string, { steps, around, fresh }: P
         if (there && there.mtimeMs !== about?.mtimeMs) await setTimes();
         return there?.isFile && about && there.mode !== about.mode ? chmod(place, about.mode & 0o7777) : undefined;
       }
-      if (!(await holds(project, work, step, "new", there)) && isTheirs(name, there)) return void saved.push(name);
+      if (!(await holds(project, work, step, "new", there)) && (await isTheirs(step, there))) return void saved.push(name);
       if (!now) return void (await unlink(place).catch(isGone));
       for (const folder of foldersAround(name).reverse()) {
         const isNew = await mkdir(join(top, folder)).then(() => true, () => false);
@@ -281,6 +339,7 @@ async function putBack(project: Plain, work: string, { steps, around, fresh }: P
       await removeEmpty(place);
       await write(project, work, step, "old", { rights: about && about.mode & 0o777 });
       await setTimes();
+      if (about?.isFile) written.push(name);
     };
     // Where a link led to is in no file.
     await restore().catch(async () => lost.push(now && isLink(now) ? `${name}, a link to ${await contentOf(project.store, now.blob)}` : name));
@@ -290,7 +349,16 @@ async function putBack(project: Plain, work: string, { steps, around, fresh }: P
     const about = await look(join(top, folder)).catch(() => undefined);
     if (about?.isDirectory() && about.mode !== mode) await chmod(join(top, folder), mode & 0o7777).catch(() => {});
   }
+  await forAll(written, 16, (name) => settle(join(top, name)));
   return { saved, lost };
+}
+
+const readPlan = async (work: string): Promise<Plan | undefined> => JSON.parse(await readFile(planFile(work), "utf8"));
+/** Whether a merge into this very folder was cut off, also if it had another name then. */
+export async function wasCutOffIn({ top, store }: Plain): Promise<boolean> {
+  const works = (await readdir(store).catch(() => [])).filter((name) => name.startsWith(working));
+  const folders = await Promise.all(works.map((name) => readPlan(join(store, name)).then((plan) => plan?.folder).catch(() => undefined)));
+  return folders.some(Boolean) && folders.includes(await identityOf(top));
 }
 
 /**
@@ -306,22 +374,42 @@ export async function mend(project: Plain): Promise<string | undefined> {
     const said: string[] = [];
     for (const name of await halfDone()) {
       const work = join(store, name);
-      const plan: Plan | undefined = await readFile(planFile(work), "utf8").then(JSON.parse).catch(() => undefined);
+      const about = `Teletraan I was ended in the middle of a merge into ${top}.`;
+      if (await hasSign(work, signs.stays)) {
+        await keepOld(work);
+        continue;
+      }
+      const isOver = !(await succeeds(lstat(planFile(work)))) || (await hasSign(work, signs.over));
+      const plan = isOver ? undefined : await readPlan(work).catch(() => undefined);
+      if (!isOver && !plan) {
+        said.push(`${about} Its notes can't be read any more, so nothing was put back, and some files may be half done. ${await keepOld(work)}`);
+        continue;
+      }
       // Without a plan, it had not begun. And once the folder's branch has it, everything was in.
       if (plan && !(await succeeds(gitIn(project, ["merge-base", "--is-ancestor", plan.after, own])))) {
-        const lastSign = (await lstat(planFile(work))).mtimeMs;
-        // What is neither the old nor the new one can be half written. The person can only have saved it later.
-        const { saved, lost } = await putBack(project, work, plan, (_, there) => there !== undefined && there.mtimeMs > lastSign + 3000);
+        if ((await identityOf(top).catch(() => undefined)) !== plan.folder) {
+          // It can come back, such as the first of two sticks with the same letter.
+          if (!(await hasSign(work, signs.told))) said.push(`${about} There is another folder in that place now, so nothing was put back. When the first one is there again, that happens at the next start. The files as they were before are in ${join(work, "old")}.`);
+          await sign(work, signs.told).catch(() => {});
+          continue;
+        }
+        // After a power cut, not all of the copies have to be on the disk. The old ones have, and the new ones are in the store.
+        const names = plan.steps.filter(({ next }) => next && !isLink(next)).map(({ name }) => name);
+        await withIndex(store, undefined, async (index) => {
+          await gitIn(project, ["read-tree", plan.after], { GIT_INDEX_FILE: index });
+          await copyOut(project, index, work, "new", names);
+        }).catch(() => {});
+        const { saved, lost } = await putBack(project, work, plan, async (step, there) => !(await isCutOff(project, work, step, there)));
         const isWhole = saved.length + lost.length === 0;
         said.push([
-          `Teletraan I was ended in the middle of a merge into ${top}.`,
+          about,
           isWhole && "Your files are as they were before it, and the work is still in its copy.",
           lost.length > 0 && `These files could not be put back: ${listed(lost)}.`,
-          saved.length > 0 && `You saved these since then, so they stay as they are: ${listed(saved)}.`,
+          saved.length > 0 && `These hold something else by now, so they stay as they are: ${listed(saved)}.`,
           !isWhole && (await keepOld(work)),
         ].filter(Boolean).join(" "));
       }
-      await rm(work, { recursive: true, force: true });
+      await discard(work);
     }
     return said.join("\n") || undefined;
   });
@@ -331,14 +419,18 @@ export async function mend(project: Plain): Promise<string | undefined> {
  * Takes all steps, or none. The old and new versions of all files are in `work`. A file that moves is one that goes and
  * one that comes, and it stays as private as it was, together with a new folder around it. Returns the rights of what is gone.
  */
-async function change(project: Plain, after: string, steps: Step[], work: string, rights: Rights, comesFrom: Map<string, string>, finish: () => Promise<unknown>): Promise<Rights> {
+async function change(project: Plain, after: string, steps: Step[], work: string, rights: Rights, comesFrom: Map<string, string>, isMine: () => Promise<boolean>, finish: () => Promise<unknown>): Promise<Rights> {
   const { top } = project;
   const [going, coming] = [steps.filter(({ next }) => !next), steps.filter(({ next }) => next)];
-  const plan: Plan = { after, steps, around: {}, fresh: [] };
+  const plan: Plan = { folder: await identityOf(top), after, steps, around: {}, fresh: [] };
   const begun: Step[] = [];
   /** Files that we are finished with. If there is something else now, the person saved that. */
   const done = new Set<string>();
+  const goOn = async () => {
+    if (!(await isMine())) throw new Error("Another window took over.");
+  };
   const begin = async (step: Step) => {
+    await goOn();
     // The person can have saved it a moment ago.
     if (!isUntouched(factsOf(await look(join(top, step.name))), step.about)) throw new Error(`${step.name} changed at this very moment.`);
     begun.push(step);
@@ -359,7 +451,9 @@ async function change(project: Plain, after: string, steps: Step[], work: string
     const needed = new Set(coming.flatMap(({ name }) => foldersAround(name)));
     for (const folder of needed) if (!(await look(join(top, folder)))?.isDirectory()) plan.fresh.push(folder);
     plan.fresh.sort((one, other) => other.length - one.length);
-    await writeFile(planFile(work), JSON.stringify(plan));
+    // All of this must be on the disk for sure before the first file changes.
+    await forAll(steps.filter(({ now }) => now && !isLink(now)), 16, ({ name }) => settle(join(work, "old", name)));
+    await writeFile(planFile(work), JSON.stringify(plan), { flush: true });
     const fresh = new Set(plan.fresh);
 
     const gone: Rights = {};
@@ -381,38 +475,44 @@ async function change(project: Plain, after: string, steps: Step[], work: string
       }
       await removeEmpty(join(top, name));
     };
-    return await marking(planFile(work), async () => {
-      await forAll(going, 16, async (step) => {
-        await begin(step);
-        await unlink(join(top, step.name));
-        done.add(step.name);
-      });
-      // One that something else comes into stays, with its rights and all.
-      for (const { name } of going) for (const folder of await removeEmptied(top, name, needed)) gone[`${folder}/`] = plan.around[folder]! & 0o777;
-      // Links come last, one by one. Where capitals don't count, one of them could lead away what comes after it.
-      for (const [group, atOnce] of [[coming.filter(({ next }) => !isLink(next!)), 16], [coming.filter(({ next }) => isLink(next!)), 1]] as const) {
-        await forAll(group, atOnce, async (step) => {
-          const { name, now, next } = step;
-          const inWay = await onTheWay(top, name);
-          if (inWay) throw new Error(`${inWay} is in the way of ${name}.`);
-          const known = moves.get(next!.blob) ?? byName.get(comesFrom.get(name)!) ?? { file: 0o777, around: 0o777 };
-          await makeRoom(name, known.around);
-          await begin(step);
-          const allowed = rights[name] ?? (fresh.has(dirname(name)) ? known.file : known.file & known.around);
-          await write(project, work, step, "new", { isProgram: now && runs(now) !== runs(next!) ? runs(next!) : undefined, rights: allowed }).catch((error: NodeJS.ErrnoException) => {
-            // Then the person made this file a moment ago, and it is theirs.
-            if (error.code === "EEXIST") done.add(name);
-            throw error;
-          });
-          done.add(name);
-        });
-      }
-      await finish();
-      return gone;
+    await forAll(going, 16, async (step) => {
+      await begin(step);
+      await unlink(join(top, step.name));
+      done.add(step.name);
     });
+    // One that something else comes into stays, with its rights and all.
+    for (const { name } of going) for (const folder of await removeEmptied(top, name, needed)) gone[`${folder}/`] = plan.around[folder]! & 0o777;
+    // Links come last, one by one. Where capitals don't count, one of them could lead away what comes after it.
+    for (const [group, atOnce] of [[coming.filter(({ next }) => !isLink(next!)), 16], [coming.filter(({ next }) => isLink(next!)), 1]] as const) {
+      await forAll(group, atOnce, async (step) => {
+        const { name, now, next } = step;
+        const inWay = await onTheWay(top, name);
+        if (inWay) throw new Error(`${inWay} is in the way of ${name}.`);
+        const known = moves.get(next!.blob) ?? byName.get(comesFrom.get(name)!) ?? { file: 0o777, around: 0o777 };
+        await makeRoom(name, known.around);
+        await begin(step);
+        const allowed = rights[name] ?? (fresh.has(dirname(name)) ? known.file : known.file & known.around);
+        await write(project, work, step, "new", { isProgram: now && runs(now) !== runs(next!) ? runs(next!) : undefined, rights: allowed }).catch((error: NodeJS.ErrnoException) => {
+          // Then the person made this file a moment ago, and it is theirs.
+          if (error.code === "EEXIST") done.add(name);
+          throw error;
+        });
+        done.add(name);
+      });
+    }
+    // Once this is noted as done, the old versions go.
+    await forAll(coming.filter(({ next }) => !isLink(next!)), 16, ({ name }) => settle(join(top, name)));
+    await goOn();
+    await finish();
+    return gone;
   } catch (error) {
+    if (!(await isMine())) {
+      // That one puts back what was done, or did already. Two at once would only get into each other's way.
+      staying.add(work);
+      throw new Error("Another window of Teletraan I took over in the middle of this merge, because this one stood still for too long. It puts back what was done until then. Try the merge again.");
+    }
     const { message, code } = error as NodeJS.ErrnoException;
-    const { saved, lost } = await putBack(project, work, { ...plan, steps: begun }, (name) => done.has(name));
+    const { saved, lost } = await putBack(project, work, { ...plan, steps: begun }, ({ name }) => done.has(name));
     if (lost.length > 0) throw new Error(`Something went wrong, and these files could not be put back: ${listed(lost)}. ${await keepOld(work)}\n${message}`);
     const why = /^(EBUSY|EPERM|EACCES|ETXTBSY)$/.test(code ?? "") ? " Another program may have a file open, or it is not yours to change." : "";
     const but = saved.length > 0 ? ` You saved these at the same moment, and they stay as you saved them: ${listed(saved)}.` : "";

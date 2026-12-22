@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { alone, allDone } from "../src/store.ts";
-import { createWorkspace, keepChanges, lastMerge, mendFolder, mergeBranch, standing, undoMerge, type Workspace } from "../src/workspace.ts";
+import { createWorkspace, keepChanges, lastMerge, mendFolder, mergeBranch, newsOf, standing, undoMerge, type Workspace } from "../src/workspace.ts";
 import { git, putFiles, setup, until, useOwnHome } from "./setup.ts";
 
 useOwnHome();
@@ -90,7 +90,7 @@ describe("a merge that something gets into the way of", { concurrency: 4, timeou
     await sleep(4500);
     putFiles(folder, { "b.txt": "mine\n" });
     const said = (await mendFolder(folder))!;
-    assert.match(said, /You saved these since then, so they stay as they are: b\.txt\. As they were before, they are in .*old\.$/);
+    assert.match(said, /These hold something else by now, so they stay as they are: b\.txt\. As they were before, they are in .*old\.$/);
     assert.deepEqual(all(), { ...files, "b.txt": "mine\n" });
     assert.equal(readFileSync(join(said.match(/they are in (.*)\.$/)![1]!, "b.txt"), "utf8"), "b\n");
     putFiles(folder, { "b.txt": "b\n" });
@@ -98,6 +98,55 @@ describe("a merge that something gets into the way of", { concurrency: 4, timeou
     assert.deepEqual(all(), work);
     await undoMerge(folder);
     assert.deepEqual(all(), files);
+  });
+
+  test("after that, a file of the person's stays whatever its time is, and one that is half written doesn't", async (t) => {
+    const { folder, workspace, all, isIn, hold } = await open(t);
+    const [old, next] = ["old line\n", "new line, longer\n"].map((line) => line.repeat(300)) as [string, string];
+    putFiles(folder, { "long.txt": old });
+    const second = await createWorkspace(folder, "swift-1", join(folder, "../copies"));
+    for (const name of ["gone.txt", "old", "turns"]) rmSync(join(second.path, name), { recursive: true });
+    putFiles(second.path, { ...work, "long.txt": next });
+    await keepChanges(second, "Work");
+    const free = hold(60);
+    const { cut } = elsewhere(folder, second);
+    await until(() => isIn() && all()["long.txt"] === next);
+    await cut();
+    free();
+    // It got as far as this, and then there are zeros where the system had not written yet.
+    writeFileSync(join(folder, "long.txt"), Buffer.concat([Buffer.from(next.slice(0, 1024)), Buffer.from(old.slice(1024)), Buffer.alloc(100)]));
+    // A file that is moved into a folder brings its time along.
+    const long = new Date("2020-01-02T03:04:05Z");
+    putFiles(folder, { "a.txt": "a backup of mine\n", "new/e.txt": "the only one\n" });
+    for (const name of ["a.txt", "new/e.txt"]) utimesSync(join(folder, name), long, long);
+    // This puts the folder back first, and nobody looks at that right now. So the person hears it later, once.
+    const third = await createWorkspace(folder, "plover-1", join(folder, "../copies"));
+    assert.equal(readFileSync(join(third.path, "long.txt"), "utf8"), old);
+    assert.match((await newsOf(folder))!, /^Teletraan I was ended in the middle of a merge into .* These hold something else by now, so they stay as they are: (a\.txt, new\/e\.txt|new\/e\.txt, a\.txt)\. As they were before, they are in /);
+    assert.equal(await mendFolder(folder), undefined);
+    assert.deepEqual(all(), { ...files, "long.txt": old, "a.txt": "a backup of mine\n", "new/e.txt": "the only one\n" });
+    assert.equal(await standing(workspace, folder), "only here");
+  });
+
+  test("it is put back in the folder that it was, and not in another one that is there now", async (t) => {
+    const { folder, workspace, all, isIn, hold } = await open(t);
+    const free = hold(60);
+    const { cut } = elsewhere(folder, workspace);
+    await until(isIn);
+    await cut();
+    free();
+    // As with a second stick that has the same letter.
+    const away = `${folder} away`;
+    renameSync(folder, away);
+    putFiles(folder, { "a.txt": "another a\n", "new/e.txt": "another e\n" });
+    assert.match((await mendFolder(folder))!, /There is another folder in that place now, so nothing was put back\./);
+    assert.equal(await mendFolder(folder), undefined, "once is enough");
+    assert.deepEqual(all(), { "a.txt": "another a\n", "new/e.txt": "another e\n" });
+    // The first one is known by its new name, too.
+    assert.match((await mendFolder(away))!, /Your files are as they were before it/);
+    rmSync(folder, { recursive: true });
+    renameSync(away, folder);
+    assert.deepEqual([all(), await mendFolder(folder)], [files, undefined]);
   });
 
   test("two windows wait for each other, and nobody leaves before a merge is done", async (t) => {
@@ -137,6 +186,31 @@ describe("a merge that something gets into the way of", { concurrency: 4, timeou
     assert.equal(existsSync(lock), false);
     await assert.rejects(alone(lock, async () => assert.fail("no")), /no/);
     assert.deepEqual(readdirSync(join(lock, "..")).filter((name) => name.startsWith("door")), [], "also after a mistake");
+  });
+
+  test("a program that is paused keeps its turn, and one that lost it can tell", async (t) => {
+    const lock = join(setup(t).home, "door.lock");
+    await alone(lock, async (isMine) => {
+      assert.equal(await isMine(), true);
+      writeFileSync(lock, "someone else");
+      await sleep(1100);
+      assert.equal(await isMine(), false);
+    });
+    assert.equal(readFileSync(lock, "utf8"), "someone else", "that mark is not ours to take away");
+    rmSync(lock);
+    if (isWindows) return;
+    const code = `const { alone } = await import(${JSON.stringify(new URL("../src/store.ts", import.meta.url).href)}); await alone(${JSON.stringify(lock)}, () => new Promise((done) => process.stdin.once("data", done))); process.exit();`;
+    const child = spawn(process.execPath, ["--no-warnings", "--input-type=module", "-e", code], { stdio: ["pipe", "ignore", "inherit"] });
+    t.after(() => child.kill("SIGKILL"));
+    await until(() => existsSync(lock));
+    child.kill("SIGSTOP");
+    let isIn = false;
+    const waiting = alone(lock, async () => void (isIn = true));
+    await sleep(18_000);
+    assert.equal(isIn, false);
+    child.kill("SIGCONT");
+    child.stdin.write("go on");
+    await waiting;
   });
 
   test("a link stays a link, and what it leads to is left alone", { skip: isWindows && "Windows only lets some people make links" }, async (t) => {

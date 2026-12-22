@@ -10,7 +10,7 @@ import { nameOf, push, pushCommand, PushProblem, targetOf, unsentOf, type Target
 import { problemWith, projectAt } from "./folder.ts";
 import { inOnePiece } from "./store.ts";
 import type { Answer } from "./types.ts";
-import { adviceFor, branchOf, changedFiles, changesTo, changeSummary, headOf, isRepo, keepChanges, lastMerge, mergeBranch, removeWorkspace, standing, undoMerge, type Workspace } from "./workspace.ts";
+import { adviceFor, branchOf, changedFiles, changesTo, changeSummary, headOf, isRepo, keepChanges, lastMerge, mergeBranch, newsOf, removeWorkspace, standing, undoMerge, type Workspace } from "./workspace.ts";
 
 export const help = `/next                      what you can do now. To do one of these, type its number
 /approve <number>          allow one request, once. With --always, the same command every time
@@ -497,7 +497,13 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
     async run([command = "", ...words]) {
       if (!Object.hasOwn(commands, command)) return `There is no command called ${command}. Type /help to see them all.`;
       const work = () => orReason(() => commands[command]!(words));
-      return wholes.includes(command) ? inOnePiece(work) : work();
+      if (!wholes.includes(command)) return work();
+      return inOnePiece(async () => {
+        const said = await work();
+        // One that was cut off in another window is put back before anything else.
+        const news = await Promise.all([...new Set([repo, ...room.agents.map((agent) => agent.repo)])].map((place) => newsOf(place).catch(() => undefined)));
+        return [...news, said].filter(Boolean).join("\n");
+      });
     },
 
     say: (text) => orReason(() => say(text)),

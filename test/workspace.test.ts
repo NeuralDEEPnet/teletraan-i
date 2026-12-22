@@ -151,6 +151,7 @@ describe("an agent's copy", { concurrency: 4, timeout: 120_000 }, () => {
     assert.deepEqual([text("a.txt"), text("b.txt")], ["new", "new"]);
     await assert.rejects(undoMerge(repo, workspace.branch), /Something else came in after that, so take that back first: The second/);
     await undoMerge(repo, other.branch);
+    await assert.rejects(undoMerge(repo, other.branch), /Nothing of that agent is in there now/);
     assert.equal(await undoMerge(repo, workspace.branch), "The first");
     assert.deepEqual([text("a.txt"), text("b.txt")], ["a", "b"]);
   });

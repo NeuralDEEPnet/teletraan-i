@@ -78,13 +78,17 @@ export const storeOf = (folder: string, agent?: string): string => join(allStore
 
 export const isOfAgent = (store: string): boolean => /-[0-9a-f]{10}-[^\\/]+$/.test(store);
 
-/** Every store that there is for a folder. */
-export async function storesOf(folder: string): Promise<string[]> {
-  const mark = markOf(folder);
-  const names = (await readdir(allStores()).catch(() => [])).filter((name) => name === mark || name.startsWith(`${mark}-`));
+async function storesNamed(fits: (name: string) => boolean): Promise<string[]> {
+  const names = (await readdir(allStores()).catch(() => [])).filter(fits);
   const isReady = await Promise.all(names.map((name) => succeeds(lstat(join(allStores(), name, "folder.txt")))));
   return names.filter((_, index) => isReady[index]).map((name) => join(allStores(), name));
 }
+/** Every store that there is for a folder. */
+export function storesOf(folder: string): Promise<string[]> {
+  const mark = markOf(folder);
+  return storesNamed((name) => name === mark || name.startsWith(`${mark}-`));
+}
+export const everyStore = () => storesNamed(() => true);
 
 /** Runs Git on the person's own files. */
 export const gitIn = ({ top, store }: Project, args: string[], env?: NodeJS.ProcessEnv, input?: string): Promise<string> =>

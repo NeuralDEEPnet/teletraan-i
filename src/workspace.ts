@@ -1,14 +1,14 @@
 import { randomBytes } from "node:crypto";
-import { cp, lstat, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, cp, lstat, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { short } from "./briefing.ts";
-import { bringInto, inTheWay, isKept, mend, misplaced, type Rights } from "./bring.ts";
-import { addLeft, filesIn, forAll, gitIn, holdsHome, ignoredIn, isOfAgent, nothingLeft, otherLetters, plainNameOf, projectAt, storeOf, storesOf, type LeftOut, type Plain, type Project } from "./folder.ts";
+import { bringInto, inTheWay, isKept, mend, misplaced, wasCutOffIn, type Rights } from "./bring.ts";
+import { addLeft, everyStore, filesIn, forAll, gitIn, holdsHome, ignoredIn, isOfAgent, nothingLeft, otherLetters, plainNameOf, projectAt, storeOf, storesOf, type LeftOut, type Plain, type Project } from "./folder.ts";
 import type { Gate } from "./gate.ts";
 import { asNames, git, GitError, namesIn, noPrograms, succeeds } from "./git.ts";
 import { realTarget } from "./reach.ts";
-import { addParts, alone, beginFolder, forget, inTurn, own, stage, takeFolder, tipOf } from "./store.ts";
+import { addParts, alone, beginFolder, forget, inTurn, own, stage, takeFolder, tipOf, writeWhole } from "./store.ts";
 import type { Packages } from "./types.ts";
 
 export interface Workspace {
@@ -55,7 +55,7 @@ export const startAt = (commit: string, { parts, left, outgrown, commonDir }: Wo
 /** Gives an agent its own Git worktree and branch, outside the person's folder. */
 export async function createWorkspace(repo: string, id: string, root: string, start?: Start): Promise<Workspace> {
   const { top, store } = await projectAt(repo);
-  if (store) await mendFolder(top);
+  if (store) await mendStores(top);
   const from: Start | undefined = start ?? (store ? await beginFolder({ top, store }, id) : undefined);
   const branch = `teletraan/${id}`;
   const path = join(root, plainNameOf(top), id);
@@ -227,7 +227,7 @@ export async function catchUp(workspace: Workspace, repo: string): Promise<News>
   const head = await lastCommit(workspace);
   const holds = (commit: string, older: string) => succeeds(safeGit(workspace, ["merge-base", "--is-ancestor", older, commit]));
   if (store && !(await holds(own, head))) return stays;
-  if (store) await mendFolder(top);
+  if (store) await mendStores(top);
   // One that was too big can fit again, such as once what a build made is gone.
   const mayFit = workspace.outgrown && !holdsHome(top);
   const now = store ? await takeFolder({ top, store }, [...(mayFit ? [["."]] : []), workspace.parts!], head) : { commit: await headOf(repo) };
@@ -367,7 +367,7 @@ async function noteMerges(commonDir: string, change: (merges: Merge[]) => Merge[
   // What the person took back can come back in for as long as the agent's branch is there.
   const canComeBack = ({ undone, replacedBy, branch }: Merge) => undone && !replacedBy && branches.has(`refs/heads/${branch}`);
   await mkdir(dirname(mergesFile(commonDir)), { recursive: true });
-  await writeFile(mergesFile(commonDir), JSON.stringify(merges.filter((merge, index) => index >= merges.length - 20 || canComeBack(merge)), null, 2));
+  await writeWhole(mergesFile(commonDir), JSON.stringify(merges.filter((merge, index) => index >= merges.length - 20 || canComeBack(merge)), null, 2));
 }
 
 /** A merge that is part of what the person has now, what took it back there, if something did, and whether something newer came after that. */
@@ -409,13 +409,32 @@ async function turn(project: Project, from: string, to: string, message: string)
 async function inTurnAt<T>(repo: string, act: () => Promise<T>): Promise<T> {
   const { top, store } = await projectAt(repo);
   const lock = store ? `${storeOf(top)}.merge` : join(dirname(mergesFile(await commonDirOf(repo))), "merge.lock");
-  return inTurn(`merge ${realTarget(top)}`, () => alone(lock, async () => (await mendFolder(repo), act())));
+  return inTurn(`merge ${realTarget(top)}`, () => alone(lock, async () => (await mendStores(repo), act())));
 }
 
-/** Puts a folder back as it was if a merge into it was cut off, such as by a power cut. Returns what the person should know about that. */
+const newsFile = (repo: string) => `${storeOf(resolve(repo))}.news`;
+/** Puts a folder back as it was if a merge into it was cut off, such as by a power cut. What the person should know about that waits for them. */
+async function mendStores(repo: string, more: string[] = []): Promise<void> {
+  const top = resolve(repo);
+  const said = await Promise.all([...new Set([...(await storesOf(top)), ...more])].map((store) => mend({ top, store })));
+  for (const about of said.filter(Boolean)) await appendFile(newsFile(repo), `${about}\n`);
+}
+/** What the person should know about a merge that was cut off. They hear it once. */
+export async function newsOf(repo: string): Promise<string | undefined> {
+  // Two windows can ask at the same moment.
+  const taken = `${newsFile(repo)}.${randomBytes(4).toString("hex")}`;
+  if (!(await succeeds(rename(newsFile(repo), taken)))) return undefined;
+  const said = await readFile(taken, "utf8");
+  await rm(taken, { force: true });
+  return said.trim() || undefined;
+}
+/** Does that when a folder is opened, also if it has another name since then, and tells about it. */
 export async function mendFolder(repo: string): Promise<string | undefined> {
-  const said = await Promise.all((await storesOf(repo)).map((store) => mend({ top: resolve(repo), store })));
-  return said.filter(Boolean).join("\n") || undefined;
+  const top = resolve(repo);
+  const stores = await everyStore();
+  const areAbout = await Promise.all(stores.map((store) => wasCutOffIn({ top, store }).catch(() => false)));
+  await mendStores(top, stores.filter((_, index) => areAbout[index]));
+  return newsOf(repo);
 }
 
 /** Brings an agent's work into the person's folder, or into the branch that they are on. Also if they took it back before. Returns whether that changed anything. */
@@ -443,11 +462,14 @@ export const mergeBranch = (repo: string, workspace: Workspace, title = workspac
     return merge !== undefined;
   });
 
+/** Every place where merges into this folder are noted. */
+async function notesOf(repo: string): Promise<{ project: Project; commonDir: string }[]> {
+  const now = await commonDirOf(repo);
+  return Promise.all((await commonDirsOf(repo)).map(async (commonDir) => ({ commonDir, project: commonDir === now && (await isRepo(repo)) ? { top: await topOf(repo) } : { top: resolve(repo), store: commonDir } })));
+}
 /** The last merge here that is still in place, and where it is noted. */
 async function lastIn(repo: string): Promise<{ merge: Present; project: Project; commonDir: string } | undefined> {
-  const now = await commonDirOf(repo);
-  const found = await Promise.all((await commonDirsOf(repo)).map(async (commonDir) => {
-    const project = commonDir === now && (await isRepo(repo)) ? { top: await topOf(repo) } : { top: resolve(repo), store: commonDir };
+  const found = await Promise.all((await notesOf(repo)).map(async ({ project, commonDir }) => {
     // Two can come in at the same moment. Then the order of the list counts.
     for (const noted of (await mergesIn(commonDir)).reverse().sort((one, other) => (other.at ?? 0) - (one.at ?? 0))) {
       const [merge] = await presentIn(project, [noted]);
@@ -464,7 +486,10 @@ export const undoMerge = (repo: string, branch?: string): Promise<string> =>
   inTurnAt(repo, async () => {
     const last = await lastIn(repo);
     if (!last) throw new Error("Nothing that Teletraan I merged here is left to take back.");
-    if (branch && last.merge.branch !== branch) throw new Error(`Something else came in after that, so take that back first: ${last.merge.title}`);
+    if (branch && last.merge.branch !== branch) {
+      const its = await Promise.all((await notesOf(repo)).map(async ({ project, commonDir }) => presentIn(project, (await mergesIn(commonDir)).filter((merge) => merge.branch === branch))));
+      throw new Error(its.flat().some(({ undone }) => !undone) ? `Something else came in after that, so take that back first: ${last.merge.title}` : "Nothing of that agent is in there now, so there is nothing to take back.");
+    }
     const { merge, project, commonDir } = last;
     const undone = await turn(project, merge.after, merge.before, `Undo: ${merge.title}`);
     await bring(project, undone, merge.rights);

@@ -79,12 +79,24 @@ describe("command line, without a terminal", { concurrency: 4, timeout: 60_000 }
 
 /** Opens a program in a terminal's window, closes that window once the program greets, and tells how the program ended. */
 const inWindow = `
-import os, pty, sys
+import os, pty, signal, sys
 pid, window = pty.fork()
 if pid == 0: os.execv(sys.argv[1], sys.argv[1:])
-said = b""
-while b"/help" not in said: said += os.read(window, 65536)
+said, waitsFor = b"", "its greeting"
+def late(*_):
+    os.kill(pid, signal.SIGKILL)
+    print("still waited for", waitsFor, said)
+    sys.stdout.flush()
+    os._exit(1)
+signal.signal(signal.SIGALRM, late)
+signal.alarm(45)
+while b"/help" not in said:
+    more = os.read(window, 65536)
+    if not more: sys.exit("it ended early: " + repr(said))
+    said += more
+waitsFor = "its window to close"
 os.close(window)
+waitsFor = "its end"
 print(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))`;
 const hasWindows = process.platform !== "win32" && spawnSync("python3", ["-c", "import os; os.waitstatus_to_exitcode"]).status === 0;
 

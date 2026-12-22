@@ -65,9 +65,11 @@ export function markOpen(folder: string, room: string): () => void {
   return close;
 }
 
-export const isOpen = (folder: string, room: string): Promise<boolean> =>
+/** Whether a program holds this open. Nothing comes back if that can't be told. */
+export const seeOpen = (folder: string, room: string): Promise<boolean | undefined> =>
   new Promise((resolve) => {
     const socket = connect(doorOf(folder, room));
-    socket.once("connect", () => resolve(true)).once("error", () => resolve(false));
+    socket.once("connect", () => resolve(true)).once("error", ({ code }: NodeJS.ErrnoException) => resolve(/^(ENOENT|ECONNREFUSED)$/.test(code!) ? false : undefined));
     socket.once("connect", () => socket.destroy());
   });
+export const isOpen = async (folder: string, room: string): Promise<boolean> => (await seeOpen(folder, room)) === true;
