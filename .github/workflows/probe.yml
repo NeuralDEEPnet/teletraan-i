@@ -1,0 +1,29 @@
+name: Probe
+on: push
+permissions:
+  contents: read
+jobs:
+  first:
+    runs-on: windows-11-arm
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: ./probe/first.ps1
+        shell: powershell
+  drive:
+    runs-on: windows-11-arm
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci && npm install --global @anthropic-ai/claude-code@2.1.354
+        shell: bash
+      - run: Get-Content windows-sandbox.ps1 -Raw | Invoke-Expression
+        shell: powershell
+      - run: ./probe/drive.ps1
+        shell: powershell
