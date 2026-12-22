@@ -10,7 +10,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { openGate, type Gate } from "../src/gate.ts";
 import { askWhatIsLeft } from "../src/plan.ts";
 import { claude } from "../src/providers/claude.ts";
-import { codex } from "../src/providers/codex.ts";
+import { codex, withoutShell } from "../src/providers/codex.ts";
 import type { AgentEvent, Answer, ApprovalRequest, Approver } from "../src/types.ts";
 import { findExecutable } from "../src/which.ts";
 import { createWorkspace, placeForPackages } from "../src/workspace.ts";
@@ -452,6 +452,20 @@ describe("claude: its own tool for reading asks only for places that its command
 });
 
 describe("codex only", { concurrency: 4 }, () => {
+  test("a command is shown without the system's own shell around it, and with any other one", () => {
+    const power = String.raw`"C:\\Program Files\\PowerShell\\7\\pwsh.exe"`;
+    for (const [line, shown] of [
+      ["/bin/bash -lc 'npm test'", "npm test"],
+      [`/bin/zsh -lc "echo \\"it's\\" "'$HOME > '"\\\\ a.txt"`, `echo "it's" $HOME > \\ a.txt`],
+      [`${power} -Command 'npm ci; npm test'`, "npm ci; npm test"],
+    ] as const) assert.equal(withoutShell(line), shown);
+    const others = [
+      "npm test", "/tmp/bash -lc 'npm test'", "/bin/bash -lc 'npm test' more", "/bin/bash --rcfile it -c 'npm test'", "/bin/bash -lc 'npm test",
+      `${power.replace("Program Files", String.raw`Program Files\\..\\Users`)} -Command 'npm test'`,
+    ];
+    for (const line of others) assert.equal(withoutShell(line), line);
+  });
+
   const startIn = (t: TestContext, executable: string) => {
     const { home, repo } = setup(t);
     const events: AgentEvent[] = [];

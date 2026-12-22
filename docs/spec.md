@@ -105,7 +105,7 @@ Teletraan I starts the provider's own, unmodified program and tells it which lim
 | Environment variables that look like keys | Removed | Removed |
 | Settings files | None are loaded | The user's, but with our limits, and without hooks, apps, plugins and MCP servers |
 | What enforces this | Its sandbox on macOS and Linux | Its sandbox on macOS and Linux |
-| On Windows | No sandbox, so it asks before every command | Its older sandboxes can't limit what is read, so it asks before every command. Its newest one, MXC, can. We have not tested that yet |
+| On Windows | No sandbox, so it asks before every command | The containers of Windows 11 (MXC), from 24H2 on. Where they don't work, it asks before every command, because its older sandboxes can't limit what is read |
 
 If Claude Code can't start its sandbox on macOS or Linux, or Codex does not confirm the limits, the agent does no work.
 
@@ -127,7 +127,7 @@ Codex brings a gate of its own, and we give it the same rules. It is switched on
 
 On macOS, some programs check certificates with the system, which doesn't know the gate. That concerns pip and the fonts in a Next.js build. Agents are told of another way for both.
 
-Other kinds of packages, such as Maven or NuGet, still ask, and so does everything on Windows.
+Other kinds of packages, such as Maven or NuGet, still ask, and so does every download on Windows. A container there could only reach the gate together with everything else on the computer that listens, such as a database or another proxy.
 
 ## Safety rules
 

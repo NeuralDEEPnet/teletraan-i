@@ -16,4 +16,4 @@ jobs:
       - shell: bash
         run: |
           which go cargo python dotnet || true
-          timeout 480 node probe/boxed.ts
+          timeout 480 node probe/boxed.ts "go build" cargo "git bash"

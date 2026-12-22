@@ -17,7 +17,7 @@ const only = process.argv.slice(2);
 const commands: [string, string][] = [
   ["npm test, with a server of its own", "npm test 2>&1 | Select-Object -Last 14"],
   ["go build and test", "cd go; go build -o lantern.exe .; ./lantern.exe; go test ./..."],
-  ["cargo build", "cd rust; cargo run --offline 2>&1 | Select-Object -Last 5"],
+  ["cargo build", "cd rust; $t = Get-Date; cargo build --offline *> out.txt; \"$LASTEXITCODE $((Get-Date) - $t)\" >> out.txt; ./target/debug/lantern.exe >> out.txt"],
   ["python tests", "cd py; python -m unittest 2>&1 | Select-Object -Last 4"],
   ["a virtual environment", "cd py; python -m venv .venv; ./.venv/Scripts/python -c \"print('lit')\""],
   ["git", "git status --short | Select-Object -First 5; git log --oneline; git diff --stat"],
@@ -32,6 +32,7 @@ for (const [what, run] of commands.filter(([what]) => only.length === 0 || only.
   const agent = codex.start({ prompt: "x", cwd: workspace.path, readOnly: [workspace.commonDir], packages, approve: async ({ detail }) => (console.log("   ASKS:", detail.slice(0, 200)), { allow: false }), onEvent: () => {}, executable, env: { ...process.env, CODEX_HOME: codexHome, CODEX_API_KEY: "test-only" } });
   const outcome = await agent.done; const said = model.requests.at(-1)?.match(/"type":"[a-z_]+_output".{0,3000}/g)?.at(-1) ?? "nothing";
   console.log(`== ${what}: ${outcome}, ${((Date.now() - t) / 1000).toFixed(1)} s\n${said.replace(/\\r?\\n/g, "\n").replace(/\\r/g, "").slice(0, 1600)}`);
+  if (what.includes("cargo")) { const { existsSync, readFileSync } = await import("node:fs"); console.log("   its own log:", existsSync(join(workspace.path, "rust/out.txt")) ? readFileSync(join(workspace.path, "rust/out.txt"), "utf8").slice(-600) : "none"); }
   await model.close();
 }
 process.exit();

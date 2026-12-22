@@ -12,7 +12,7 @@ const installAll = "- Installed packages are not in your copy. If you need them,
 
 const inWindowsSandbox = `- Commands run in this folder without approval. The network and everything outside this folder need the person's approval. Ask only when the task needs it, and say why in one short sentence.
 ${installAll}
-- Commands can't write in the home folder.`;
+- Commands can't write in the home folder. Git Bash and the programs that come with it, such as sed, don't start in this sandbox. Use PowerShell.`;
 
 const asking = `- Every command needs the person's approval here, and so does everything outside this folder. Run only what the task needs, keep each command easy to read, and say why in one short sentence.
 ${installAll}`;
