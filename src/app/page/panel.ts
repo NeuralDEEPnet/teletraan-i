@@ -35,7 +35,7 @@ const watcher = new IntersectionObserver((marks) => {
 const watch = (element: HTMLElement | null) => element && watcher.observe(element);
 
 export function approve(request: RequestView): void {
-  if (!ui.seen.has(request.number)) return document.querySelector(".ask")?.scrollBy({ top: 200, behavior: "smooth" });
+  if (!ui.seen.has(request.number)) return document.querySelector(".ask > div")?.scrollBy({ top: 200, behavior: "smooth" });
   if (!isSettled(request)) return;
   // What can't be undone takes two separate presses.
   if (request.risks.length > 0) {
@@ -66,19 +66,20 @@ function requestCard(request: RequestView, more: number): ComponentChild {
   const { number, agent, action, detail, reason, risks, until } = request;
   const canApprove = isSettled(request);
   return h("section", { class: "ask", key: number, "aria-labelledby": "asks" },
-    risks.length > 0 && h("p", { class: "risks" }, risks.map((risk) => h("span", null, icon(risk), risk[0]!.toUpperCase() + risk.slice(1)))),
-    h("h3", { id: "asks" }, `${nameOf(agent)} ${wants[action] ?? `wants to use ${action}`}`),
-    h("pre", null, detail.split(lookAlikes).map((part, index) => (index % 2 ? h("mark", null, part) : part))),
-    h("i", { "data-end": number, ref: watch }),
-    reason && h("p", null, h("b", null, "It says: "), reason),
-    risks.length > 0 && h("p", null, "Look twice. To approve this, you press twice."),
-    until && h("p", null, `Autopilot refuses this at ${time(new Date(until))} and goes on, unless you answer before.`),
+    h("div", null,
+      risks.length > 0 && h("p", { class: "risks" }, risks.map((risk) => h("span", null, icon(risk), risk[0]!.toUpperCase() + risk.slice(1)))),
+      h("h3", { id: "asks" }, `${nameOf(agent)} ${wants[action] ?? `wants to use ${action}`}`),
+      h("pre", null, detail.split(lookAlikes).map((part, index) => (index % 2 ? h("mark", null, part) : part))),
+      h("i", { "data-end": number, ref: watch }),
+      reason && h("p", null, h("b", null, "It says: "), reason),
+      risks.length > 0 && h("p", null, "Look twice. To approve this, you press twice."),
+      until && h("p", null, `Autopilot refuses this at ${time(new Date(until))} and goes on, unless you answer before.`),
+      more > 0 && h("p", { class: "more" }, `${plural(more, "more request")} after this one.`)),
     h("div", { class: "actions" },
       h("button", { class: `go ${isArmed(request) ? "armed" : ""}`, disabled: !canApprove, onClick: () => approve(request) },
-        isArmed(request) ? "Press again to approve" : canApprove || ui.seen.has(number) ? "Approve once" : "Read it to the end first"),
+        isArmed(request) ? "Press again" : canApprove || ui.seen.has(number) ? "Approve once" : "Read to the end"),
       h("button", { onClick: () => refuse(request) }, "Refuse"),
-      h("input", { id: "why", placeholder: "Why not?", "aria-label": "Reason, if you refuse", autocomplete: "off" })),
-    more > 0 && h("p", { class: "more" }, `${plural(more, "more request")} after this one.`));
+      h("input", { id: "why", placeholder: "Why not?", "aria-label": "Reason, if you refuse", autocomplete: "off" })));
 }
 
 // ---------- What it said and did ----------

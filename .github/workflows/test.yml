@@ -12,18 +12,14 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: git archive --format=tar.gz --prefix=teletraan-i/ --output=program.tar.gz HEAD
-      - run: time TELETRAAN_FROM="file://$PWD/program.tar.gz" sh install.sh
-      - run: npm install --global @anthropic-ai/claude-code@2.1.354 && npm ci --ignore-scripts
-      - run: |
-          mkdir -p shots ~/code/lantern && cd ~/code/lantern && git init -q -b main && echo hi > a.txt && git add -A && git -c user.name=Me -c user.email=me@example.com commit -qm start && cd -
-          ls -la ~ | grep "\\.\(bash\|z\|prof\)"; echo "--- .bash_profile"; cat ~/.bash_profile; echo "--- .bashrc"; cat ~/.bashrc
-          echo "export ANTHROPIC_API_KEY=t PATH=\"$(dirname "$(which claude)"):\$PATH\"" >> ~/.bash_profile
-          node probe/icon.ts
+      - run: TELETRAAN_FROM="file://$PWD/program.tar.gz" sh install.sh
+      - run: npm install --global @anthropic-ai/claude-code@2.1.354 && npm ci
+      - run: node probe/atwork.ts
       - if: always()
-        run: for f in shots/*.png; do sips -s format jpeg -s formatOptions 55 --resampleWidth 1500 "$f" --out "${f%.png}.jpg" > /dev/null; done; ls -la shots; bash probe/show.sh shots/*.jpg
+        run: for f in shots/*.png; do sips -s format jpeg -s formatOptions 60 --resampleWidth 1500 "$f" --out "${f%.png}.jpg" > /dev/null; done; ls -la shots; bash probe/show.sh shots/*.jpg
   windows:
     runs-on: windows-latest
-    timeout-minutes: 8
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
@@ -34,34 +30,15 @@ jobs:
         run: |
           $env:TELETRAAN_FROM = "program.tar.gz"
           Get-Content install.ps1 -Raw | Invoke-Expression
-      - run: npm install --global "@anthropic-ai/claude-code@2.1.354"; npm ci --ignore-scripts
-      - shell: powershell
-        run: |
-          New-Item shots -ItemType Directory -Force | Out-Null
-          $start = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs"
-          Get-ChildItem $start -Recurse | Select-Object FullName, Length | Format-Table -AutoSize | Out-String -Width 200
-          $link = (New-Object -ComObject WScript.Shell).CreateShortcut("$start\Teletraan I.lnk"); $link | Format-List | Out-String
-          function Shot($name) {
-            Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-            $area = [System.Windows.Forms.SystemInformation]::VirtualScreen
-            $picture = New-Object System.Drawing.Bitmap $area.Width, $area.Height
-            [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
-            $picture.Save("$PWD\shots\$name.png")
-          }
-          $env:ANTHROPIC_API_KEY = "t"
-          Start-Process "$start\Teletraan I.lnk"; Start-Sleep 9; Shot "1-start"
-          Get-Process electron -ErrorAction SilentlyContinue | Select-Object Id, MainWindowTitle, Path | Format-Table -AutoSize | Out-String -Width 200
-          Get-Process electron -ErrorAction SilentlyContinue | Stop-Process -Force
-          Get-ChildItem $start | Select-Object Name | Out-String
-      - run: node probe/notify.ts
-        if: always()
+      - run: npm install --global "@anthropic-ai/claude-code@2.1.354"; npm ci
+      - run: node probe/atwork.ts
       - if: always()
         shell: powershell
         run: |
           Add-Type -AssemblyName System.Drawing
           Get-ChildItem shots -Filter *.png | ForEach-Object {
             $p = [System.Drawing.Image]::FromFile($_.FullName); $c = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object MimeType -eq "image/jpeg"
-            $o = New-Object System.Drawing.Imaging.EncoderParameters 1; $o.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality, [long]60)
+            $o = New-Object System.Drawing.Imaging.EncoderParameters 1; $o.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality, [long]62)
             $p.Save(($_.FullName -replace "png$", "jpg"), $c, $o)
           }
       - if: always()

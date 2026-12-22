@@ -19,7 +19,7 @@
 }
 * { box-sizing: border-box; min-width: 0; }
 html, body { height: 100%; }
-body { margin: 0; overflow: hidden; color: var(--ink); font: 15px/1.45 var(--face); background: var(--metal) var(--metal-tile); background-size: 900px; }
+body { margin: 0; overflow: hidden; color: var(--ink); font: 15px/1.45 var(--face); background: var(--metal) var(--metal-tile, none); background-size: 900px; }
 h1, h2, h3, h4, p, ul, ol, dl, dd, pre { margin: 0; padding: 0; }
 h1, h2, h3, h4 { font-family: var(--title); text-wrap: balance; }
 ul, ol { list-style: none; }
@@ -222,7 +222,10 @@ details[open] > summary::before { content: "−"; }
 .next button:not(.first) kbd { border-color: var(--line); color: var(--dim); }
 .next .sure { display: flex; flex-wrap: wrap; gap: 7px; }
 .panel > .next { flex: none; max-height: 45%; overflow: auto; padding: 11px 18px 13px; border-top: 1.5px solid var(--line); scrollbar-color: var(--line) transparent; scrollbar-width: thin; }
-.ask { flex: 0 1 auto; max-height: 62%; overflow: auto; padding: 13px 18px 14px; background: linear-gradient(168deg, #fff, #dcf0ff); color: var(--navy); box-shadow: 0 -6px 22px #dff3ff55; scrollbar-width: thin; }
+.ask { flex: 0 1 auto; display: flex; flex-direction: column; min-height: 0; max-height: 62%; background: linear-gradient(168deg, #fff, #dcf0ff); color: var(--navy); box-shadow: 0 -6px 22px #dff3ff55; }
+/* The buttons stay where they are when a long request scrolls. */
+.ask > div:first-child { padding: 13px 18px 3px; overflow: auto; scrollbar-width: thin; }
+.ask .actions { flex: none; margin: 0; padding: 9px 18px 14px; }
 .ask h3 { font-size: 18px; line-height: 1.25; }
 .ask p { margin-top: 7px; }
 .ask pre { margin-top: 8px; padding: 9px 11px; border-radius: 7px; background: var(--navy); color: var(--ink); font-size: 14px; }
@@ -241,7 +244,7 @@ details[open] > summary::before { content: "−"; }
 .ask .actions .go { border-color: #0b4a82; background: #0b4a82; color: #fff; }
 .ask .actions .go.armed { border-color: var(--red); background: var(--red); }
 .ask .actions button:hover:enabled { filter: brightness(1.15); }
-.ask .actions input { flex: 1 1 150px; }
+.ask .actions input { flex: 1 1 84px; }
 input, textarea, select { min-height: 42px; padding: 0 12px; border: 1.5px solid var(--line); border-radius: 7px; background: #052340; color: var(--ink); }
 textarea { padding: 9px 12px; resize: none; field-sizing: content; line-height: 1.4; }
 ::placeholder { color: #9cc4e0; opacity: 1; }
@@ -366,5 +369,8 @@ dialog .advice { margin-top: 14px; }
 }
 /* The agents need the room more. */
 @media (max-height: 1040px) { .with-drawer .builds { display: none; } }
-@media (max-height: 800px) { .drawer { height: 170px; } }
+@media (max-height: 800px) {
+  .drawer { height: 170px; }
+  .scroll:has(+ .ask) { min-height: 46px; }
+}
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
