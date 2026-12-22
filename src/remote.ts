@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
-import { commandFor } from "./which.ts";
+import { commandFor, gitProgram } from "./which.ts";
 import { branchOf, git } from "./workspace.ts";
 
 /** Where the person's branch goes when they push it. */
@@ -96,7 +96,7 @@ export class PushProblem extends Error {
 
 /** What to run to push. In a terminal, Git can also ask the person to sign in. */
 export const pushCommand = (repo: string, { remote, branch, name, isNew }: Target): string[] =>
-  ["git", "-C", repo, "push", ...(isNew ? ["--set-upstream"] : []), remote, `refs/heads/${branch}:refs/heads/${name}`];
+  [gitProgram(), "-C", repo, "push", ...(isNew ? ["--set-upstream"] : []), remote, `refs/heads/${branch}:refs/heads/${name}`];
 
 /** Runs a program without our terminal, where it could ask the person something in the middle of everything else. */
 async function runApart([program, ...args]: string[], env: NodeJS.ProcessEnv): Promise<{ ok: boolean; text: string }> {

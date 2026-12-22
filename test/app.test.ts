@@ -124,7 +124,7 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
   });
 
   test("a failed build shows why, and its repair can be pushed after a look at what goes out", async (t) => {
-    const { start, home, repo } = await open(t, { run: "echo new> page.txt" });
+    const { start, home, repo } = await open(t, { run: "echo new> page.txt", leave: "To mend it" });
     putFiles(repo, { ".github/workflows/ci.yml": "on: push\n" });
     const github = new FakeGitHub(home, { isSignedIn: false });
     const bare = putOnGitHub(home, repo);
@@ -147,6 +147,7 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
     await page.keyboard.press("b");
     await page.locator(".build-list pre", { hasText: "not ok 1 - <b>it</b> adds" }).waitFor();
     await page.getByRole("button", { name: "Fix it" }).click();
+    await page.getByRole("button", { name: "Approve once" }).click();
     await lead.getByRole("button", { name: "See what changed" }).waitFor();
     await page.getByRole("tab", { name: "Changes" }).click();
     await page.getByRole("button", { name: "Merge into my branch" }).click();

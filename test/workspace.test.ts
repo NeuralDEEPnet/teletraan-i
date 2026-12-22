@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, readFileSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, copyFileSync, existsSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, test, type TestContext } from "node:test";
@@ -134,6 +135,14 @@ describe("an agent's copy", { concurrency: 4, timeout: 60_000 }, () => {
     const status = git(repo, "status", "--porcelain");
     await assert.rejects(mergeBranch(repo, workspace), /in the middle of a merge/);
     assert.equal(git(repo, "status", "--porcelain"), status, "the merge they are working on is still there");
+  });
+
+  test("a program in the project that is called like Git is never run", (t) => {
+    const { repo } = setup(t);
+    // Windows is the system that looks there first.
+    copyFileSync(process.execPath, join(repo, process.platform === "win32" ? "git.exe" : "git"));
+    const code = `import { git } from ${JSON.stringify(new URL("../src/workspace.ts", import.meta.url))}; console.log(await git(["--version"]));`;
+    assert.match(execFileSync(process.execPath, ["--input-type=module", "--eval", code], { cwd: repo }).toString(), /^git version /);
   });
 
   test("a program that an agent plants for Git to run is never run", async (t) => {

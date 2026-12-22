@@ -363,4 +363,7 @@ dialog .advice { margin-top: 14px; }
   .key { min-width: 70px; }
   .key:last-child { min-width: 96px; }
 }
+/* The agents need the room more. */
+@media (max-height: 1040px) { .with-drawer .builds { display: none; } }
+@media (max-height: 800px) { .drawer { height: 170px; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

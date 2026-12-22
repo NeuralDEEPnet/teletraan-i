@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import type { Gate } from "./gate.ts";
 import { homeOf, isInside } from "./reach.ts";
 import type { Packages } from "./types.ts";
+import { gitProgram } from "./which.ts";
 
 export interface Workspace {
   path: string;
@@ -35,7 +36,7 @@ export async function placeForPackages(workspace: Workspace, { port, authorities
 
 export async function git(args: string[], env?: NodeJS.ProcessEnv): Promise<string> {
   try {
-    const { stdout } = await promisify(execFile)("git", args, { maxBuffer: 256 * 1024 * 1024, env: { ...process.env, ...env }, windowsHide: true });
+    const { stdout } = await promisify(execFile)(gitProgram(), args, { maxBuffer: 256 * 1024 * 1024, env: { ...process.env, ...env }, windowsHide: true });
     return stdout;
   } catch (error) {
     throw new Error((error as { stderr?: string }).stderr?.trim() || String(error));

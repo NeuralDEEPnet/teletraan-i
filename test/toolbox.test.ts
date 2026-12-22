@@ -6,6 +6,8 @@ import { providers } from "../src/room.ts";
 import { FakeGitHub } from "./fake-github.ts";
 import { putFiles, setup, until } from "./setup.ts";
 
+const { PATH } = process.env;
+
 /** Stands in for Claude Code: it waits until the person signed in on the website, which here means that a file appears. */
 const program = `#!${process.execPath}
 const { existsSync } = require("node:fs");
@@ -69,9 +71,10 @@ test("a tool that is missing can be installed and signed in to, with its makers'
 });
 
 test("GitHub's own program gives a code for its page, and waits there", { timeout: 60_000 }, async (t) => {
+  process.env.PATH = PATH;
   const { home } = setup(t);
   const github = new FakeGitHub(home, { isSignedIn: false });
-  process.env.PATH = [github.folder, process.env.PATH].join(delimiter);
+  process.env.PATH = [github.folder, PATH].join(delimiter);
   const toolbox = openToolbox(() => {});
   t.after(() => toolbox.close());
   assert.equal(toolbox.view().gitHubSignIn, undefined);
