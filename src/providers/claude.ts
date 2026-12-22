@@ -78,7 +78,9 @@ const aboutSandbox: { [system in NodeJS.Platform]?: string } = {
 
 /** pnpm 12 insists on a lock in this folder. It has to be there before the sandbox starts, and to be no link to another place. */
 function pnpmLocks(): string[] {
-  const user = process.getuid!();
+  const user = process.getuid?.();
+  // On Windows, it is in the folder for temporary files.
+  if (user === undefined) return [];
   const folder = `/tmp/pnpm-store-operation-locks-${user}`;
   try {
     mkdirSync(folder, { mode: 0o700 });

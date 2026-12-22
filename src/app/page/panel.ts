@@ -199,10 +199,9 @@ function changesTab(agent: AgentView): ComponentChild {
 
 function limitsTab(agent: AgentView): ComponentChild {
   const { asksFirst } = agent;
-  // On Windows, its sandbox has no gate for packages.
-  const downloads = !navigator.userAgent.includes("Windows");
   const known = view.desk?.everyTime ?? [];
-  const detail = view.tools.find(({ id }) => id === agent.provider)?.detail;
+  const tool = view.tools.find(({ id }) => id === agent.provider);
+  const downloads = tool?.canDownload !== false;
   return h("div", { class: "limits" },
     h("h4", null, "It may, without asking"),
     h("ul", null,
@@ -222,7 +221,7 @@ function limitsTab(agent: AgentView): ComponentChild {
     h("h4", null, "It can’t"),
     h("ul", null, h("li", null, "Change your own files or your Git branches"), !asksFirst && h("li", null, "Look into the rest of your home folder"), h("li", null, "See the keys of other services")),
     h("h4", null, "Sign-in"),
-    h("p", null, `It uses your own ${toolName(agent.provider)}${detail ? ` (${detail})` : ""}. Teletraan I never sees the password.`));
+    h("p", null, `It uses your own ${toolName(agent.provider)}${tool?.detail ? ` (${tool.detail})` : ""}. Teletraan I never sees the password.`));
 }
 
 // ---------- The panel ----------
