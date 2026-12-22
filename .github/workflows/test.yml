@@ -3,17 +3,14 @@ on: push
 permissions:
   contents: read
 jobs:
-  win11:
+  person:
+    strategy: { fail-fast: false, matrix: { tool: [claude, codex] } }
     runs-on: windows-11-arm
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
-      - uses: actions/setup-node@v4
-        with: { node-version: 24 }
-      - run: npm ci && npm install --global @anthropic-ai/claude-code@2.1.354 pnpm@10 bun
+      - run: npm ci && npx install-electron && npm install --global @anthropic-ai/claude-code@2.1.354 && git archive --format=tar.gz --prefix=teletraan-i/ --output=program.tar.gz HEAD
         shell: bash
-      - run: Get-Content windows-sandbox.ps1 -Raw | Invoke-Expression
+      - run: ./probe/person.ps1 "${{ matrix.tool }}" as-person-app.ps1
         shell: powershell
-      - run: node probe/stores.ts env pnpm pws bun workspaces npm
-        env: { TOOL: claude }
