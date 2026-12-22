@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test, type TestContext } from "node:test";
@@ -37,13 +38,20 @@ describe("a merge that something gets into the way of", { concurrency: 4, timeou
   };
   /** Merges in a program of its own, as another window would. */
   const elsewhere = (folder: string, workspace: Workspace) => {
-    const code = `const { mergeBranch } = await import(${JSON.stringify(new URL("../src/workspace.ts", import.meta.url).href)}); await mergeBranch(${JSON.stringify(folder)}, ${JSON.stringify(workspace)}, "Work");`;
-    const child = spawn(process.execPath, ["--no-warnings", "--input-type=module", "-e", code], { stdio: ["ignore", "ignore", "pipe"], detached: !isWindows });
+    const code = `
+      process.on("message", () => process.send("still", () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0)));
+      process.channel.unref();
+      const { mergeBranch } = await import(${JSON.stringify(new URL("../src/workspace.ts", import.meta.url).href)});
+      await mergeBranch(${JSON.stringify(folder)}, ${JSON.stringify(workspace)}, "Work");`;
+    const child = spawn(process.execPath, ["--no-warnings", "--input-type=module", "-e", code], { stdio: ["ignore", "ignore", "pipe", "ipc"], detached: !isWindows });
     let said = "";
-    child.stderr.on("data", (text) => (said += text));
+    child.stderr!.on("data", (text) => (said += text));
     const ended = new Promise<string>((resolve) => child.once("close", () => resolve(said)));
     /** Ends it at once, with all that it started, as a power cut would. */
     const cut = async () => {
+      // Windows ends its Git first. It must not have the time to notice that, and begin to put things back.
+      child.send("Stand still");
+      await once(child, "message");
       if (isWindows) spawnSync("taskkill", ["/T", "/F", "/PID", String(child.pid)]);
       else process.kill(-child.pid!, "SIGKILL");
       await ended;
@@ -212,7 +220,8 @@ describe("a merge that something gets into the way of", { concurrency: 4, timeou
     const code = `const { alone } = await import(${JSON.stringify(new URL("../src/store.ts", import.meta.url).href)}); await alone(${JSON.stringify(lock)}, () => new Promise((done) => process.stdin.once("data", done))); process.exit();`;
     const child = spawn(process.execPath, ["--no-warnings", "--input-type=module", "-e", code], { stdio: ["pipe", "ignore", "inherit"] });
     t.after(() => child.kill("SIGKILL"));
-    await until(() => existsSync(lock));
+    // Not in the moment between the two, when the file is there and still empty.
+    await until(() => existsSync(lock) && readFileSync(lock, "utf8"));
     child.kill("SIGSTOP");
     let isIn = false;
     const waiting = alone(lock, async () => void (isIn = true));
