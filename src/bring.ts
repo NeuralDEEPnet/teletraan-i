@@ -411,6 +411,8 @@ export async function mend(project: Plain): Promise<string | undefined> {
       }
       await discard(work);
     }
+    // Nobody else works with one of these right now.
+    for (const name of await readdir(store)) if (name.startsWith("index-")) await rm(join(store, name), { force: true }).catch(() => {});
     return said.join("\n") || undefined;
   });
 }
