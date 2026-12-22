@@ -110,6 +110,8 @@ A list of allowed sites alone would not do. A tricked agent could publish the pr
 
 Codex brings a gate of its own, and we give it the same rules. It is switched on by a feature that older versions don't have, and without that feature the same settings would open the whole network. So we ask Codex whether the feature is on in this very session before the agent gets its task.
 
+On macOS, some programs check certificates with the system, which doesn't know the gate. That concerns pip and the fonts in a Next.js build. Agents are told of another way for both.
+
 Other kinds of packages, such as Maven or NuGet, still ask, and so does everything on Windows.
 
 ## Safety rules

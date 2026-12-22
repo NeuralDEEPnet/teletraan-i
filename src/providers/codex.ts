@@ -17,7 +17,7 @@ function readable(options: RunOptions, env: NodeJS.ProcessEnv, programs: string[
   const home = homeOf(env);
   // Codex tells the model about the user's own skills, so it must be able to read them.
   const skills = [join(env.CODEX_HOME ?? join(home, ".codex"), "skills"), join(home, ".agents", "skills")];
-  const paths = [...system(env), ...toolFolders(env), ...skills, ...options.readOnly, ...programs];
+  const paths = [...system(env), ...toolFolders(env), ...skills, ...options.readOnly, ...programs, ...(options.packages ? [options.packages.yarn] : [])];
   return paths.filter((path) => !paths.some((other) => isInside(other, path)));
 }
 
