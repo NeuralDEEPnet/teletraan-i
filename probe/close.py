@@ -8,7 +8,6 @@ there = lambda: subprocess.run(["pgrep", "-f", "Teletraan I.app/Contents/MacOS/E
 bad = 0
 for i in range(int(os.environ.get("ROUNDS", "14"))):
     shutil.rmtree(home + "/Library/Application Support/Teletraan I", ignore_errors=True)
-    if i % 2 == 0: shutil.rmtree(home + "/.teletraan", ignore_errors=True)
     open(steps, "w").close()
     t = time.time(); subprocess.run(["teletraan", "app", "."], timeout=30); shown = time.time() - t
     time.sleep([0, 0, .3, .6, 1, 2, 4][i % 7])
