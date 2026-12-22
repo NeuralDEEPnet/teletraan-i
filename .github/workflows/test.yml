@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        files: ["launcher", "app", "cli toolbox process", "console core workspace", "gate remote plan builds autopilot records providers"]
+        files: ["npm", "all", "all but launcher", "all but app", "two only"]
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
@@ -17,19 +17,26 @@ jobs:
         with: { node-version: 22 }
       - run: npm ci && npx install-electron && npm install --global @anthropic-ai/claude-code@2.1.354
       - run: |
-          for f in ${{ matrix.files }}; do
-            began=$SECONDS
-            node --test --test-timeout=180000 "test/$f.test.ts" > tap.log 2> err.log & pid=$!
-            told=""
-            while kill -0 $pid 2>/dev/null; do
-              sleep 1
-              if [ -z "$told" ] && grep -q "duration_ms.*" tap.log && grep -q "^# duration_ms" tap.log; then told=$((SECONDS - began)); fi
-              if [ -n "$told" ] && [ $((SECONDS - began - told)) -gt 8 ]; then
-                echo "!!! $f: finished after $told s, but the program goes on"; ps -axo pid,ppid,pgid,etime,command | grep -vE "/System/|/usr/libexec|/usr/sbin|/Library/Apple" | tail -n 40 | cut -c1-250
-                echo "--- what it holds"; lsof -nP -p $pid | tail -n 25 | cut -c1-200
-                kill $pid; sleep 1; break
-              fi
-              if [ $((SECONDS - began)) -gt 170 ]; then echo "$f takes too long"; kill $pid; break; fi
-            done
-            echo "$f: $((SECONDS - began)) s, summary after ${told:-?} s"; grep -E "^# (pass|fail|cancelled)" tap.log | tr '\n' ' '; echo; grep -n "not ok" -A 12 tap.log | cut -c1-200 | head -30
+          f="${{ matrix.files }}"
+          began=$SECONDS
+          all=$(ls test/*.test.ts)
+          case "$f" in
+            npm) npm test > tap.log 2> err.log & ;;
+            all) node --test --test-timeout=180000 $all > tap.log 2> err.log & ;;
+            "all but launcher") node --test --test-timeout=180000 $(echo "$all" | grep -v launcher) > tap.log 2> err.log & ;;
+            "all but app") node --test --test-timeout=180000 $(echo "$all" | grep -v "app.test") > tap.log 2> err.log & ;;
+            "two only") node --test --test-timeout=180000 test/app.test.ts test/launcher.test.ts > tap.log 2> err.log & ;;
+          esac
+          pid=$!
+          told=""
+          while kill -0 $pid 2>/dev/null; do
+            sleep 1
+            if [ -z "$told" ] && grep -q "^# duration_ms" tap.log; then told=$((SECONDS - began)); fi
+            if [ -n "$told" ] && [ $((SECONDS - began - told)) -gt 6 ]; then
+              echo "!!! $f: finished after $told s, but the program goes on"; ps -axo pid,ppid,pgid,etime,command | grep -vE "/System/|/usr/libexec|/usr/sbin|/Library/Apple" | tail -n 45 | cut -c1-260
+              for p in $(pgrep -f "node --test"); do echo "--- what $p holds"; lsof -nP -p $p | tail -n 22 | cut -c1-180; done
+              kill $pid; sleep 1; break
+            fi
+            if [ $((SECONDS - began)) -gt 200 ]; then echo "$f takes too long"; kill $pid; break; fi
           done
+          echo "$f: $((SECONDS - began)) s, summary after ${told:-?} s"; grep -E "^# (pass|fail|cancelled)" tap.log | tr '\n' ' '; echo; grep -n "not ok" -A 12 tap.log | cut -c1-200 | head -30
