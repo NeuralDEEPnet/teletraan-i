@@ -381,7 +381,7 @@ describe("a job in a folder without Git", { concurrency: 4, timeout: 60_000 }, (
       });
       assert.equal(agent.state, "completed", JSON.stringify(log, null, 1));
       assert.ok(asked.has("copy of your files"));
-      assert.deepEqual(await changedFiles(agent.workspace!), [`${shop}/a.txt`]);
+      assert.deepEqual(await changedFiles(agent.workspace!), [`${shop}/a.txt`], JSON.stringify(log, null, 1));
       await merge(own, agent.workspace!);
       assert.match(readFileSync(join(own, shop, "a.txt"), "utf8"), /n.?e.?w/);
     });

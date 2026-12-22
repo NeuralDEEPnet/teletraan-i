@@ -4,12 +4,13 @@ $h = [Environment]::GetFolderPath("UserProfile")
 $env:USERPROFILE = $h; $env:HOMEDRIVE = "C:"; $env:HOMEPATH = $h.Substring(2); $env:USERNAME = [Environment]::UserName
 $env:APPDATA = "$h\AppData\Roaming"; $env:LOCALAPPDATA = "$h\AppData\Local"; $env:TEMP = $env:TMP = "$h\AppData\Local\Temp"
 New-Item $env:TEMP, "$env:APPDATA\npm", C:\work\shots -ItemType Directory -Force | Out-Null
-$env:TOOL = $args[0]; Remove-Item Env:PSExecutionPolicyPreference -ErrorAction SilentlyContinue
+$env:TOOL = $args[0]; $env:GITHUB_SHA = $args[1]; Remove-Item Env:PSExecutionPolicyPreference -ErrorAction SilentlyContinue
 # Where Node's own installer has npm put its programs.
+Get-ChildItem Env: | Where-Object Name -like "npm_config*" | ForEach-Object { "had $($_.Name)=$($_.Value)"; Remove-Item "Env:$($_.Name)" }
 npm.cmd config set prefix "$env:APPDATA\npm"; $env:Path = "$env:APPDATA\npm;$env:Path"
 "---- the early version"
 Push-Location C:\early; npm.cmd install --no-audit --no-fund --loglevel=error | Out-Null; npm.cmd link --loglevel=error | Out-Null; Pop-Location
-Get-ChildItem "$env:APPDATA\npm" -Filter "teletraan*" | ForEach-Object Name
+Get-ChildItem "$env:APPDATA\npm" -Filter "teletraan*" | ForEach-Object Name; npm.cmd prefix --global
 "---- the installer, from V:\"
 Set-Location V:\
 $env:TELETRAAN_FROM = "C:\work\program.tar.gz"

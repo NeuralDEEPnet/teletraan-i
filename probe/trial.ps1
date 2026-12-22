@@ -26,6 +26,6 @@ icacls C:\early /grant "${name}:(OI)(CI)F" /T /Q | Out-Null
 $who = New-Object PSCredential(".\$name", $secret)
 Set-ExecutionPolicy Restricted -Scope LocalMachine -Force -ErrorAction SilentlyContinue
 git config --system --unset-all core.longpaths; git config --system --unset-all safe.directory
-Start-Process powershell -Credential $who -LoadUserProfile -WorkingDirectory C:\work -Wait -RedirectStandardOutput C:\work\out.txt -RedirectStandardError C:\work\err.txt -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File C:\work\probe\trial-person.ps1 $tool"
+Start-Process powershell -Credential $who -LoadUserProfile -WorkingDirectory C:\work -Wait -RedirectStandardOutput C:\work\out.txt -RedirectStandardError C:\work\err.txt -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File C:\work\probe\trial-person.ps1 $tool $env:GITHUB_SHA"
 Get-Content C:\work\out.txt -Encoding UTF8; Get-Content C:\work\err.txt
 Copy-Item C:\work\shots shots -Recurse
