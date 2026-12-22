@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { stripTypeScriptTypes } from "node:module";
 import { extname, join, resolve } from "node:path";
@@ -25,16 +25,20 @@ interface Open {
 const windows = new Map<number, Open>();
 let toolbox: Toolbox;
 
-// What the app remembers by itself. Everything about the work is in the core's own files.
+/** The projects that the person opened, newest first. The app keeps nothing else. Everything about the work is in the core's own files. */
+let recent: string[] = [];
 const settingsFile = () => join(app.getPath("userData"), "settings.json");
-function recent(): string[] {
+function recall(): void {
   try {
-    return JSON.parse(readFileSync(settingsFile(), "utf8")).recent;
+    recent = JSON.parse(readFileSync(settingsFile(), "utf8")).recent.filter(existsSync);
   } catch {
-    return [];
+    // This is the first start.
   }
 }
-const remember = (repo: string) => writeFileSync(settingsFile(), JSON.stringify({ recent: [...new Set([repo, ...recent()])].slice(0, 8) }, null, 2));
+function remember(project: string): void {
+  recent = [...new Set([project, ...recent])].slice(0, 8);
+  writeFileSync(settingsFile(), JSON.stringify({ recent }, null, 2));
+}
 
 /** Shows what is new, in all windows. */
 function sendAll(): void {
@@ -49,6 +53,23 @@ function onWork(): void {
   if (isWorking && awake === undefined) awake = powerSaveBlocker.start("prevent-app-suspension");
   if (!isWorking && awake !== undefined) awake = void powerSaveBlocker.stop(awake);
   app.setBadgeCount(desks.reduce((count, desk) => count + desk.view().requests.length, 0));
+}
+
+const withProject = (project: string) => [...windows.values()].find(({ desk }) => desk?.view().project.path === project);
+
+function bringUp({ window }: Open): void {
+  if (window.isDestroyed()) return;
+  if (window.isMinimized()) window.restore();
+  window.show();
+  window.focus();
+}
+
+/** For when the app is started once more. */
+async function openAgain(folder: string | undefined): Promise<void> {
+  const project = folder && (await topOf(folder).catch(() => folder));
+  const open = project ? withProject(project) : windows.values().next().value;
+  if (open) bringUp(open);
+  else openWindow(project);
 }
 
 function openWindow(repo?: string): void {
@@ -69,7 +90,7 @@ function openWindow(repo?: string): void {
       isSending = false;
       if (window.isDestroyed()) return;
       const news: News = {
-        view: { ...toolbox.view(), desk: open.desk?.view(), recent: recent() },
+        view: { ...toolbox.view(), desk: open.desk?.view(), recent },
         entries: isNewTrail ? open.desk?.trail ?? [] : fresh,
         isAll: isNewTrail,
       };
@@ -84,6 +105,11 @@ function openWindow(repo?: string): void {
     const top = await topOf(path).catch(() => undefined);
     if (!top) return "That folder is not a Git repository. Teletraan I needs one to work on.";
     remember(top);
+    const already = withProject(top);
+    if (already) {
+      bringUp(already);
+      return "";
+    }
     // Agents in this window stay with their own project.
     if (open.desk && open.desk.view().agents.length > 0) {
       openWindow(top);
@@ -99,7 +125,7 @@ function openWindow(repo?: string): void {
       onCall(title, text) {
         if (window.isFocused()) return;
         const call = new Notification({ title, body: text.slice(0, 200) });
-        call.on("click", () => (window.show(), window.focus()));
+        call.on("click", () => bringUp(open));
         call.show();
         window.flashFrame(true);
       },
@@ -123,7 +149,7 @@ function openWindow(repo?: string): void {
       },
       async openProject(path) {
         // The page can only name a project that the person opened before.
-        if (path !== undefined) return recent().includes(path) ? useProject(path) : "";
+        if (path !== undefined) return recent.includes(path) ? useProject(path) : "";
         const { filePaths } = await dialog.showOpenDialog(window, { title: "Open a project", buttonLabel: "Open", properties: ["openDirectory"] });
         return filePaths[0] ? useProject(filePaths[0]) : "";
       },
@@ -168,12 +194,12 @@ function openWindow(repo?: string): void {
     window.flashFrame(false);
     if (toolbox.view().tools.some(({ state }) => state !== "ready")) void toolbox.look();
   });
+  // The title is the project, and not what the page calls itself.
+  window.on("page-title-updated", (event) => event.preventDefault());
   // Nothing that an agent wrote can lead this window somewhere else.
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-navigate", (event) => event.preventDefault());
   window.webContents.on("render-process-gone", () => isLeaving || window.webContents.reload());
-
-  window.on("page-title-updated", (event) => event.preventDefault());
 
   void window.loadURL(address);
   if (repo) void useProject(repo).then((problem) => void (problem && dialog.showMessageBox(window, { type: "info", message: problem, detail: repo })));
@@ -221,11 +247,11 @@ async function onCall(event: IpcMainInvokeEvent, name: string, args: unknown[]):
   }
 }
 
-/** The project named when the app was started, if any. */
-function projectIn(argv: string[], folder: string): string | undefined {
+/** The folder that the person named when they started the app, if any. */
+function givenFolder(): string | undefined {
   // When run from source, the first word is the app's own folder.
-  const [given] = argv.slice(1).filter((word) => !word.startsWith("-")).slice(app.isPackaged ? 0 : 1);
-  return given && resolve(folder, given);
+  const [given] = process.argv.slice(1).filter((word) => !word.startsWith("-")).slice(app.isPackaged ? 0 : 1);
+  return given && resolve(given);
 }
 
 /** An app that was started from the desktop doesn't know where the person's shell finds its programs. */
@@ -240,18 +266,24 @@ let isQuitting = false;
 app.on("before-quit", () => (isQuitting = true));
 // Handled where each window closes, because a window first stops its agents.
 app.on("window-all-closed", () => {});
-app.on("activate", () => windows.size === 0 && openWindow());
-app.on("second-instance", (_, argv, folder, project) => openWindow((project as { path?: string }).path ?? projectIn(argv, folder)));
-for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
-  process.on(signal, () => void Promise.all([...windows.values()].map(({ desk }) => desk?.close())).then(() => app.exit()));
+app.on("activate", () => windows.size === 0 && openWindow(recent[0]));
+app.on("second-instance", (_event, _argv, _folder, data) => void openAgain((data as { folder?: string }).folder));
+
+/** For when the computer or a terminal ends the app. Then nobody is there to answer a question. */
+async function leaveNow(): Promise<void> {
+  toolbox.close();
+  await Promise.all([...windows.values()].map(({ desk }) => desk?.close()));
+  app.exit();
 }
 
 protocol.registerSchemesAsPrivileged([{ scheme: "teletraan", privileges: { standard: true, secure: true } }]);
 
-if (!app.requestSingleInstanceLock({ path: projectIn(process.argv, process.cwd()) })) app.exit();
+if (!app.requestSingleInstanceLock({ folder: givenFolder() })) app.exit();
 else {
   // Not awaited: the app gets ready only after this file has run.
   void app.whenReady().then(async () => {
+    // Not sooner, because Electron sets its own answer to these first, and that one asks the person.
+    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => void leaveNow());
     protocol.handle("teletraan", serve);
     ipcMain.handle("call", onCall);
     Menu.setApplicationMenu(Menu.buildFromTemplate([
@@ -259,8 +291,9 @@ else {
       { label: "File", submenu: [{ label: "New window", accelerator: "CmdOrCtrl+N", click: () => openWindow() }, { role: "close" }] },
       { role: "editMenu" }, { role: "viewMenu" }, { role: "windowMenu" },
     ]));
+    recall();
     toolbox = openToolbox(sendAll);
-    openWindow(projectIn(process.argv, process.cwd()) ?? recent()[0]);
+    openWindow(givenFolder() ?? recent[0]);
     await useShellPath();
     await toolbox.look();
   });

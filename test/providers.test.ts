@@ -175,7 +175,12 @@ for (const { provider, fake, executable, configure, looseHome } of cases) {
       assert.match(detail!, /api.?key/i);
     });
 
-    for (const [name, action] of [["commands", { run: "echo hi > marker.txt" }], ["edits", { write: "marker.txt", content: "hi" }]] as const) {
+    const harmless: [name: string, action: Action][] = [
+      ["commands", { run: "echo hi > marker.txt" }],
+      ["edits", { write: "marker.txt", content: "hi" }],
+      ...(contained ? [["commands that are hard to follow", { run: "for name in marker; do (echo hi) > $name.txt; done" }] as [string, Action]] : []),
+    ];
+    for (const [name, action] of harmless) {
       check(`${name} inside its own copy run without asking`, async (t) => {
         const { run, events, asked, inCopy, repo, story } = await begin(t, action, { answer: contained ? no : yes });
         assert.equal(await run.done, "completed", story());

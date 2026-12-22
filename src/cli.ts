@@ -130,7 +130,7 @@ async function leave(sure: boolean): Promise<void> {
     warned = true;
     return print(`${busy === 1 ? "An agent is" : `${busy} agents are`} still busy. To stop and leave, press Ctrl+C again or type: /quit --yes`);
   }
-  await room.stopAll("Teletraan I was closed.");
+  await room.close();
   process.exit(0);
 }
 

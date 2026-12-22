@@ -1,5 +1,5 @@
 import type { ChildProcess } from "node:child_process";
-import { createSdkMcpServer, query, tool } from "@anthropic-ai/claude-agent-sdk";
+import { createSdkMcpServer, query, resolveSettings, tool } from "@anthropic-ai/claude-agent-sdk";
 import { endTree, killTree, launch, outputOf } from "../process.ts";
 import { homeOf, pathOf, secretNames, toolFolders, agentEnv } from "../reach.ts";
 import { ask, type AgentRun, type HostTool, type Outcome, type Provider, type Readiness, type RunOptions } from "../types.ts";
@@ -21,6 +21,18 @@ function describe({ command, file_path, description, dangerouslyDisableSandbox, 
   const options = Object.entries(rest).map(([name, value]) => `${name}: ${typeof value === "string" ? value : JSON.stringify(value)}`);
   return [...[command, file_path].filter((text) => typeof text === "string"), ...options].join("\n");
 }
+
+/** Options of a command that say nothing about its limits. Any other one, now or in a later version, could open the sandbox. */
+const plainOptions = ["command", "description", "timeout", "run_in_background"];
+const staysInSandbox = (name: string, input: Record<string, unknown>) =>
+  name === "Bash" && process.platform !== "win32" && Object.entries(input).every(([option, value]) => plainOptions.includes(option) || value === false);
+
+/** Whether no company rules for Claude Code change our limits. Such rules can let some commands run without the sandbox. */
+const isWithoutPolicy = () =>
+  resolveSettings({ settingSources: [] }).then(
+    ({ effective, machinePolicy }) => !effective.sandbox && !effective.permissions && !effective.policyHelper && machinePolicy?.didNotLoad === false,
+    () => false,
+  );
 
 const hostPrefix = "mcp__teletraan__";
 const hostServer = (tools: HostTool[]) =>
@@ -120,6 +132,8 @@ export const claude: Provider = {
         permissionMode: "acceptEdits",
         canUseTool: async (name, toolInput, { signal, blockedPath }) => {
           if (name.startsWith(hostPrefix)) return { behavior: "allow", updatedInput: toolInput };
+          // Claude Code also asks when it can't follow a command, such as a loop. The sandbox holds that one just as well.
+          if (staysInSandbox(name, toolInput) && (await isWithoutPolicy())) return { behavior: "allow", updatedInput: toolInput };
           const detail = describe(toolInput);
           const request = {
             action: actions[name] ?? name,

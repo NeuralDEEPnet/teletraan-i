@@ -46,6 +46,10 @@ export interface Pending {
 /** Whether it has work to do, now or when there is room. */
 export const isBusy = (agent: Agent): boolean => agent.state === "waiting" || agent.state === "working";
 
+const closed = "Teletraan I was closed.";
+/** Whether it still had work to do when Teletraan I ended. */
+export const isCutOff = (agent: Agent): boolean => isBusy(agent) || agent.message === closed;
+
 type Finished = Extract<AgentEvent, { type: "finished" }>;
 
 export type RoomEvent =
@@ -178,7 +182,7 @@ export class ControlRoom {
     this.#jobs.push(...jobs);
     // Without a proper goodbye, nobody told the coordinator.
     const cutOff = jobs.filter(({ agent }) => isBusy(agent));
-    for (const { agent } of cutOff) Object.assign(agent, { state: "stopped", message: "Teletraan I was closed." });
+    for (const { agent } of cutOff) Object.assign(agent, { state: "stopped", message: closed });
     const lost = cutOff.filter(({ agent }) => agent.onTeam).map(({ agent }) => agent.name);
     const lead = jobs.find(({ agent }) => agent.coordinates);
     if (lost.length > 0) lead?.inbox.push(`Teletraan I was closed while these agents were working: ${lost.join(", ")}. Their copies are as they left them. Send one a message to have it carry on.`);
@@ -206,6 +210,11 @@ export class ControlRoom {
 
   async stopAll(reason?: string): Promise<void> {
     await Promise.all(this.#jobs.map((job) => this.#stop(job, reason)));
+  }
+
+  /** Stops every agent because Teletraan I ends. They can go on next time. */
+  close(): Promise<void> {
+    return this.stopAll(closed);
   }
 
   /** Files that more than one agent has changed in its copy of the same repo. The coordinator sorts out its own agents. */

@@ -64,6 +64,26 @@ describe("work from an earlier run", { concurrency: 4, timeout: 60_000 }, () => 
     assert.deepEqual(await open("three").type("/resume"), await second.type("/status") + "\nTo carry on, say what should happen next.");
   });
 
+  test("closing names the goal next time, as long as something was left to do", async (t) => {
+    const { open } = place(t);
+    const first = open("one");
+    await first.type("Renew the page");
+    const lead = await first.run(1);
+    await lead.options.tools![0]!.run({ task: "Write the page" });
+    await first.run(2);
+    lead.finish();
+    await until(() => first.room.coordinator!.state === "completed");
+    await first.room.close();
+    assert.equal(await open("two").desk.lastTime(), "Renew the page");
+
+    const third = open("three");
+    await third.type("/resume");
+    await third.type("Never mind");
+    (await third.run(1)).finish();
+    await until(() => third.room.coordinator!.state === "completed");
+    assert.equal(await open("four").desk.lastTime(), "Renew the page", "its agent is still not finished");
+  });
+
   test("a new goal starts from the person's last commit once the earlier work is merged", async (t) => {
     const { open, repo } = place(t);
     const { type, run, room } = open("one");

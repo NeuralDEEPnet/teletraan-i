@@ -136,7 +136,7 @@ export function openDesk(repo: string, { onEntry, onCall, onChange }: Listener):
     trail,
     busy: () => room.agents.filter(isBusy).length,
     async close() {
-      await room.stopAll("Teletraan I was closed.");
+      await room.close();
       close();
     },
   };

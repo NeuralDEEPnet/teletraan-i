@@ -1,5 +1,5 @@
 import { parseArgs, stripVTControlCharacters } from "node:util";
-import type { Agent, ControlRoom, Entry, Pending } from "./core.ts";
+import { isCutOff, type Agent, type ControlRoom, type Entry, type Pending } from "./core.ts";
 import { lastEntries } from "./log.ts";
 import { removeRecord, type EarlierRoom } from "./records.ts";
 import { changesTo, changeSummary, keepChanges, mergeBranch, removeWorkspace, standing, type Workspace } from "./workspace.ts";
@@ -308,8 +308,11 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, earlier 
 
     async lastTime() {
       const [last] = await earlier();
-      for (const { agent } of last?.agents.filter(({ agent }) => !agent.onTeam) ?? []) {
-        if (agent.state !== "completed" || (await standing(agent.workspace!).catch(() => "")) === "only here") return agent.task;
+      const agents = last?.agents.map(({ agent }) => agent) ?? [];
+      const isTeamCutOff = agents.some((agent) => agent.onTeam && isCutOff(agent));
+      for (const agent of agents.filter(({ onTeam }) => !onTeam)) {
+        if (agent.state !== "completed" || (agent.coordinates && isTeamCutOff)) return agent.task;
+        if ((await standing(agent.workspace!).catch(() => "")) === "only here") return agent.task;
       }
       return undefined;
     },

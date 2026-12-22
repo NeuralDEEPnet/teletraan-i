@@ -1,9 +1,28 @@
 import { execFile, spawn, spawnSync, type ChildProcess } from "node:child_process";
+import type { Socket } from "node:net";
 import { join } from "node:path";
 
 const launched = new Set<ChildProcess>();
 // However Teletraan I ends, no agent is left working without it.
 process.once("exit", () => launched.forEach(killTree));
+
+// Reads a line with all agents that run, each time that changes. When we are gone, the last line says who is left.
+const guardScript = 'while read -r line; do left=$line; done; [ "$left" ] || exit; end() { for id in $left; do kill -s $1 -- -$id; done; }; end TERM; sleep 3; end KILL';
+let guard: ChildProcess | undefined;
+
+/** Has a small program end the agents in case we are killed and can't. Windows needs none: it ends them with us. */
+function tellGuard(): void {
+  if (process.platform === "win32") return;
+  if (!guard) {
+    guard = spawn("/bin/sh", ["-c", guardScript], { stdio: ["pipe", "ignore", "ignore"], detached: true });
+    guard.on("error", () => {});
+    guard.stdin!.on("error", () => {});
+    // It doesn't keep us running.
+    guard.unref();
+    (guard.stdin as Socket).unref();
+  }
+  guard.stdin!.write(`${[...launched].map(({ pid }) => pid).join(" ")}\n`);
+}
 
 /**
  * Starts a provider's tool away from our terminal. Otherwise a command it runs could read what the person types,
@@ -19,7 +38,11 @@ export function launch(program: string, args: string[], cwd: string, env: NodeJS
     detached: process.platform !== "win32",
   });
   launched.add(child);
-  child.once("exit", () => launched.delete(child));
+  tellGuard();
+  child.once("exit", () => {
+    launched.delete(child);
+    tellGuard();
+  });
   return child;
 }
 
