@@ -26,11 +26,13 @@ describe("console", { concurrency: 4, timeout: 60_000 }, () => {
   };
 
   test("a job from start to finish", async (t) => {
-    const { type, runs, repo, logFile } = open(t);
+    const { type, runs, repo, screen, logFile } = open(t);
     await type('launch "Fix the page"');
     await until(() => runs.length === 1);
     assert.match(await type("status"), /Heron +working +claude +Fix the page/);
 
+    runs[0]!.options.onEvent({ type: "tool", tool: "command", detail: "npm test" });
+    assert.equal(screen.at(-1), "Heron | [command] npm test");
     const asked = runs[0]!.ask("npm install", "I need the packages");
     const status = await type("status");
     assert.match(status, /Heron +needs you/);
@@ -53,7 +55,7 @@ describe("console", { concurrency: 4, timeout: 60_000 }, () => {
     assert.match(await type("log npm install"), /Heron's request was approved: npm install/);
     assert.equal(await type("log nothing like this"), "Nothing in the log matches that.");
     const entries = readFileSync(logFile, "utf8").trim().split("\n").map((line) => JSON.parse(line));
-    assert.deepEqual(entries.map((entry) => entry.type), ["launched", "working", "started", "asked", "approval", "finished"]);
+    assert.deepEqual(entries.map((entry) => entry.type), ["launched", "working", "started", "tool", "asked", "approval", "finished"]);
   });
 
   test("a yes needs the number of the request, and a second step when it is hard to undo", async (t) => {

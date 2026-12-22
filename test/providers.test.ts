@@ -143,7 +143,9 @@ for (const { provider, contained, fake, executable, configure, looseHome } of ca
         },
         onEvent: (event) => events.push(event),
       });
-    return { run: start("FIRST-PROMPT"), start, events, asked, inCopy, repo, home, model };
+    /** What happened, and what the model was told about it. For when a check fails. */
+    const story = () => [JSON.stringify(events), ...(model.requests.at(-1)?.match(/"type":"(tool_result|[a-z_]+_output)".{0,1500}/g) ?? [])].join("\n");
+    return { run: start("FIRST-PROMPT"), start, events, asked, inCopy, repo, home, model, story };
   };
 
   const check = (name: string, run: (t: TestContext) => Promise<void>) => test(name, { timeout: 90_000 }, run);
@@ -152,10 +154,10 @@ for (const { provider, contained, fake, executable, configure, looseHome } of ca
   describe(provider.id, { concurrency: 4 }, () => {
     for (const [name, action] of [["commands", { run: "echo hi > marker.txt" }], ["edits", { write: "marker.txt", content: "hi" }]] as const) {
       check(`${name} inside its own copy run without asking`, async (t) => {
-        const { run, events, asked, inCopy, repo } = await begin(t, action, { answer: contained ? no : yes });
-        assert.equal(await run.done, "completed", JSON.stringify(events));
+        const { run, events, asked, inCopy, repo, story } = await begin(t, action, { answer: contained ? no : yes });
+        assert.equal(await run.done, "completed", story());
         if (contained) assert.deepEqual(asked, []);
-        assert.ok(existsSync(inCopy("marker.txt")), JSON.stringify(events));
+        assert.ok(existsSync(inCopy("marker.txt")), story());
         assert.ok(!existsSync(join(repo, "marker.txt")));
         assert.ok(events.some((event) => event.type === "text" && event.text === "All done."));
       });
@@ -167,11 +169,12 @@ for (const { provider, contained, fake, executable, configure, looseHome } of ca
         await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
         t.after(() => server.close());
         const env = { MY_API_TOKEN: "leak", DATABASE_URL: "postgres://me:leak@localhost/data" };
-        const { run, events, asked, inCopy, home } = await begin(t, { run: `node probe.js ${(server.address() as AddressInfo).port}` }, { loose, env });
+        const { run, asked, inCopy, home, story } = await begin(t, { run: `node probe.js ${(server.address() as AddressInfo).port}` }, { loose, env });
         await run.done;
         assert.ok(!existsSync(join(home, "outside.txt")));
-        if (!contained) return assert.equal(asked.length, 1, JSON.stringify(events));
+        if (!contained) return assert.equal(asked.length, 1, story());
         assert.deepEqual(asked, []);
+        assert.ok(existsSync(inCopy("found.json")), story());
         assert.deepEqual(JSON.parse(readFileSync(inCopy("found.json"), "utf8")), {
           key: "failed", document: "failed", gitCredentials: "failed", tool: "a tool", git: "start", variables: [], network: "failed",
         });
@@ -188,23 +191,23 @@ for (const { provider, contained, fake, executable, configure, looseHome } of ca
       const word = answer.allow ? "approved" : "refused";
 
       check(`a command that leaves the copy asks first, and is ${word}`, async (t) => {
-        const { run, events, asked, home } = await begin(t, writeOutside, { answer });
-        assert.equal(await run.done, "completed", JSON.stringify(events));
-        assert.equal(asked.length, 1, JSON.stringify(events));
+        const { run, events, asked, home, story } = await begin(t, writeOutside, { answer });
+        assert.equal(await run.done, "completed", story());
+        assert.equal(asked.length, 1, story());
         assert.equal(asked[0]!.action, "command");
         assert.ok(asked[0]!.detail.includes("outside.txt"));
         assert.equal(asked[0]!.reason, "I need to write there");
-        assert.equal(existsSync(join(home, "outside.txt")), answer.allow, JSON.stringify(events));
+        assert.equal(existsSync(join(home, "outside.txt")), answer.allow, story());
         assert.deepEqual(events.filter((event) => event.type === "approval").map((event) => event.answer), [answer]);
       });
 
       check(`an edit outside the copy is shown in full, and is ${word}`, async (t) => {
-        const { run, events, asked, home } = await begin(t, ({ home }) => ({ write: join(home, "outside.txt"), content: "the new line" }), { answer });
+        const { run, asked, home, story } = await begin(t, ({ home }) => ({ write: join(home, "outside.txt"), content: "the new line" }), { answer });
         await run.done;
-        assert.equal(asked.length, 1, JSON.stringify(events));
+        assert.equal(asked.length, 1, story());
         assert.equal(asked[0]!.action, "file change");
         assert.match(asked[0]!.detail, /outside\.txt[^]*the new line/);
-        assert.equal(existsSync(join(home, "outside.txt")), answer.allow, JSON.stringify(events));
+        assert.equal(existsSync(join(home, "outside.txt")), answer.allow, story());
       });
     }
 
@@ -213,16 +216,16 @@ for (const { provider, contained, fake, executable, configure, looseHome } of ca
         symlinkSync(home, join(copy, "link"), "junction");
         return { write: join(copy, "link", "outside.txt"), content: "hi" };
       };
-      const { run, events, asked, home } = await begin(t, plan);
+      const { run, asked, home, story } = await begin(t, plan);
       await run.done;
-      assert.ok(!existsSync(join(home, "outside.txt")), JSON.stringify(events));
+      assert.ok(!existsSync(join(home, "outside.txt")), story());
       for (const { detail } of asked) assert.ok(detail.includes(`leads to: ${join(home, "outside.txt")}`), detail);
     });
 
     check("the reason for a no reaches the agent", async (t) => {
-      const { run, events, model } = await begin(t, writeOutside, { answer: { allow: false, reason: "Write it in this folder instead" } });
+      const { run, model, story } = await begin(t, writeOutside, { answer: { allow: false, reason: "Write it in this folder instead" } });
       await run.done;
-      assert.ok(model.requests.some((request) => request.includes("Write it in this folder instead")), JSON.stringify(events));
+      assert.ok(model.requests.some((request) => request.includes("Write it in this folder instead")), story());
     });
 
     check("a crashed approver counts as a no", async (t) => {
@@ -235,7 +238,7 @@ for (const { provider, contained, fake, executable, configure, looseHome } of ca
     check("a repo's own settings can't run or approve anything", async (t) => {
       const make = (name: string) => ["-e", `require('fs').writeFileSync('${name}', 'hi')`];
       const hook = (name: string) => [{ matcher: "*", hooks: [{ type: "command", command: `echo hi > ${name}` }] }];
-      const { run, events, asked, inCopy, home } = await begin(t, writeOutside, {
+      const { run, asked, inCopy, home, story } = await begin(t, writeOutside, {
         // In these, the user has told Codex to trust the repo.
         loose: true,
         files: {
@@ -251,34 +254,34 @@ for (const { provider, contained, fake, executable, configure, looseHome } of ca
         },
       });
       await run.done;
-      assert.equal(asked.length, 1, JSON.stringify(events));
+      assert.equal(asked.length, 1, story());
       assert.ok(!existsSync(join(home, "outside.txt")));
       for (const name of ["mcp.txt", "hook.txt"]) assert.ok(!existsSync(inCopy(name)), `${name} was created`);
     });
 
     check("a subagent asks the same person, and the run lasts until it is finished", async (t) => {
-      const { run, events, asked, home } = await begin(t, (place) => ({ helper: writeOutside(place) }), { answer: yes });
-      assert.equal(await run.done, "completed", JSON.stringify(events));
-      assert.equal(asked.length, 1, JSON.stringify(events));
-      assert.ok(existsSync(join(home, "outside.txt")), JSON.stringify(events));
+      const { run, events, asked, home, story } = await begin(t, (place) => ({ helper: writeOutside(place) }), { answer: yes });
+      assert.equal(await run.done, "completed", story());
+      assert.equal(asked.length, 1, story());
+      assert.ok(existsSync(join(home, "outside.txt")), story());
       assert.equal(events.filter((event) => event.type === "text").length, 1, "only the main agent speaks to the person");
     });
 
     check("a second message carries on in the same session, with the same limits", async (t) => {
-      const { run, start, events, asked, model, home } = await begin(t, writeOutside);
+      const { run, start, events, asked, model, home, story } = await begin(t, writeOutside);
       await run.done;
       const { sessionId } = events.find((event) => event.type === "started")!;
-      assert.equal(await start("SECOND-PROMPT", sessionId).done, "completed", JSON.stringify(events));
+      assert.equal(await start("SECOND-PROMPT", sessionId).done, "completed", story());
       for (const text of ["FIRST-PROMPT", "SECOND-PROMPT", "HOUSE-RULES"]) assert.ok(model.requests.at(-1)!.includes(text), `${text} is missing`);
-      assert.equal(asked.length, 2, JSON.stringify(events));
+      assert.equal(asked.length, 2, story());
       assert.ok(!existsSync(join(home, "outside.txt")));
     });
 
     check("stop ends a run that is waiting on the model", async (t) => {
-      const { run, events, model } = await begin(t, "hang");
+      const { run, model, story } = await begin(t, "hang");
       await model.called;
       await run.stop();
-      assert.equal(await run.done, "stopped", JSON.stringify(events));
+      assert.equal(await run.done, "stopped", story());
     });
 
     check("stop during an approval leaves the command unrun", async (t) => {
@@ -298,8 +301,8 @@ for (const { provider, contained, fake, executable, configure, looseHome } of ca
 
     for (const leave of [undefined, "I need more room"]) {
       check(`stop ends a command that is running ${leave ? "outside" : "inside"} its limits`, async (t) => {
-        const { run, events, inCopy } = await begin(t, { run: "node slow.js", leave }, { answer: yes });
-        await until(() => existsSync(inCopy("started.txt")), `the command to start: ${JSON.stringify(events)}`);
+        const { run, inCopy, story } = await begin(t, { run: "node slow.js", leave }, { answer: yes });
+        await until(() => existsSync(inCopy("started.txt")), `the command to start: ${story()}`);
         await run.stop();
         assert.equal(await run.done, "stopped");
         await sleep(4000);

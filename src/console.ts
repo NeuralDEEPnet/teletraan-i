@@ -59,7 +59,7 @@ export function describe(entry: Entry): string {
     case "started": return `${name} started session ${clean(entry.sessionId)}`;
     case "told": return `${name} was told: ${short(entry.text)}`;
     case "text": return quote(entry.text, `${name} | `);
-    case "tool": return `${name} | [${clean(entry.name)}] ${short(entry.detail)}`;
+    case "tool": return `${name} | [${clean(entry.tool)}] ${short(entry.detail)}`;
     case "notice": return `${name}: ${short(entry.text, 400)}`;
     case "asked": return describeRequest(name, entry);
     case "approval": return `${name}'s request was ${entry.answer.allow ? "approved" : "refused"}: ${short(entry.request.detail)}`;

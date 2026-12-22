@@ -144,13 +144,13 @@ export const codex: Provider = {
       if (method === "item/completed" && item.type === "agentMessage" && isMain) {
         options.onEvent({ type: "text", text: item.text });
       } else if (method === "item/started" && item.type === "commandExecution") {
-        options.onEvent({ type: "tool", name: "command", detail: item.command });
+        options.onEvent({ type: "tool", tool: "command", detail: item.command });
       } else if (method === "item/started" && item.type === "fileChange") {
         const detail = item.changes
           .map(({ kind, path, diff }: any) => `${kind.type} ${showPath(path)}\n${diff}${kind.move_path ? `\nmoves to ${showPath(kind.move_path)}` : ""}`)
           .join("\n");
         fileChanges.set(item.id, detail);
-        options.onEvent({ type: "tool", name: "file change", detail });
+        options.onEvent({ type: "tool", tool: "file change", detail });
       } else if (method === "turn/started" && isMain) {
         turnId = params.turn.id;
       } else if (method === "turn/completed" && isMain) {

@@ -118,7 +118,7 @@ export const claude: Provider = {
               // What a subagent says goes to the agent that started it.
               if (block.type === "text" && !item.parent_tool_use_id) options.onEvent({ type: "text", text: block.text });
               if (block.type === "tool_use") {
-                options.onEvent({ type: "tool", name: actions[block.name] ?? block.name, detail: describe(block.input as Record<string, unknown>) });
+                options.onEvent({ type: "tool", tool: actions[block.name] ?? block.name, detail: describe(block.input as Record<string, unknown>) });
               }
             }
           } else if (item.type === "result") {

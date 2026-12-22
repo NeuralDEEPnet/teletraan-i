@@ -2,7 +2,7 @@
 export type AgentEvent =
   | { type: "started"; sessionId: string }
   | { type: "text"; text: string }
-  | { type: "tool"; name: string; detail: string }
+  | { type: "tool"; tool: string; detail: string }
   /** Something the person should know about how this agent runs. */
   | { type: "notice"; text: string }
   | { type: "approval"; request: ApprovalRequest; answer: Answer }
