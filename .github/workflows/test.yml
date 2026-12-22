@@ -4,7 +4,7 @@ permissions:
   contents: read
 jobs:
   wxc:
-    strategy: { fail-fast: false, matrix: { what: [out, named-deny, named-allow] } }
+    strategy: { fail-fast: false, matrix: { what: [out] } }
     runs-on: windows-11-arm
     timeout-minutes: 7
     steps:

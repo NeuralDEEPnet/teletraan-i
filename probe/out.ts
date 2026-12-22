@@ -26,7 +26,7 @@ const git = (...a: string[]) => execFileSync("git", ["-C", repo, "-c", "user.nam
 git("init", "-q", "-b", "main"); git("add", "-A"); git("commit", "-qm", "start");
 writeFileSync(join(homedir(), "secret.txt"), "TOP SECRET\n");
 const workspace = await createWorkspace(repo, "heron-1", join(base, "worktrees"));
-const gate = { port: 9, authorities: "none" };
+const gate = { port: 9, authorities: "none" }; const gateName = "none";
 const packages = await placeForPackages(workspace, gate);
 const mine = createServer((q, a) => a.end("the person's own server")).listen(0, "127.0.0.1");
 await new Promise((r) => mine.once("listening", r));
