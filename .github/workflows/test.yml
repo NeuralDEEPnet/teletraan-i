@@ -38,9 +38,27 @@ jobs:
       - run: npm run typecheck
       - name: Set up the sandbox on Linux, as the README says
         if: runner.os == 'Linux'
-        run: sh linux-sandbox.sh && npx install-electron
+        run: sh linux-sandbox.sh
+      - run: npx install-electron
       - run: ${{ runner.os == 'Linux' && 'xvfb-run -a npm test' || 'npm test' }}
         timeout-minutes: 8
+
+  # Windows 11 can hold the commands of Codex, which the Windows above can't.
+  windows-11:
+    runs-on: windows-11-arm
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm install --global @anthropic-ai/claude-code@2.1.354
+      - run: node --test --test-timeout=180000 --test-name-pattern codex test/providers.test.ts
+        env:
+          HELD: codex
 
   install:
     strategy:
@@ -59,7 +77,9 @@ jobs:
       - run: git archive --format=tar.gz --prefix=teletraan-i/ --output=program.tar.gz HEAD
       - name: Install on Linux or a Mac, as the README says
         if: runner.os != 'Windows'
-        run: TELETRAAN_FROM="file://$PWD/program.tar.gz" sh install.sh
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} sh install.sh
+        env:
+          TELETRAAN_FROM: file://${{ github.workspace }}/program.tar.gz
       - name: Install on Windows, as the README says
         if: runner.os == 'Windows'
         shell: powershell
@@ -75,3 +95,22 @@ jobs:
         env:
           TELETRAAN_FROM: ${{ runner.os == 'Windows' && 'program.tar.gz' || format('file://{0}/program.tar.gz', github.workspace) }}
       - run: ${{ runner.os == 'Linux' && 'xvfb-run -a teletraan app .' || 'teletraan app .' }}
+      - name: Open the app from the list of apps on Linux
+        if: runner.os == 'Linux'
+        run: xvfb-run -a sh -c 'gio launch ~/.local/share/applications/teletraan-i.desktop & sleep 5; pgrep -f "electron/dist/electron $HOME/.teletraan/program"'
+      - name: Open the app from the Applications folder of a Mac
+        if: runner.os == 'macOS'
+        # Not while the one from the step before is there, or this would only bring that one up.
+        run: |
+          pkill -f "Teletraan I.app/Contents/MacOS/Electron" || true
+          while pgrep -f "Teletraan I.app/Contents/MacOS/Electron"; do sleep 0.5; done
+          sleep 1
+          open -a "Teletraan I" && sleep 5 && pgrep -f "Teletraan I.app/Contents/MacOS/Electron"
+      - name: Open the app from the Start menu of Windows
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          Get-Process electron -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Process "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Teletraan I.lnk"
+          Start-Sleep 8
+          if (-not (Get-Process electron | Where-Object MainWindowTitle -like "*Teletraan I")) { throw "There is no window" }

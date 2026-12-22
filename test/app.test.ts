@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { delimiter, join, resolve } from "node:path";
 import { describe, test, type TestContext } from "node:test";
 import { _electron, type ElectronApplication, type Page } from "playwright-core";
+import { terminalMark } from "../src/app/terminal.ts";
 import { FakeGitHub, putOnGitHub } from "./fake-github.ts";
 import { fakeAnthropic, fakeOpenAI, type Script } from "./fake-models.ts";
 import { cleanEnv, git, putFiles, setup, until } from "./setup.ts";
@@ -29,7 +30,8 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
       ...cleanEnv(home), ...(isLinux ? screen : {}), PATH: [join(home, "github"), resolve("node_modules/.bin"), process.env.PATH].join(delimiter), CODEX_HOME: join(home, ".codex"),
       ANTHROPIC_BASE_URL: anthropic.url, ANTHROPIC_API_KEY: "test-only", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
     };
-    const start = async (...args: string[]) => {
+    const start = (...args: string[]) => startWith({ ...env, [terminalMark]: "1" }, ...args);
+    const startWith = async (env: NodeJS.ProcessEnv, ...args: string[]) => {
       // Chromium has no sandbox for root.
       const asRoot = process.getuid?.() === 0 ? ["--no-sandbox"] : [];
       const app = await _electron.launch({ args: [...asRoot, `--user-data-dir=${join(home, "app")}`, ".", ...args], env: JSON.parse(JSON.stringify(env)) });
@@ -37,7 +39,7 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
       await answer(app, 0);
       return { app, page: await app.firstWindow() };
     };
-    return { start, home, repo, anthropic, openai };
+    return { start, startWith, env, home, repo, anthropic, openai };
   };
   /** Presses this button when the app asks something in a window of the system, which a test can't reach. */
   const answer = (app: ElectronApplication, button: number) =>
@@ -184,7 +186,7 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
       await page.locator("dialog").getByRole("button", { name: "Launch" }).click();
       await page.getByText("goes public").waitFor();
     };
-    const pressed = page.getByRole("button", { name: "Press again to approve" });
+    const pressed = page.getByRole("button", { name: "Press again" });
     await page.getByText("What do you want done?").first().waitFor();
     await pressTooEarly(page, "a", ".ask", "git push");
     await launch("Show the page");
@@ -201,6 +203,17 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
     await page.getByRole("button", { name: "Refuse", exact: true }).first().click();
     await page.locator(".ask").waitFor({ state: "detached" });
     await until(() => openai.requests.some((request) => request.includes("Not before Monday")), "the agent to read why");
+  });
+
+  test("from its icon, it finds the person's tools and opens their last project", { skip: process.platform === "win32" && "Windows gives every program the same" }, async (t) => {
+    const { startWith, env, home, repo } = await open(t, "hang");
+    putFiles(home, { ".bash_profile": `export PATH='${env.PATH}' ANTHROPIC_API_KEY=test-only ANTHROPIC_BASE_URL='${env.ANTHROPIC_BASE_URL}'\n`, "app/settings.json": JSON.stringify({ recent: [repo] }) });
+    // This is all that an icon gives to an app.
+    const { page } = await startWith({ ...env, PATH: "/usr/bin:/bin:/usr/sbin:/sbin", SHELL: "/bin/bash", ANTHROPIC_API_KEY: undefined, ANTHROPIC_BASE_URL: undefined });
+    await page.locator(".project", { hasText: "repo" }).waitFor();
+    await page.locator(".logins .ready", { hasText: "Claude Code" }).waitFor();
+    await say(page, "Renew the page");
+    await page.locator(".tile", { hasText: "Working" }).waitFor();
   });
 
   test("the page can only reach the app", async (t) => {
@@ -235,7 +248,7 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
     });
     await page.evaluate(() => void (location.href = "https://example.com"));
     await page.waitForTimeout(300);
-    assert.deepEqual(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map(({ webContents }) => webContents.getURL())), ["teletraan://app/"]);
+    assert.deepEqual(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map(({ webContents }) => webContents.getURL())), ["teletraan://window-1/"]);
   });
 
   test("closing it asks while an agent works, and the next start offers to carry on", async (t) => {
@@ -244,6 +257,17 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
     await page.getByText("What do you want done?").first().waitFor();
     await say(page, "Renew the page");
     await page.locator(".tile", { hasText: "Working" }).waitFor();
+
+    const sizeOf = (app: ElectronApplication) => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.getZoomFactor().toFixed(2));
+    await app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.items.find(({ label }) => label === "View")!.submenu!.items.find(({ label }) => label === "Smaller")!.click());
+    assert.equal(await sizeOf(app), "0.90");
+    const placeOf = (app: ElectronApplication) => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.getBounds());
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setBounds({ x: 30, y: 60, width: 900, height: 600 }));
+    const place = await placeOf(app);
+    await page.waitForFunction(() => innerWidth >= 1119);
+    const outside = await page.locator("button").evaluateAll((buttons) => buttons.filter((button) => button.getBoundingClientRect().right > innerWidth || button.getBoundingClientRect().bottom > innerHeight).map(({ textContent }) => textContent));
+    assert.deepEqual(outside, [], "a small window still shows everything");
+
     // On a Mac, an app stays open without a window, so this ends the app itself.
     const quit = () => app.evaluate(({ app }) => app.quit());
     await answer(app, 1);
@@ -255,7 +279,8 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
     await quit();
     assert.deepEqual(await ended, [0, null]);
 
-    const { page: again } = await start();
+    const { app: next, page: again } = await start();
+    assert.deepEqual([await placeOf(next), await sizeOf(next)], [place, "0.80"], "the window is as it was");
     await again.locator(".next button", { hasText: "Carry on with: Renew the page" }).click();
     await again.locator(".tile", { hasText: "Stopped" }).waitFor();
     assert.equal(await again.locator(".note").count(), 0);

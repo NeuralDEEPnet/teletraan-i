@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { forAgent, forCoordinator, handOver, report, type Line, type Report } from "./briefing.ts";
+import { relative } from "node:path";
+import { commandsIn, forAgent, forCoordinator, handOver, report, type Line, type Report } from "./briefing.ts";
 import { teamTools, type Team } from "./coordinator.ts";
 import { openGate, type Gate } from "./gate.ts";
 import { risks, type Risk } from "./risk.ts";
@@ -30,6 +31,8 @@ export interface Agent {
   coordinates: boolean;
   /** Whether the coordinator started it, and not the person. */
   onTeam: boolean;
+  /** Whether each of its commands asks, because its tool has no sandbox on this computer. */
+  asksFirst?: boolean;
   state: State;
   /** Why it stopped or failed. */
   message?: string;
@@ -41,13 +44,25 @@ export interface Agent {
   sessionId?: string;
 }
 
-export interface Pending {
+export interface Asked {
   /** Never used twice, so an answer can't reach a request that the person has not seen. */
   number: number;
-  agent: Agent;
   request: ApprovalRequest;
   risks: Risk[];
+  /** The person said yes to the same command before, and could say so for every time. */
+  isRepeat?: boolean;
+  /** Every command of this agent asks, so this one says nothing about its limits. */
+  asksFirst?: boolean;
 }
+
+export interface Pending extends Asked {
+  agent: Agent;
+  /** Whether a yes can count every time that the same command comes up. */
+  canRepeat: boolean;
+}
+
+/** The same command in the same place, in whichever copy. */
+const sameness = ({ workspace }: Agent, { detail, cwd }: ApprovalRequest) => JSON.stringify([relative(workspace!.path, cwd), detail]);
 
 /** Whether it has work to do, now or when there is room. */
 export const isBusy = (agent: Agent): boolean => agent.state === "waiting" || agent.state === "working";
@@ -56,9 +71,25 @@ const closed = "Teletraan I was closed.";
 /** Whether it still had work to do when Teletraan I ended. */
 export const isCutOff = (agent: Agent): boolean => isBusy(agent) || agent.message === closed;
 
+export interface Tool {
+  provider: Provider;
+  readiness: Readiness;
+  /** Whether its agents ask before every command here. Not known for a tool that is not installed. */
+  asksFirst?: boolean;
+}
+
+/** Whether each of its commands asks first on this computer. */
+const asksFirstHere = async ({ commands, asksFirst }: Provider): Promise<boolean> => commands === "ask" || ((await asksFirst?.()) ?? false);
+
+export const lookAt = (providers: Provider[]): Promise<Tool[]> =>
+  Promise.all(providers.map(async (provider) => {
+    const readiness = await provider.check();
+    return { provider, readiness, asksFirst: readiness.state === "not installed" ? undefined : await asksFirstHere(provider) };
+  }));
+
 let gate: Promise<Gate> | undefined;
-const packagesFor = async (workspace: Workspace): Promise<Packages | undefined> =>
-  process.platform === "win32" ? undefined : placeForPackages(workspace, await (gate ??= openGate()));
+const packagesFor = async (workspace: Workspace): Promise<Packages> =>
+  placeForPackages(workspace, process.platform === "win32" ? undefined : await (gate ??= openGate()));
 
 type Finished = Extract<AgentEvent, { type: "finished" }>;
 
@@ -70,7 +101,7 @@ export type RoomEvent =
   | { type: "launched"; task: string; repo: string; by?: string }
   | { type: "told"; text: string; by?: string }
   | { type: "working"; path: string; branch: string }
-  | { type: "asked"; number: number; request: ApprovalRequest; risks: Risk[] };
+  | ({ type: "asked" } & Asked);
 
 export type Entry = RoomEvent & { at: string; agent: string; name: string; provider: string };
 
@@ -134,6 +165,10 @@ export class ControlRoom {
   readonly #options: RoomOptions;
   readonly #jobs: Job[] = [];
   readonly #pending = new Map<number, Pending & { resolve: (answer: Answer) => void }>();
+  /** Commands that the person allowed since the goal began, and which of them they allowed every time. */
+  readonly #allowed = new Map<string, { command: string; everyTime: boolean }>();
+  /** Commands that the coordinator got from here, word for word. */
+  readonly #handedOut = new Set<string>();
   #lastNumber = 0;
 
   constructor(options: RoomOptions) {
@@ -149,9 +184,19 @@ export class ControlRoom {
     return [...this.#pending.values()];
   }
 
+  /** Commands that run without asking, because the person allowed them every time. */
+  get everyTime(): readonly string[] {
+    return [...this.#allowed.values()].filter(({ everyTime }) => everyTime).map(({ command }) => command);
+  }
+
+  /** Has agents ask about those again. */
+  askAgain(): void {
+    this.#allowed.clear();
+  }
+
   /** Which tools are installed and signed in. Looks again each time, because the person can sign in at any moment. */
-  tools(): Promise<{ provider: Provider; readiness: Readiness }[]> {
-    return Promise.all(this.#options.providers.map(async (provider) => ({ provider, readiness: await provider.check() })));
+  tools(): Promise<Tool[]> {
+    return lookAt(this.#options.providers);
   }
 
   get coordinator(): Agent | undefined {
@@ -248,7 +293,15 @@ export class ControlRoom {
     if (!pending) return "gone";
     if (answer.allow && pending.risks.length > 0 && !sure) return "not sure";
     this.#pending.delete(number);
+    if (!answer.allow || !pending.canRepeat) {
+      pending.resolve(answer.allow ? { allow: true } : answer);
+      return "answered";
+    }
+    const everyTime = answer.as === "every time";
+    const same = sameness(pending.agent, pending.request);
+    this.#allowed.set(same, { command: pending.request.detail, everyTime });
     pending.resolve(answer);
+    if (everyTime) this.pending.filter((other) => other.canRepeat && sameness(other.agent, other.request) === same).forEach((other) => this.answer(other.number, answer));
     return "answered";
   }
 
@@ -378,9 +431,10 @@ export class ControlRoom {
       const { path, branch, commonDir } = agent.workspace!;
       this.#record(job, { type: "working", path, branch });
       const provider = this.#provider(agent.provider);
-      const role = agent.coordinates ? await this.#lead(job, provider) : { instructions: forAgent(provider) };
+      const asksFirst = (agent.asksFirst = await asksFirstHere(provider));
+      const role = agent.coordinates ? await this.#lead(job, asksFirst) : { instructions: forAgent(asksFirst) };
       // Only a sandbox keeps commands from going around the gate.
-      const packages = provider.commands ? undefined : await packagesFor(agent.workspace!);
+      const packages = asksFirst || provider.commands ? undefined : await packagesFor(agent.workspace!);
       // Nothing may wait from here to the start, or a stop or a message in between would get lost.
       if (!job.stopping) {
         const isKnown = agent.sessionId || job.talk.length <= job.inbox.length + 1;
@@ -426,7 +480,10 @@ export class ControlRoom {
     const moved = !isNew && job.catchUp && !teamIsBusy && (await catchUp(agent.workspace, agent.repo).catch(() => false));
     const latest = (job.title ?? job.inbox.at(-1) ?? "").trim();
     // What came before is merged, so this is something new. Unless it is only a word or two, such as "yes, please".
-    if (agent.workspace.base !== base && latest.split(/\s+/).length > 2) agent.task = latest;
+    if (agent.workspace.base !== base && latest.split(/\s+/).length > 2) {
+      agent.task = latest;
+      this.askAgain();
+    }
     job.catchUp = false;
     if (!isNew && !moved) return [];
     const missing = await countUncommitted(agent.repo).catch(() => 0);
@@ -435,9 +492,9 @@ export class ControlRoom {
   }
 
   /** What makes an agent the coordinator. */
-  async #lead(job: Job, tool: Provider): Promise<Pick<RunOptions, "instructions" | "tools">> {
+  async #lead(job: Job, asksFirst: boolean): Promise<Pick<RunOptions, "instructions" | "tools">> {
     const ready = (await this.tools()).filter(({ readiness }) => readiness.state === "ready").map(({ provider: { id, about } }) => (about ? `${id} (${about})` : id));
-    return { instructions: forCoordinator(tool, ready), tools: teamTools(this.#team(job), this.#options.providers.map(({ id }) => id)) };
+    return { instructions: forCoordinator(asksFirst, ready), tools: teamTools(this.#team(job), this.#options.providers.map(({ id }) => id)) };
   }
 
   #team(lead: Job): Team {
@@ -494,6 +551,7 @@ export class ControlRoom {
     const lead = this.#jobs.find(({ agent }) => agent.coordinates)!;
     const busy = this.busyTeam.map((agent) => agent.name);
     job.reported = changes?.now;
+    if (changes) commandsIn(changes).forEach((command) => this.#handedOut.add(command));
     this.#tell(lead, report({ name: job.agent.name, outcome, message, said: job.talk.findLast(({ from }) => from === job.agent.name)?.text, changes, busy }), job.agent.name);
     if (!lead.stopping) this.#queue(lead);
   }
@@ -512,12 +570,18 @@ export class ControlRoom {
 
   #ask(job: Job, request: ApprovalRequest, signal: AbortSignal): Promise<Answer> {
     if (!this.#options.attended) return Promise.resolve({ allow: false, reason: "Nobody is here to approve this." });
+    const { agent } = job;
+    const found = risks(request);
+    const isCommand = request.action === "command";
+    const before = isCommand ? this.#allowed.get(sameness(agent, request)) : undefined;
+    if (isCommand && agent.coordinates && request.cwd === agent.workspace!.path && this.#handedOut.has(request.detail)) return Promise.resolve({ allow: true, as: "our own" });
+    if (before?.everyTime) return Promise.resolve({ allow: true, as: "every time" });
     return new Promise((resolve) => {
       const number = ++this.#lastNumber;
-      const found = risks(request);
-      this.#pending.set(number, { number, agent: job.agent, request, risks: found, resolve });
+      const asked: Asked = { number, request, risks: found, isRepeat: before && true, asksFirst: agent.asksFirst };
+      this.#pending.set(number, { ...asked, agent, canRepeat: isCommand && found.length === 0, resolve });
       signal.addEventListener("abort", () => this.answer(number, { allow: false }), { once: true });
-      this.#record(job, { type: "asked", number, request, risks: found });
+      this.#record(job, { type: "asked", ...asked });
     });
   }
 }

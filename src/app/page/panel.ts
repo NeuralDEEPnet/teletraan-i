@@ -1,5 +1,6 @@
 import { h, type ComponentChild } from "preact";
 import type { Entry } from "../../core.ts";
+import type { Answer } from "../../types.ts";
 import type { AgentView, ChangeView, RequestView } from "../view.ts";
 import { buildsPanel } from "./builds.ts";
 import { nextList } from "./next.ts";
@@ -35,7 +36,7 @@ const watcher = new IntersectionObserver((marks) => {
 const watch = (element: HTMLElement | null) => element && watcher.observe(element);
 
 export function approve(request: RequestView): void {
-  if (!ui.seen.has(request.number)) return document.querySelector(".ask")?.scrollBy({ top: 200, behavior: "smooth" });
+  if (!ui.seen.has(request.number)) return document.querySelector(".ask > div")?.scrollBy({ top: 200, behavior: "smooth" });
   if (!isSettled(request)) return;
   // What can't be undone takes two separate presses.
   if (request.risks.length > 0) {
@@ -50,6 +51,11 @@ export function approve(request: RequestView): void {
   void run("approve", String(request.number), ...(request.risks.length > 0 ? ["--yes"] : []));
 }
 
+/** Allows it now, and the same command from now on until the job is done. Only offered for one that the person allowed before. */
+function approveEveryTime(request: RequestView): void {
+  if (isSettled(request)) void run("approve", String(request.number), "--always");
+}
+
 export function refuse(request: RequestView): void {
   const why = document.querySelector<HTMLInputElement>("#why");
   void run("refuse", String(request.number), ...(why?.value.trim() ? [why.value.trim()] : []));
@@ -57,28 +63,31 @@ export function refuse(request: RequestView): void {
   change({ armed: undefined });
 }
 
-const wants: Record<string, string> = { "command": "wants to run a command outside its limits", "file change": "wants to change a file outside its copy", "plan": "has a plan, and waits for your word" };
+const wants: Record<string, string> = { "command": "wants to run a command", "file change": "wants to change a file outside its copy", "plan": "has a plan, and waits for your word" };
 
 /** Letters that can pass for Latin ones. The odd parts after a split are these letters. */
 const lookAlikes = /([\p{Script=Cyrillic}\p{Script=Greek}]+)/u;
 
 function requestCard(request: RequestView, more: number): ComponentChild {
-  const { number, agent, action, detail, reason, risks, until } = request;
+  const { number, agent, action, detail, reason, risks, isRepeat, asksFirst, until } = request;
   const canApprove = isSettled(request);
   return h("section", { class: "ask", key: number, "aria-labelledby": "asks" },
-    risks.length > 0 && h("p", { class: "risks" }, risks.map((risk) => h("span", null, icon(risk), risk[0]!.toUpperCase() + risk.slice(1)))),
-    h("h3", { id: "asks" }, `${nameOf(agent)} ${wants[action] ?? `wants to use ${action}`}`),
-    h("pre", null, detail.split(lookAlikes).map((part, index) => (index % 2 ? h("mark", null, part) : part))),
-    h("i", { "data-end": number, ref: watch }),
-    reason && h("p", null, h("b", null, "It says: "), reason),
-    risks.length > 0 && h("p", null, "Look twice. To approve this, you press twice."),
-    until && h("p", null, `Autopilot refuses this at ${time(new Date(until))} and goes on, unless you answer before.`),
+    h("div", null,
+      risks.length > 0 && h("p", { class: "risks" }, risks.map((risk) => h("span", null, icon(risk), risk[0]!.toUpperCase() + risk.slice(1)))),
+      h("h3", { id: "asks" }, `${nameOf(agent)} ${wants[action] ?? `wants to use ${action}`}${action === "command" && !asksFirst ? " outside its limits" : ""}`),
+      h("pre", null, detail.split(lookAlikes).map((part, index) => (index % 2 ? h("mark", null, part) : part))),
+      h("i", { "data-end": number, ref: watch }),
+      reason && h("p", null, h("b", null, "It says: "), reason),
+      risks.length > 0 && h("p", null, "Look twice. To approve this, you press twice."),
+      isRepeat && h("p", null, "You allowed this before. With “Every time”, it runs without asking until this job is done, even if the agent changes the files behind it."),
+      until && h("p", null, `Autopilot refuses this at ${time(new Date(until))} and goes on, unless you answer before.`),
+      more > 0 && h("p", { class: "more" }, `${plural(more, "more request")} after this one.`)),
     h("div", { class: "actions" },
       h("button", { class: `go ${isArmed(request) ? "armed" : ""}`, disabled: !canApprove, onClick: () => approve(request) },
-        isArmed(request) ? "Press again to approve" : canApprove || ui.seen.has(number) ? "Approve once" : "Read it to the end first"),
+        isArmed(request) ? "Press again" : canApprove || ui.seen.has(number) ? "Approve once" : "Read to the end"),
+      isRepeat && h("button", { disabled: !canApprove, onClick: () => approveEveryTime(request) }, "Every time"),
       h("button", { onClick: () => refuse(request) }, "Refuse"),
-      h("input", { id: "why", placeholder: "Why not?", "aria-label": "Reason, if you refuse", autocomplete: "off" })),
-    more > 0 && h("p", { class: "more" }, `${plural(more, "more request")} after this one.`));
+      h("input", { id: "why", placeholder: "Why not?", "aria-label": "Reason, if you refuse", autocomplete: "off" })));
 }
 
 // ---------- What it said and did ----------
@@ -91,6 +100,9 @@ function steps(entries: Extract<Entry, { type: "tool" }>[], isLast: boolean): Co
     h("ol", null, entries.map(({ at, tool, detail }) => h("li", null, h("small", null, `${time(at)} ${tool}`), h("pre", null, detail)))));
 }
 
+const decided = (answer: Answer) =>
+  !answer.allow ? "Refused" : answer.as === "every time" ? "Approved, as every time" : answer.as === "our own" ? "Written by Teletraan I, so it didn’t ask" : "Approved";
+
 function saying(entry: Entry, agent: AgentView): ComponentChild {
   switch (entry.type) {
     case "launched": return h("div", { class: "you" }, h("small", null, `${entry.by ?? "You"}, ${time(entry.at)}`), written(entry.task));
@@ -102,7 +114,7 @@ function saying(entry: Entry, agent: AgentView): ComponentChild {
       return h("div", { class: "you" }, h("small", null, `${entry.by ?? "You"}, ${time(entry.at)}`), written(entry.text));
     case "text": return h("div", { class: "said" }, written(entry.text));
     case "notice": return h("p", { class: "notice" }, entry.text);
-    case "approval": return h("p", { class: "event" }, icon(entry.answer.allow ? "finished" : "stuck"), h("span", null, entry.answer.allow ? "Approved: " : "Refused: ", h("code", null, firstLine(entry.request.detail)), !entry.answer.allow && entry.answer.reason && ` ${entry.answer.reason}`));
+    case "approval": return h("p", { class: "event" }, icon(entry.answer.allow ? "finished" : "stuck"), h("span", null, `${decided(entry.answer)}: `, h("code", null, firstLine(entry.request.detail)), !entry.answer.allow && entry.answer.reason && ` ${entry.answer.reason}`));
     case "finished": return h("p", { class: `event ${entry.outcome}` }, icon({ completed: "finished", stopped: "stopped", failed: "stuck" }[entry.outcome] as "finished"),
       h("span", null, { completed: "Finished", stopped: "Stopped", failed: "Stuck" }[entry.outcome], entry.message ? `: ${entry.message}` : ".", entry.files ? ` ${plural(entry.files, "file")} changed so far.` : ""));
     default: return undefined;
@@ -186,15 +198,23 @@ function changesTab(agent: AgentView): ComponentChild {
 // ---------- What it may do ----------
 
 const ownCopy = "Read and change the files in its own copy of the project";
+const tools = "Read your development tools and downloaded packages";
 const othersKeys = "See the keys of other services";
+const behindWalls = ["Change your own files or your Git branches", "Look into the rest of your home folder", othersKeys];
 
 const limitsOf = {
   sandbox: {
-    may: [ownCopy, "Run commands in there", "Download public packages, such as with npm", "Read your development tools and downloaded packages"],
+    may: [ownCopy, "Run commands in there", "Download public packages, such as with npm", tools],
     asks: ["Uses the network for anything else", "Does anything outside its copy"],
-    cant: ["Change your own files or your Git branches", "Look into the rest of your home folder", othersKeys],
+    cant: behindWalls,
   },
-  windows: {
+  // That one has no gate for packages.
+  sandboxOnWindows: {
+    may: [ownCopy, "Run commands in there", tools],
+    asks: ["Uses the network", "Does anything outside its copy"],
+    cant: behindWalls,
+  },
+  bare: {
     may: [ownCopy, "Read files on this computer"],
     asks: ["Runs any command", "Uses the network", "Does anything outside its copy"],
     cant: ["Change your own files or your Git branches", othersKeys],
@@ -214,10 +234,16 @@ const limitsOf = {
 
 function limitsTab(agent: AgentView): ComponentChild {
   const { detail, commands } = view.tools.find(({ id }) => id === agent.provider) ?? {};
-  const { may, asks, cant } = limitsOf[commands ?? (navigator.userAgent.includes("Windows") ? "windows" : "sandbox")];
-  const list = (title: string, items: string[]) => [h("h4", null, title), h("ul", null, items.map((item) => h("li", null, item)))];
+  const isWindows = navigator.userAgent.includes("Windows");
+  const { may, asks, cant } = limitsOf[commands ?? (agent.asksFirst ? "bare" : isWindows ? "sandboxOnWindows" : "sandbox")];
+  const known = commands === "elsewhere" ? [] : view.desk?.everyTime ?? [];
+  const list = (title: string, items: ComponentChild[]) => [h("h4", null, title), h("ul", null, items.map((item) => h("li", null, item)))];
   return h("div", { class: "limits" },
     list("It may, without asking", may),
+    known.length > 0 && [
+      list("It may, because you said “every time”", known.map((command) => h("code", null, firstLine(command)))),
+      h("button", { class: "small", onClick: () => void run("forget") }, "Ask me again about these"),
+    ],
     list("It must ask you before it", asks),
     list("It can’t", cant),
     h("h4", null, "Sign-in"),

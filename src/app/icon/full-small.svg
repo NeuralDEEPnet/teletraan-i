@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="metal" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffbe63"/><stop offset=".45" stop-color="#ee8f2f"/><stop offset="1" stop-color="#b9560f"/></linearGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffe9c2"/><stop offset=".5" stop-color="#f3a851"/><stop offset="1" stop-color="#6e2c08"/></linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6e2c08"/><stop offset="1" stop-color="#ffd79d"/></linearGradient>
+    <radialGradient id="glass" cx=".5" cy=".42" r=".62"><stop offset="0" stop-color="#1f7fc4"/><stop offset=".5" stop-color="#0d4c85"/><stop offset="1" stop-color="#04203c"/></radialGradient>
+    <radialGradient id="glow"><stop offset="0" stop-color="#d8f3ff" stop-opacity=".95"/><stop offset=".35" stop-color="#86d3ff" stop-opacity=".5"/><stop offset="1" stop-color="#86d3ff" stop-opacity="0"/></radialGradient>
+    <linearGradient id="shine" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#cfeeff" stop-opacity=".3"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <filter id="soft" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="22.459799999999998"/></filter>
+    <filter id="drop" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="12" stdDeviation="12" flood-color="#000" flood-opacity=".35"/></filter>
+    <clipPath id="screen"><circle cx="512" cy="512" r="408.35999999999996"/></clipPath>
+  </defs>
+  <g><path d="M216.8 20H807.2L1004 216.8V807.2L807.2 1004H216.8L20 807.2V216.8Z" fill="#3d1503"/><path d="M225.08 40H798.92L984 225.08V798.92L798.92 984H225.08L40 798.92V225.08Z" fill="url(#edge)"/></g>
+  <path d="M236.67200000000003 68H787.328L956 236.67200000000003V787.328L787.328 956H236.67200000000003L68 787.328V236.67200000000003Z" fill="url(#metal)"/>
+  <circle cx="512" cy="512" r="452.64" fill="url(#rim)"/><circle cx="512" cy="512" r="443.78399999999993" fill="#1c0d06"/>
+  <circle cx="512" cy="512" r="408.35999999999996" fill="url(#glass)"/>
+  <g clip-path="url(#screen)">
+    <path d="" stroke="#9fdcff" stroke-opacity=".55" stroke-width="5"/>
+    <circle cx="512" cy="512" r="318.52079999999995" fill="url(#glow)" opacity=".8"/>
+    
+    <path d="M595.8 281.8A245.01599999999996 245.01599999999996 0 0 1 753.3 554.5M669.5 699.7A245.01599999999996 245.01599999999996 0 0 1 354.5 699.7M270.7 554.5A245.01599999999996 245.01599999999996 0 0 1 428.2 281.8" fill="none" stroke="#f2fbff" stroke-width="106.1736"/>
+    <circle cx="512" cy="512" r="106.1736" fill="#fff"/>
+    
+  </g>
+</svg>

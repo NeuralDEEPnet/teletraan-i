@@ -1,3 +1,5 @@
+<img src="src/app/icon/icon.png" width="112" alt="" align="right">
+
 # Teletraan I
 
 A control room for coding agents. Say what you want done, and Teletraan I plans it, runs Claude Code and Codex agents side by side, checks their work and brings it together for you to review. Every agent works freely inside its own copy of your repo, and anything that would leave that copy asks you first.
@@ -22,14 +24,15 @@ On Windows, type this in PowerShell:
 irm https://raw.githubusercontent.com/NeuralDEEPnet/teletraan-i/main/install.ps1 | iex
 ```
 
-Then open it in the project you want to work on:
+Then open **Teletraan I** like any other app: from the Start menu on Windows, with Spotlight on a Mac, or from the list of your apps on Linux. It asks which project to work on, and opens the same one again next time. On Windows and a Mac, a right click on its icon shows your other projects.
+
+You can also start in a terminal, in the project you want to work on:
 
 ```sh
-cd /path/to/your/repo
-teletraan app
+cd path/to/your/project
+teletraan app    # opens a window
+teletraan        # stays in the terminal
 ```
-
-`teletraan app` opens a window, and `teletraan` on its own stays in the terminal. The first time, the app also downloads [Electron](https://www.electronjs.org), about 120 MB.
 
 It leads you through what is still missing, one step at a time:
 
@@ -49,11 +52,11 @@ To get one, open your tools in the app and press "Install it", or type `/install
 <details>
 <summary>What gets installed, and how to update or remove it</summary>
 
-The program goes into `~/.teletraan/program`, and a small file called `teletraan` goes on your `PATH`. To update, type `teletraan update`.
+The program goes into `~/.teletraan/program`, and a small file called `teletraan` goes on your `PATH`. On a computer with a screen, the app goes among your other apps. It runs on [Electron](https://www.electronjs.org), which is a download of about 120 MB. To update, type `teletraan update`, and then close and open the app.
 
 On Linux, agents need two more packages for their sandbox, `bubblewrap` and `socat`. Ubuntu 24.04 and later also need two rules that let bubblewrap and the app make a sandbox. The installer asks for your password to add these. You can read what it does in [linux-sandbox.sh](linux-sandbox.sh), and run that file by itself later.
 
-To remove everything, type `/clean` in each project, and then delete `~/.teletraan` and the file `teletraan`. The folder also holds the log.
+To remove everything, type `/clean` in each project. Then delete `~/.teletraan`, which also holds the log, the file `teletraan`, and the app: "Teletraan I" in the Start menu on Windows, in the Applications folder of your home folder on a Mac, or `~/.local/share/applications/teletraan-i.desktop` on Linux.
 
 </details>
 
@@ -131,8 +134,9 @@ Anything that starts with a slash is a command. The app has them too, under **Co
 | --- | --- |
 | `/next` | What you can do now |
 | `/auto [steps]` or `/auto off` | Turns autopilot on or off |
-| `/approve <number>` | Allows one request, once. If it looks hard to undo, it asks again. |
+| `/approve <number>` | Allows one request, once. If it looks hard to undo, it asks again. With `--always`, the same command needs no more asking until the job is done. |
 | `/refuse <number> [why]` | Says no. The agent is told why. |
+| `/forget` | Has agents ask again about the commands that you allowed every time. |
 | `/status` | Every agent, and what needs you |
 | `/changes [name] [file]` | What Teletraan I changed, or another agent |
 | `/merge [name]` | Brings those changes into the branch you are on |
@@ -173,7 +177,7 @@ On macOS and Linux, agents on Claude Code and Codex download public packages by 
 | The rest of the network, other programs, Docker | | Everything |
 
 - **Commands don't ask as long as the sandbox holds them.** So agents only stop for things that matter.
-- **You see exactly what would run** outside them, on which agent's behalf, and the agent's own reason. An approval covers that one request.
+- **You see exactly what would run** outside them, on which agent's behalf, and the agent's own reason. An approval covers that one request. When a command comes up again, you can allow it every time until the job is done, but never one that looks hard to undo.
 - **An approved command runs with your own rights.** It is not limited any more, and it can run scripts that the agent wrote.
 - **Only you can approve.** Teletraan I runs under the same limits as its agents, and it can't answer a request for them.
 - **No answer means no.** Without a person at the app or a real terminal, every request is refused.
@@ -184,7 +188,7 @@ On macOS and Linux, agents on Claude Code and Codex download public packages by 
 ### Limits to know about
 
 - The walls around an agent are the sandboxes of Claude Code and Codex. They stop mistakes and most attacks, but their makers don't promise that they stop everything.
-- On Windows, neither tool can keep a command inside these limits, so agents ask before every command there, and autopilot gets little done without you. In [WSL](https://learn.microsoft.com/windows/wsl/) they work as on Linux.
+- On Windows, Claude Code has no sandbox. So its agents ask before every command there, and autopilot gets little done without you. Codex has one on an up-to-date Windows 11, where its agents work on their own and only ask for the network and what is outside their copies. In [WSL](https://learn.microsoft.com/windows/wsl/), all agents work as on Linux.
 - What an agent reads goes to its provider's model, as in the provider's own app.
 - A package can hold harmful code. In an agent's copy the sandbox holds it, but not once you install it yourself. When a job changes your packages, what GitHub runs, or a Git hook, `/changes` and the app tell you where to look before you merge.
 - Treat an agent's copy like a download: look at its changes before you run them or open the folder in an editor.

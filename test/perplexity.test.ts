@@ -93,6 +93,7 @@ describe("perplexity, with a scripted program", { concurrency: true }, () => {
     assert.equal(await run.done, "completed", story());
     assert.equal(asked.length, 1);
     assert.equal(asked[0]!.detail, "When is high tide?");
+    assert.notEqual(asked[0]!.action, "command", "a command can be allowed every time, but this costs something each time");
     assert.deepEqual(events.filter((event) => event.type === "text").map(({ text }) => text), ["High tide is at 9. [1]\n\nSources:\n[1] Tide table https://example.com/tides"]);
     assert.match(story(), /about 12 Perplexity credits/);
     assert.match(calls()[0]!.input!, /When is high tide\?$/);

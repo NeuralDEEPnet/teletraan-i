@@ -50,7 +50,7 @@ describe("console", { concurrency: 4, timeout: 60_000 }, () => {
     const asked = runs[0]!.ask("npm install", "I need the packages");
     const status = await type("/status");
     assert.match(status, /Heron +needs you/);
-    assert.match(status, /#1 Heron asks for a command outside its limits\n {2}\| npm install\n {2}It says: I need the packages\n {2}\/approve 1 +or +\/refuse 1 <why>/);
+    assert.match(status, /#1 Heron asks for a command.*\n {2}\| npm install\n {2}It says: I need the packages\n {2}\/approve 1 +or +\/refuse 1 <why>/);
     assert.equal(await type("/approve 1"), "");
     assert.deepEqual(await asked, { allow: true });
 
@@ -74,6 +74,28 @@ describe("console", { concurrency: 4, timeout: 60_000 }, () => {
     assert.equal(await type("/log nothing like this"), "Nothing in the log matches that.");
     const entries = readFileSync(logFile, "utf8").trim().split("\n").map((line) => JSON.parse(line));
     assert.deepEqual(entries.map((entry) => entry.type), ["launched", "working", "started", "tool", "asked", "approval", "finished"]);
+  });
+
+  test("a command can be allowed every time, until the person takes that back", async (t) => {
+    const { type, runs, screen } = open(t);
+    await type("/launch Fix the page");
+    await until(() => runs.length === 1);
+    const first = runs[0]!.ask("npm install");
+    await type("/approve 1");
+    assert.deepEqual(await first, { allow: true });
+    const again = runs[0]!.ask("npm install");
+    assert.match(await type("/status"), /You allowed this before\. [^]*: \/approve 2 --always/);
+    assert.equal(await type("/approve 2 --always"), "");
+    assert.deepEqual(await again, { allow: true, as: "every time" });
+    await runs[0]!.ask("npm install");
+    assert.equal(screen.at(-1), "Heron's request was approved, as every time: npm install");
+    assert.match(await type("/status"), /Runs without asking, as you said: npm install/);
+    assert.match(await type("/forget"), /ask you about every one of those again/);
+    assert.doesNotMatch(await type("/status"), /npm install/);
+    const push = runs[0]!.ask("git push");
+    assert.equal(await type("/approve 3 --always"), "You need to look at this every time, because it goes public.");
+    await type("/refuse 3");
+    assert.deepEqual(await push, { allow: false, reason: undefined });
   });
 
   test("a yes needs the number of the request, and a second step when it is hard to undo", async (t) => {
@@ -147,6 +169,34 @@ describe("console", { concurrency: 4, timeout: 60_000 }, () => {
     await type("/launch Fix it");
     assert.equal(room.agents[1]!.provider, "second");
     await until(() => runs.length === 3);
+  });
+
+  test("where a tool has no sandbox, both the person and the agent know that every command asks", async (t) => {
+    const { type, runs } = open(t, [{ id: "bare", name: "Bare", asksFirst: async () => true }]);
+    assert.match(await type("/tools"), /\nOn Windows, agents on Bare ask you before every command, because they have no sandbox there\. Agents on Puppet have one, /);
+    await type("/launch --tool bare Fix it");
+    await until(() => runs.length === 1);
+    await type("/launch Fix it");
+    await until(() => runs.length === 2);
+    const [bare, held] = runs;
+    assert.match(bare!.options.instructions!, /Every command needs the person's approval here/);
+    assert.doesNotMatch(held!.options.instructions!, /Every command needs/);
+    assert.deepEqual([bare!.options.packages, typeof held!.options.packages], [undefined, "object"]);
+    void bare!.ask("npm test");
+    void held!.ask("npm publish");
+    assert.match(await type("/status"), /asks for a command\n {2}\| npm test\n[^]*asks for a command outside its limits\n {2}\| npm publish\n/);
+  });
+
+  test("a tool that never has a sandbox asks on every system, and only a sandbox gets the packages", async (t) => {
+    const { type, runs } = open(t, [{ id: "free", name: "Free", commands: "ask" }, { id: "far", name: "Far", commands: "elsewhere" }]);
+    const about = (await type("/tools")).split("\n").filter((line) => /every command/.test(line));
+    assert.deepEqual(about, ["Agents on Free ask you before every command on any system, because Teletraan I can't check their sandbox."]);
+    await type("/launch --tool free Fix it");
+    await until(() => runs.length === 1);
+    await type("/launch --tool far Look it up");
+    await until(() => runs.length === 2);
+    assert.match(runs[0]!.options.instructions!, /Every command needs the person's approval here/);
+    assert.deepEqual(runs.map(({ options }) => options.packages), [undefined, undefined]);
   });
 
   test("it always says what comes next, and the ideas come from the coordinator", async (t) => {

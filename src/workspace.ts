@@ -23,15 +23,16 @@ export interface Workspace {
 /** What an agent's commands need for packages. It is next to the copy, and goes with it. */
 const packagesOf = ({ path }: Workspace) => ({ folder: `${path}.packages`, certificates: `${path}.pem` });
 
-/** Makes a place for the packages that an agent's commands download. */
-export async function placeForPackages(workspace: Workspace, { port, authorities }: Gate): Promise<Packages> {
+/** Makes a place for the packages that an agent's commands download, and for what gets them through the gate. */
+export async function placeForPackages(workspace: Workspace, gate?: Gate): Promise<Packages> {
   const { folder, certificates } = packagesOf(workspace);
   await mkdir(folder, { recursive: true });
-  await writeFile(certificates, authorities);
+  if (!gate) return { folder };
+  await writeFile(certificates, gate.authorities);
   // Yarn also reads the settings in the folders above.
   const yarn = join(dirname(workspace.path), ".yarnrc.yml");
   await writeFile(yarn, 'httpProxy: "${HTTP_PROXY-}"\nhttpsProxy: "${HTTPS_PROXY-}"\n');
-  return { folder, certificates, yarn, port };
+  return { folder, gate: { port: gate.port, certificates, yarn } };
 }
 
 export async function git(args: string[], env?: NodeJS.ProcessEnv): Promise<string> {
@@ -127,9 +128,17 @@ export const takeSnapshot = (workspace: Workspace): Promise<string> =>
 /** The top folder of the repo that this folder is in. */
 export const topOf = async (folder: string) => resolve((await git(["-C", folder, "rev-parse", "--show-toplevel"])).trim());
 
+/** Whether this is the person's home folder, or one around it. */
+export function holdsHome(folder: string): boolean {
+  const home = homeOf(process.env);
+  return resolve(folder) === home || isInside(folder, home);
+}
+
 /** What keeps agents from working on this folder, if anything does. */
 export async function problemWith(folder: string): Promise<string | undefined> {
-  if (!(await topOf(folder).catch(() => undefined))) return `${folder} is not a Git repository yet, and agents work on copies that Git makes.`;
+  const isKept = await topOf(folder).then(() => true, () => false);
+  if (!isKept && holdsHome(folder)) return `${folder} holds more than one project. Choose the folder of a single one.`;
+  if (!isKept) return `${folder} is not a Git repository yet, and agents work on copies that Git makes.`;
   const hasCommit = await git(["-C", folder, "rev-parse", "--verify", "HEAD"]).then(() => true, () => false);
   return hasCommit ? undefined : `${folder} has no commit yet, and agents start from your last one.`;
 }
@@ -139,8 +148,7 @@ const leftOut = ["node_modules/", ".venv/", "__pycache__/", ".env", ".env.*", "!
 
 /** Gets a folder ready for agents: has Git keep it, with everything in it as the first commit. */
 export async function beginProject(folder: string): Promise<void> {
-  const home = homeOf(process.env);
-  if (resolve(folder) === home || isInside(folder, home)) throw new Error(`${folder} holds more than one project. Choose the folder of a single one.`);
+  if (holdsHome(folder)) throw new Error(`${folder} holds more than one project. Choose the folder of a single one.`);
   const inFolder = (...args: string[]) => git(["-C", folder, ...args]);
   if (!(await topOf(folder).catch(() => undefined))) await inFolder("init", "--quiet");
   // "wx" keeps a list that is there already.

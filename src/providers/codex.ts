@@ -1,7 +1,9 @@
 import { readFileSync, readlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { sources } from "../gate.ts";
+import { outputOf } from "../process.ts";
 import { homeOf, isInside, pathOf, secretNames, showPath, storesIn, systemFolders, toolFolders, agentEnv } from "../reach.ts";
 import { connect, type Handlers, type Request } from "../rpc.ts";
 import { ask, type AgentRun, type ApprovalRequest, type Limit, type Outcome, type Provider, type Readiness, type RunOptions, type UsedUp } from "../types.ts";
@@ -12,7 +14,7 @@ function readable(options: RunOptions, env: NodeJS.ProcessEnv, programs: string[
   const home = homeOf(env);
   // Codex tells the model about the user's own skills, so it must be able to read them.
   const skills = [join(env.CODEX_HOME ?? join(home, ".codex"), "skills"), join(home, ".agents", "skills")];
-  const paths = [...systemFolders(env), ...toolFolders(env), ...skills, ...options.readOnly, ...programs, ...(options.packages ? [options.packages.yarn] : [])];
+  const paths = [...systemFolders(env), ...toolFolders(env), ...skills, ...options.readOnly, ...programs, ...(options.packages?.gate ? [options.packages.gate.yarn] : [])];
   return paths.filter((path) => !paths.some((other) => isInside(other, path)));
 }
 
@@ -45,9 +47,25 @@ const tooOld = "Codex did not accept Teletraan I's safety limits, so nothing was
 /** Has Codex keep to the rules above. Without it, or in a version that doesn't know it, commands get the whole network. */
 const gateFeature = "network_proxy";
 
+/** What each Codex program said to the question below, because asking takes a second. */
+const containers = new Map<string, Promise<boolean>>();
+
+/**
+ * Whether Codex can hold commands in the containers of a newer Windows here. Its older sandboxes for Windows let a
+ * command read everything, so without containers each command asks first. This is its makers' own way to find out.
+ */
+function hasContainers(executable: string, env: NodeJS.ProcessEnv): Promise<boolean> {
+  if (process.platform !== "win32") return Promise.resolve(false);
+  const attempt = ["-c", "windows.sandbox=mxc", "sandbox", "--include-managed-config", "--permission-profile", ":workspace", "--", "cmd.exe", "/d", "/c", "echo held"];
+  const answer = containers.get(executable) ?? outputOf([...commandFor(executable), ...attempt], env, tmpdir()).then(({ ok, text }) => ok && text === "held");
+  containers.set(executable, answer);
+  return answer;
+}
+
 /** What Codex may do without asking. These win over the user's own Codex settings. */
-const limits = (options: RunOptions, env: NodeJS.ProcessEnv, programs: string[], userConfig: any, hasGate: boolean) => ({
+const limits = (options: RunOptions, env: NodeJS.ProcessEnv, programs: string[], userConfig: any, hasGate: boolean, isContained: boolean) => ({
   features: { [gateFeature]: true },
+  ...(isContained && { windows: { sandbox: "mxc" } }),
   default_permissions: "teletraan",
   permissions: {
     teletraan: {
@@ -88,13 +106,41 @@ function programFolders(pid: number | undefined): string[] {
   }
 }
 
+/** Splits a command line as a shell does. Undefined if there is anything in it that this doesn't know. */
+function wordsIn(line: string): string[] | undefined {
+  const part = /(\s+)|'([^']*)'|"((?:[^"\\]|\\[^])*)"|\\([^])|([^\s'"\\]+)/y;
+  const words = [""];
+  while (part.lastIndex < line.length) {
+    const found = part.exec(line);
+    if (!found) return undefined;
+    const [, space, single, double, escaped, plain = ""] = found;
+    if (space) words.push("");
+    else words.push(words.pop() + (single ?? double?.replace(/\\(["\\$`])/g, "$1") ?? escaped ?? plain));
+  }
+  return words;
+}
+
+// Only in places that an administrator alone can change, so that no other program can pass for one of these.
+const shells = [
+  /^\/(usr\/)?bin\/(bash|zsh|sh)$/,
+  /^C:\\Program Files\\(PowerShell\\[\w-]+|WindowsApps\\Microsoft\.PowerShell_[\w.-]+)\\pwsh\.exe$/i,
+  /^C:\\Windows\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe$/i,
+];
+
+/** Codex names the shell that runs a command, such as /bin/zsh -lc 'npm test'. The person gets to see the command alone, if that is all there is to it. */
+export function withoutShell(line: string): string {
+  const words = wordsIn(line) ?? [];
+  const [program = "", options, command = ""] = [words[0], words.slice(1, -1).join(" "), words.at(-1)];
+  return shells.some((shell) => shell.test(program)) && ["-c", "-lc", "-Command", "-NoProfile -Command"].includes(options) ? command : line;
+}
+
 /** Says exactly what an approval covers, or returns undefined when Codex did not tell us. */
 function describe(params: any, fileChanges: Map<string, string>): string | undefined {
   if (params.networkApprovalContext) {
     const { protocol, host } = params.networkApprovalContext;
     return `Connect to ${host} over ${protocol}`;
   }
-  const detail: string | undefined = params.command ?? fileChanges.get(params.itemId);
+  const detail: string | undefined = params.command ? withoutShell(params.command) : fileChanges.get(params.itemId);
   if (!detail) return undefined;
   const extras = [
     params.grantRoot && `and write anywhere in ${params.grantRoot} from now on`,
@@ -155,6 +201,11 @@ export const codex: Provider = {
     } catch (error) {
       return { state: "not installed", detail: (error as Error).message };
     }
+  },
+
+  async asksFirst(from) {
+    const env = ownEnv(from);
+    return process.platform === "win32" && !(await hasContainers(findExecutable("codex", pathOf(env)), env));
   },
 
   async limits(from): Promise<Limit[]> {
@@ -239,7 +290,7 @@ export const codex: Provider = {
       if (method === "item/completed" && item.type === "agentMessage" && isMain) {
         options.onEvent({ type: "text", text: item.text });
       } else if (method === "item/started" && item.type === "commandExecution") {
-        options.onEvent({ type: "tool", tool: "command", detail: item.command });
+        options.onEvent({ type: "tool", tool: "command", detail: withoutShell(item.command) });
       } else if (method === "item/started" && item.type === "fileChange") {
         const detail = item.changes
           .map(({ kind, path, diff }: any) => `${kind.type} ${showPath(path)}\n${diff}${kind.move_path ? `\nmoves to ${showPath(kind.move_path)}` : ""}`)
@@ -267,7 +318,7 @@ export const codex: Provider = {
       if (!(await server.signedIn())) return finish("failed", "Codex is not signed in. To sign in, type: /login codex");
       // Without a folder, this leaves out the repo's own settings, which we don't load either.
       const { config } = await server.call("config/read", { includeLayers: false });
-      const hasGate = options.packages !== undefined && (await server.isOn(gateFeature).catch(() => undefined)) !== undefined;
+      const hasGate = options.packages?.gate !== undefined && (await server.isOn(gateFeature).catch(() => undefined)) !== undefined;
       const started = await server.call(options.resume ? "thread/resume" : "thread/start", {
         threadId: options.resume,
         cwd: options.cwd,
@@ -277,7 +328,7 @@ export const codex: Provider = {
         approvalPolicy: "on-request",
         approvalsReviewer: "user",
         dynamicTools: options.tools?.map(({ name, description, input }) => ({ type: "function", name, description, inputSchema: z.toJSONSchema(z.object(input)) })),
-        config: limits(options, env, programFolders(server.pid), config, hasGate),
+        config: limits(options, env, programFolders(server.pid), config, hasGate, await hasContainers(executable, env)),
       });
       // An older Codex ignores what it does not know, and would run with the user's own settings instead.
       const accepted = started.activePermissionProfile?.id === "teletraan" && started.approvalPolicy === "on-request" && started.approvalsReviewer === "user";

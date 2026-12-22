@@ -59,6 +59,8 @@ TypeScript on Node, because the official ways to run both tools work well from i
 - **Agents can't press its keys.** Their sandbox can't reach the screen on Linux. On macOS that has not been tested yet.
 - **It contacts nobody by itself.** Chromium's own background traffic is turned off. How much is left of a plan comes from the provider's own program, and builds come from GitHub's own program.
 - **The voice only says our own sentences**, never what an agent wrote, and only uses voices that are on the computer.
+- **A small window still shows everything.** The page is made for at least 1120 by 700, and gets smaller as a whole in less room.
+- **It opens like any other app.** The installer puts it into the Start menu, the Applications folder or the list of apps. On a Mac, that is a copy of Electron with our name and icon, and it loads everything else from the one place that an update renews. An app that opens from an icon doesn't get what the person set up for their terminal, such as their `PATH` or a proxy, so it asks their shell for that when it starts.
 
 ## How the coordinator works
 
@@ -104,7 +106,7 @@ Teletraan I starts the provider's own, unmodified program and tells it which lim
 | Environment variables that look like keys | Removed | Removed |
 | Settings files | None are loaded | The user's, but with our limits, and without hooks, apps, plugins and MCP servers |
 | What enforces this | Its sandbox on macOS and Linux | Its sandbox on macOS and Linux |
-| On Windows | No sandbox, so it asks before every command | Its older sandboxes can't limit what is read, so it asks before every command. Its newest one, MXC, can. We have not tested that yet |
+| On Windows | No sandbox, so it asks before every command | The containers of Windows 11 (MXC), from 24H2 on. Where they don't work, it asks before every command, because its older sandboxes can't limit what is read |
 
 If Claude Code can't start its sandbox on macOS or Linux, or Codex does not confirm the limits, the agent does no work.
 
@@ -128,13 +130,14 @@ Codex brings a gate of its own, and we give it the same rules. It is switched on
 
 On macOS, some programs check certificates with the system, which doesn't know the gate. That concerns pip and the fonts in a Next.js build. Agents are told of another way for both.
 
-Other kinds of packages, such as Maven or NuGet, still ask, and so does everything on Windows. Gemini doesn't get the gate, because nothing that we can check would keep its commands from going around it.
+Other kinds of packages, such as Maven or NuGet, still ask, and so does every download on Windows. A container there could only reach the gate together with everything else on the computer that listens, such as a database or another proxy. Gemini gets no gate either, because nothing that we can check would keep its commands from going around it.
 
 ## Safety rules
 
 - **Only a person approves.** Not the coordinator, not another agent, and not a script: the command line answers only from a real terminal, and the app only from its own window.
 - **You see what you approve.** A request shows the full command or edit, and where a link really leads. Text from an agent is cleaned and marked, so it can't fake a line of ours or hide part of a command.
-- **One answer, one request.** Requests have numbers that are never used twice, and there is no "always allow".
+- **One answer, one request.** Requests have numbers that are never used twice. There is one exception. When a command comes up again, the person can allow it every time until the job is done. That covers only the same command in the same place, never one that looks hard to undo, and they can take it back. The app says that the agent can change the files behind it in between.
+- **Our own commands don't ask.** A report tells the coordinator how to read and take over an agent's changes. On Windows, where every command asks, these run at once if they come back word for word, in the coordinator's own copy.
 - **Two steps for what can't be undone.** Requests that look like they publish, delete or cost money need a second yes. Spotting them is a hint for the person, never a reason to skip a request.
 - **No answer means no.** A crash, a stop or an unknown request is a refusal.
 - **Sign-ins stay with the provider.** Teletraan I does not ask for, read or store them.

@@ -12,6 +12,8 @@ export interface ToolsView {
   tools: ToolView[];
   /** What the person still has to type in a terminal before agents can make their sandbox. */
   missingStep?: string;
+  /** Set where some agents ask before every command, and says why. */
+  aboutAsking?: string;
   /** Set while the person signs in to GitHub. They type the code on GitHub's page. */
   gitHubSignIn?: { code?: string };
 }
@@ -26,6 +28,8 @@ export interface ToolView {
   state: Readiness["state"] | "looking";
   /** What kind of account it uses, or what went wrong. */
   detail?: string;
+  /** Whether its agents ask before every command here. */
+  asksFirst?: boolean;
   /** What its maker's installer is, as a line for a terminal, if it is not on this computer. */
   installLine?: string;
   /** The last thing that the installer said, while it runs. */
@@ -43,6 +47,8 @@ export interface DeskView {
   agents: AgentView[];
   /** Requests waiting for an answer, oldest first. */
   requests: RequestView[];
+  /** Commands that run without asking, because the person allowed them every time. */
+  everyTime: string[];
   /** Files that more than one agent changed. */
   clashes: { file: string; names: string[] }[];
   /** What the person can do next, the most useful first. */
@@ -72,7 +78,7 @@ export interface UnsentView extends Unsent {
   project?: string;
 }
 
-export interface AgentView extends Pick<Agent, "id" | "name" | "provider" | "task" | "coordinates" | "onTeam" | "message"> {
+export interface AgentView extends Pick<Agent, "id" | "name" | "provider" | "task" | "coordinates" | "onTeam" | "asksFirst" | "message"> {
   standing: Standing;
   /** Where its changes are now. Always "none" for the coordinator's agents, because it takes over what they did. */
   changes: "none" | "to look over" | "kept" | "merged";
@@ -81,7 +87,7 @@ export interface AgentView extends Pick<Agent, "id" | "name" | "provider" | "tas
   branch?: string;
 }
 
-export interface RequestView extends ApprovalRequest, Pick<Pending, "number" | "risks"> {
+export interface RequestView extends ApprovalRequest, Pick<Pending, "number" | "risks" | "isRepeat" | "asksFirst"> {
   /** The id of the agent that asks. */
   agent: string;
   /** When autopilot refuses it, in milliseconds. */
@@ -99,6 +105,8 @@ export interface ChangeView {
 export interface View extends ToolsView {
   /** Missing in a window that waits for the person to choose a project. */
   desk?: DeskView;
+  /** The path of the project that it is about to show. */
+  opening?: string;
   /** Paths of projects that were open before, newest first. */
   recent: string[];
   /** Whether it says out loud when an agent needs the person. */
@@ -147,7 +155,7 @@ export interface WindowCalls {
   /** Turns the voice on or off, in every window and from now on. */
   setVoice(speaks: boolean): void;
   /** Shows a page in the person's own browser: where to get a tool, where to sign in to it, or the builds on GitHub. */
-  openPage(about: "get" | "sign in" | "builds", tool?: string): void;
+  openPage(about: "get" | "sign in" | "builds" | "wsl", tool?: string): void;
 }
 
 export type Calls = DeskCalls & ToolCalls & WindowCalls;

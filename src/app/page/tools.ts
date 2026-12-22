@@ -33,4 +33,5 @@ export const toolList = (): ComponentChild =>
     view.missingStep && h("section", { class: "card" },
       h("p", null, "Your Linux doesn’t let agents make their sandbox yet, so they can’t work. Type this once in a terminal, and then come back:"),
       h("pre", null, view.missingStep)),
-    h("ul", null, view.tools.map(toolRow)));
+    h("ul", null, view.tools.map(toolRow)),
+    view.aboutAsking && h("section", { class: "asking" }, view.aboutAsking.split("\n").map((line) => h("p", null, line)), view.aboutAsking.includes("WSL") && h("button", { class: "small", onClick: () => void call("openPage", "wsl") }, "About WSL")));

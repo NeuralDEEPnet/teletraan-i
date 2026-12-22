@@ -266,15 +266,18 @@ const dialog = () => h("dialog", { class: "screen", key: ui.dialog, ref: showDia
 
 // ---------- Everything together ----------
 
-/** What a window shows before the person has chosen a project. */
+const nameOf = (path: string) => path.split(/[\\/]/).at(-1);
+
+/** What a window shows before the person has chosen a project, or while it opens. */
 const start = () =>
+  view.opening ? h("main", { class: "start opening" }, h("section", { class: "screen" }, mark(true), h("h2", null, `Opening ${nameOf(view.opening)}`))) :
   h("main", { class: "start" },
     h("section", { class: "screen" },
       mark(true),
       h("h2", null, "Which project shall we work on?"),
       h("p", null, "Agents work on copies of it. Your own files change only when you merge."),
       h("div", { class: "actions" }, h("button", { class: "go", onClick: () => void openProject() }, "Choose a folder")),
-      view.recent.length > 0 && h("ul", null, view.recent.map((path) => h("li", null, h("button", { onClick: () => void openProject(path) }, h("b", null, path.split(/[\\/]/).at(-1)), h("small", null, path)))))),
+      view.recent.length > 0 && h("ul", null, view.recent.map((path) => h("li", null, h("button", { onClick: () => void openProject(path) }, h("b", null, nameOf(path)), h("small", null, path)))))),
     h("section", { class: "screen" }, h("h2", null, "Your tools"), toolList()));
 
 const note = () => ui.note && h("div", { class: "screen note", role: "status" }, h("p", null, ui.note), h("button", { class: "small", onClick: () => change({ note: "" }) }, "Close"));
