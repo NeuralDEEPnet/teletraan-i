@@ -88,7 +88,11 @@ export function openDesk(repo: string, tools: () => Situation["tools"], { onEntr
     return workspace;
   };
 
-  async function lookAtChanges(ids = room.agents.map(({ id }) => id)): Promise<void> {
+  let lastLook = Promise.resolve();
+  /** One look after the other. A slow one could otherwise bring back how things were before a merge. */
+  const lookAtChanges = (ids?: string[]): Promise<void> => (lastLook = lastLook.catch(() => {}).then(() => countChanges(ids)));
+
+  async function countChanges(ids = room.agents.map(({ id }) => id)): Promise<void> {
     await Promise.all(room.agents.filter(({ id, workspace }) => workspace && ids.includes(id)).map(async ({ id, workspace, onTeam }) => {
       const files = await changeCounts(workspace!).then((files) => files.length, () => 0);
       // The coordinator takes over what its agents did.
@@ -99,8 +103,13 @@ export function openDesk(repo: string, tools: () => Situation["tools"], { onEntr
     await refresh();
   }
 
+  let [begun, shown] = [0, 0];
   async function refresh(): Promise<void> {
-    next = cleaned(await console.next(tools()));
+    const look = ++begun;
+    const steps = cleaned(await console.next(tools()));
+    // A later look can be the first to end, and it knows more.
+    if (look < shown) return;
+    [next, shown] = [steps, look];
     onChange();
   }
 

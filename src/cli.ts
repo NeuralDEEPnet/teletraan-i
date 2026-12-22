@@ -119,11 +119,15 @@ function print(text: string): void {
 let offered: Step[] = [];
 /** Whether the coordinator ended with a question that has numbered answers. Then a number is for the coordinator. */
 let isChoice = false;
+/** Changes when a list of next steps gets old, or a newer one is on its way. */
+let moment = 0;
 
 /** Shows what the person can do next, if everyone is finished. */
 async function showNext(): Promise<void> {
   if (!terminal) return;
+  const own = ++moment;
   const steps = await desk.next().catch(() => []);
+  if (own !== moment) return;
   offered = isChoice ? [] : steps;
   if (offered.length === 0 || autopilot.plan) return;
   const [title, ...rows] = describeSteps(offered).split("\n");
@@ -143,8 +147,8 @@ const { room, console: desk, autopilot, builds } = openRoom({
   maxAgents,
   maxMinutes,
   onEvent(entry) {
-    // From here on, the list on the screen is an old one.
-    if (entry.type === "launched" || entry.type === "told") offered = [];
+    // From here on, the list on the screen is an old one, and so is one that is not on it yet.
+    if (entry.type === "launched" || entry.type === "told") [offered, moment] = [[], moment + 1];
     const text = desk.headline(entry);
     const needsPerson = entry.type === "asked";
     if (text !== "") print(needsPerson ? styleText("yellow", text) : entry.type === "tool" ? styleText("dim", text) : text);
