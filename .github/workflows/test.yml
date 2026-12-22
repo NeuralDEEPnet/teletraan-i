@@ -15,29 +15,10 @@ jobs:
       - run: time TELETRAAN_FROM="file://$PWD/program.tar.gz" sh install.sh
       - run: npm install --global @anthropic-ai/claude-code@2.1.354 && npm ci --ignore-scripts
       - run: |
-          APP="$HOME/Applications/Teletraan I.app"
-          sw_vers; ls -la ~/Applications "$APP/Contents/Resources" | head -40
-          plutil -p "$APP/Contents/Info.plist" | head -60
-          codesign -dv "$APP" 2>&1; codesign --verify --strict "$APP" 2>&1 && echo "seal is fine"
-          spctl -a -vv "$APP" 2>&1 || true
-          df -k / | tail -1; (time node ~/.teletraan/program/src/app/add-to-apps.ts) 2>&1; df -k / | tail -1
-      - run: |
           mkdir -p shots ~/code/lantern && cd ~/code/lantern && git init -q -b main && echo hi > a.txt && git add -A && git -c user.name=Me -c user.email=me@example.com commit -qm start && cd -
-          echo 'export ANTHROPIC_API_KEY=t; echo hello from the profile' >> ~/.zprofile; echo 'export ANTHROPIC_API_KEY=t' >> ~/.bash_profile
-          echo "SHELL is $SHELL"; dscl . -read "/Users/$USER" UserShell
-          env -i HOME="$HOME" USER="$USER" PATH=/usr/bin:/bin:/usr/sbin:/sbin open -a "Teletraan I" || open "$HOME/Applications/Teletraan I.app"; sleep 8
-          screencapture -x shots/1-start.png; pgrep -fl "Teletraan I.app/Contents/MacOS" ; lsappinfo info -only name,bundleid "Teletraan I"
-          open -a "Teletraan I" ~/code/lantern && sleep 5
-          screencapture -x shots/2-dropped.png
-          osascript -e 'tell application "Teletraan I" to quit' || true; sleep 3
-          pgrep -fl "Teletraan I.app/Contents/MacOS" || echo "it is gone"
-          open -a "Teletraan I" ~/code/lantern && sleep 6; screencapture -x shots/3-cold-drop.png
-          pkill -f "Teletraan I.app/Contents/MacOS"; sleep 2
-          teletraan app ~/code/lantern && sleep 5; screencapture -x shots/4-terminal.png
-          pgrep -fl "Teletraan I.app/Contents/MacOS"; pkill -f "Teletraan I.app/Contents/MacOS"; cat ~/.teletraan/app.log | tail -5
-          cat "$HOME/Library/Application Support/Teletraan I/settings.json"
-      - run: node probe/notify.ts
-        if: always()
+          ls -la ~ | grep "\\.\(bash\|z\|prof\)"; echo "--- .bash_profile"; cat ~/.bash_profile; echo "--- .bashrc"; cat ~/.bashrc
+          echo "export ANTHROPIC_API_KEY=t PATH=\"$(dirname "$(which claude)"):\$PATH\"" >> ~/.bash_profile
+          node probe/icon.ts
       - if: always()
         run: for f in shots/*.png; do sips -s format jpeg -s formatOptions 55 --resampleWidth 1500 "$f" --out "${f%.png}.jpg" > /dev/null; done; ls -la shots; bash probe/show.sh shots/*.jpg
   windows:

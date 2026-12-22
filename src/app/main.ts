@@ -117,12 +117,16 @@ function placeForWindow(): Partial<Rectangle> {
 function openWindow(repo?: string): void {
   const place = placeForWindow();
   const window = new BrowserWindow({
-    ...place, minWidth: 1120, minHeight: 700, title: "Teletraan I", backgroundColor: "#cc6c1c", autoHideMenuBar: true,
+    ...place, minWidth: 1120, minHeight: 700, show: false, title: "Teletraan I", backgroundColor: "#cc6c1c", autoHideMenuBar: true,
     titleBarStyle: "hidden", titleBarOverlay: { color: "#00000000", symbolColor: "#2b1003", height: 62 }, trafficLightPosition: { x: 18, y: 24 },
     ...(process.platform === "darwin" ? {} : { icon: iconFile(process.platform === "win32" ? "ico" : "png") }),
     webPreferences: { preload: inPage("../preload.cjs"), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false },
   });
-  if (place.x !== undefined && settings.place!.isMaximized) window.maximize();
+  // Not before there is something to see. On a Mac, it would be black until then.
+  window.once("ready-to-show", () => {
+    if (place.x !== undefined && settings.place?.isMaximized) window.maximize();
+    window.show();
+  });
   const id = window.webContents.id;
   let fresh: Entry[] = [];
   let [isSending, isNewTrail, isLeaving] = [false, false, false];

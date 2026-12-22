@@ -57,6 +57,9 @@ install_teletraan() {
   echo "In a terminal, go to the project you want to work on, and type one of these:"
   echo "  teletraan app    opens a window"
   echo "  teletraan        stays in the terminal"
+  if pgrep -f "Teletraan I.app/Contents/MacOS/Electron|$program/node_modules/electron/dist/electron $program" > /dev/null 2>&1; then
+    printf '\nThe app is still open. To get the new version, close it and open it again.\n'
+  fi
   case ":$PATH:" in
     *":$place:"*) ;;
     *) printf '\nYour terminal does not look in %s yet. To change that, add this line to ~/.profile or ~/.zshrc, and open a new terminal:\n  export PATH="%s:$PATH"\n' "$place" "$place" ;;
