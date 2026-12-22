@@ -70,7 +70,12 @@ jobs:
         run: xvfb-run -a sh -c 'gio launch ~/.local/share/applications/teletraan-i.desktop & sleep 5; pgrep -f "electron/dist/electron $HOME/.teletraan/program"'
       - name: Open the app from the Applications folder of a Mac
         if: runner.os == 'macOS'
-        run: open -a "Teletraan I" && sleep 5 && pgrep -f "Teletraan I.app/Contents/MacOS/Electron"
+        # Not while the one from the step before is there, or this would only bring that one up.
+        run: |
+          pkill -f "Teletraan I.app/Contents/MacOS/Electron" || true
+          while pgrep -f "Teletraan I.app/Contents/MacOS/Electron"; do sleep 0.5; done
+          sleep 1
+          open -a "Teletraan I" && sleep 5 && pgrep -f "Teletraan I.app/Contents/MacOS/Electron"
       - name: Open the app from the Start menu of Windows
         if: runner.os == 'Windows'
         shell: powershell
