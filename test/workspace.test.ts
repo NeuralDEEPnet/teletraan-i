@@ -124,14 +124,35 @@ describe("an agent's copy", { concurrency: 4, timeout: 120_000 }, () => {
 
     assert.equal(await undoMerge(repo), "Improve things");
     assert.deepEqual([text("a.txt"), text("b.txt"), text("gone.txt"), existsSync(join(repo, "more.txt"))], ["old", "mine", "x", false]);
-    assert.deepEqual([git(repo, "status", "--porcelain"), await standing(workspace)], ["", "taken back"]);
+    assert.deepEqual([git(repo, "status", "--porcelain"), await standing(workspace, repo)], ["", "taken back"]);
     await assert.rejects(undoMerge(repo), /Nothing that Teletraan I merged here/);
 
     await mergeBranch(repo, workspace, "Improve things");
     assert.deepEqual([text("a.txt"), text("b.txt"), text("more.txt"), existsSync(join(repo, "gone.txt"))], ["new", "mine", "more", false]);
-    assert.equal(await standing(workspace), "merged");
+    assert.equal(await standing(workspace, repo), "merged");
     await undoMerge(repo);
     assert.equal(text("a.txt"), "old");
+  });
+
+  test("a merge counts for the branch that the person is on", async (t) => {
+    const { repo, workspace, worktrees } = await open(t, { "a.txt": "a\n", "b.txt": "b\n" });
+    const text = (name: string) => readFileSync(join(repo, name), "utf8").trim();
+    const other = await createWorkspace(repo, "swift-1", worktrees);
+    putFiles(workspace.path, { "a.txt": "new\n" });
+    putFiles(other.path, { "b.txt": "new\n" });
+    for (const copy of [workspace, other]) await keepChanges(copy, `Work of ${copy.branch}`);
+    await mergeBranch(repo, workspace, "The first");
+    git(repo, "checkout", "-q", "-b", "try");
+    await mergeBranch(repo, other, "The second");
+    assert.deepEqual([await standing(workspace, repo), await standing(other, repo)], ["merged", "merged"]);
+    git(repo, "checkout", "-q", "main");
+    assert.deepEqual([await standing(workspace, repo), await standing(other, repo), (await lastMerge(repo))?.title], ["merged", "elsewhere", "The first"]);
+    await mergeBranch(repo, other, "The second");
+    assert.deepEqual([text("a.txt"), text("b.txt")], ["new", "new"]);
+    await assert.rejects(undoMerge(repo, workspace.branch), /Something else came in after that, so take that back first: The second/);
+    await undoMerge(repo, other.branch);
+    assert.equal(await undoMerge(repo, workspace.branch), "The first");
+    assert.deepEqual([text("a.txt"), text("b.txt")], ["a", "b"]);
   });
 
   test("a file with the longest name that Windows takes in a project also fits in a copy", async (t) => {

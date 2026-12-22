@@ -488,7 +488,7 @@ export class ControlRoom {
     const teamIsBusy = agent.coordinates && this.busyTeam.length > 0;
     const { base, parts, left, outgrown } = agent.workspace;
     const isBehind = !isNew && job.catchUp && !teamIsBusy;
-    const { moved, takenBack }: News = (isBehind && (await catchUp(agent.workspace, agent.repo).catch(() => undefined))) || { moved: false, takenBack: [] };
+    const { moved, takenBack, hasMore }: News = (isBehind && (await catchUp(agent.workspace, agent.repo).catch(() => undefined))) || { moved: false, takenBack: [], hasMore: false };
     if (agent.workspace.outgrown && !outgrown) this.#record(job, { type: "notice", text: `${agent.repo} is too big to copy by now. ${agent.name} keeps what it has, and asks you for anything else that the work needs.` });
     const latest = (job.title ?? job.inbox.at(-1) ?? "").trim();
     // What came before is merged, so this is something new. Unless it is only a word or two, such as "yes, please".
@@ -506,11 +506,13 @@ export class ControlRoom {
       this.#record(job, { type: "notice", text: `${agent.repo} is too big to copy. ${agent.name} sees only names in there, and asks you for the parts that the work needs.${also}` });
     }
     if (isNew && left) this.#leftOut(job, left);
-    const missing = await countUncommitted(agent.repo).catch(() => 0);
+    // A copy of a plain folder has all of that, also if the person has Git keep the folder by now.
+    const missing = parts ? 0 : await countUncommitted(agent.repo).catch(() => 0);
     if (missing > 0) this.#record(job, { type: "notice", text: `${missing === 1 ? "1 file" : `${missing} files`} in your own checkout changed since your last commit. ${agent.name} works from that commit and doesn't see this.` });
     if (!moved) return [];
     const wasBack = takenBack.map(({ before, after }) => `git diff ${before} ${after}`);
-    return [`Your copy now holds ${parts ? "the person's folder as it is now" : "the person's last commit"}. ${wasBack.length > 0 ? `They took your earlier work back, so that is not in there. To see what it was: ${wasBack.join(" and ")}` : "Your earlier work is in there."}`];
+    const back = `They took ${hasMore ? "a part of " : ""}your earlier work back, so that is not in there.${hasMore ? " The rest is." : ""} To see what it was: ${wasBack.join(" and ")}`;
+    return [`Your copy now holds ${parts ? "the person's folder as it is now" : "the person's last commit"}. ${wasBack.length > 0 ? back : "Your earlier work is in there."}`];
   }
 
   /** Tells the person what is in their folder and not in a copy, and why. */

@@ -3,12 +3,12 @@ import { cp, lstat, mkdir, readdir, readFile, rm, writeFile } from "node:fs/prom
 import { userInfo } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { short } from "./briefing.ts";
-import { bringInto, inTheWay, misplaced, type Rights } from "./bring.ts";
-import { addLeft, filesIn, forAll, gitIn, ignoredIn, isOfAgent, nothingLeft, otherLetters, plainNameOf, projectAt, storesOf, type LeftOut, type Plain, type Project } from "./folder.ts";
+import { bringInto, inTheWay, isKept, mend, misplaced, type Rights } from "./bring.ts";
+import { addLeft, filesIn, forAll, gitIn, holdsHome, ignoredIn, isOfAgent, nothingLeft, otherLetters, plainNameOf, projectAt, storeOf, storesOf, type LeftOut, type Plain, type Project } from "./folder.ts";
 import type { Gate } from "./gate.ts";
 import { asNames, git, GitError, namesIn, noPrograms, succeeds } from "./git.ts";
 import { realTarget } from "./reach.ts";
-import { addParts, beginFolder, forget, inTurn, own, stage, takeFolder, tipOf } from "./store.ts";
+import { addParts, alone, beginFolder, forget, inTurn, own, stage, takeFolder, tipOf } from "./store.ts";
 import type { Packages } from "./types.ts";
 
 export interface Workspace {
@@ -55,6 +55,7 @@ export const startAt = (commit: string, { parts, left, outgrown, commonDir }: Wo
 /** Gives an agent its own Git worktree and branch, outside the person's folder. */
 export async function createWorkspace(repo: string, id: string, root: string, start?: Start): Promise<Workspace> {
   const { top, store } = await projectAt(repo);
+  if (store) await mendFolder(top);
   const from: Start | undefined = start ?? (store ? await beginFolder({ top, store }, id) : undefined);
   const branch = `teletraan/${id}`;
   const path = join(root, plainNameOf(top), id);
@@ -214,26 +215,34 @@ export interface News {
   moved: boolean;
   /** Work of this agent that the person took back since, as the versions before and after it. */
   takenBack: Pick<Merge, "before" | "after">[];
+  /** Whether other work of this agent is still in there. */
+  hasMore: boolean;
 }
 
 /** Moves a copy on to what the person has now, if everything in it is part of that already. */
 export async function catchUp(workspace: Workspace, repo: string): Promise<News> {
-  const stays: News = { moved: false, takenBack: [] };
+  const stays: News = { moved: false, takenBack: [], hasMore: false };
   const { top, store } = await projectOf(workspace, repo);
   if (!(await isClean(workspace))) return stays;
   const head = await lastCommit(workspace);
   const holds = (commit: string, older: string) => succeeds(safeGit(workspace, ["merge-base", "--is-ancestor", older, commit]));
   if (store && !(await holds(own, head))) return stays;
-  const now = store ? await takeFolder({ top, store }, workspace.parts!, head) : { commit: await headOf(repo) };
+  if (store) await mendFolder(top);
+  // One that was too big can fit again, such as once what a build made is gone.
+  const mayFit = workspace.outgrown && !holdsHome(top);
+  const now = store ? await takeFolder({ top, store }, [...(mayFit ? [["."]] : []), workspace.parts!], head) : { commit: await headOf(repo) };
   if (!store && !(await holds(now.commit, head))) return stays;
   const isSame = head === now.commit || (await safeGit(workspace, ["diff", "--name-only", head, now.commit])) === "";
   if (head !== now.commit) await safeGit(workspace, ["merge", "--ff-only", "--quiet", now.commit]);
   // From here on, its changes are what comes after this.
   workspace.base = now.commit;
-  if ("left" in now) workspace.left = now.left;
-  if ("tooBig" in now) Object.assign(workspace, { parts: workspace.parts!.filter((part) => part !== "."), outgrown: true });
-  const back = await forAll(takenBackOf(workspace, await mergesIn(workspace.commonDir)), 4, async (merge) => ((await holds(head, merge.undone!)) ? [] : [merge]));
-  return { moved: !isSame, takenBack: back.flat() };
+  if ("parts" in now) {
+    const isWhole = now.parts.includes(".");
+    Object.assign(workspace, { left: now.left, parts: isWhole ? ["."] : workspace.parts!.filter((part) => part !== "."), outgrown: isWhole ? undefined : now.tooBig ? true : workspace.outgrown });
+  }
+  const its = (await mergesIn(workspace.commonDir)).filter(({ branch }) => branch === workspace.branch);
+  const back = await forAll(its.filter(({ undone }) => undone), 4, async (merge) => ((await holds(head, merge.undone!)) ? [] : [merge]));
+  return { moved: !isSame, takenBack: back.flat(), hasMore: its.some(({ undone }) => !undone) };
 }
 
 /**
@@ -256,17 +265,21 @@ export async function takeIn(workspace: Workspace, repo: string, parts: string[]
   return left;
 }
 
-/** Where the work in a copy also is, and so what would be lost without the copy. */
-export async function standing(workspace: Workspace): Promise<"only here" | "on its branch" | "merged" | "taken back" | "no changes"> {
+/**
+ * Where the work in a copy of this folder also is, and so what would be lost without the copy. It is merged if the branch
+ * that the person is on has it. If only another one of theirs has it, it is elsewhere.
+ */
+export async function standing(workspace: Workspace, repo: string): Promise<"only here" | "on its branch" | "elsewhere" | "merged" | "taken back" | "no changes"> {
   if (!(await isClean(workspace))) return "only here";
   const head = await lastCommit(workspace);
   const isBack = takenBackOf(workspace, await mergesIn(workspace.commonDir)).length > 0;
   if (head === workspace.base) return isBack ? "taken back" : "no changes";
   const branches = (await safeGit(workspace, ["for-each-ref", "--format=%(refname)", "--contains", head, "refs/heads", "refs/remotes"])).split(/\r?\n/).filter(Boolean);
-  // Another agent can have started from it, and its branch can go at any time. Nobody looks for a branch where there is no repo.
-  const isElsewhere = workspace.parts ? branches.includes(own) : branches.some((name) => !name.startsWith("refs/heads/teletraan/"));
-  if (!isElsewhere) return workspace.parts ? "only here" : "on its branch";
-  return isBack ? "taken back" : "merged";
+  // Nobody looks for a branch where there is no repo.
+  if (workspace.parts) return !branches.includes(own) ? "only here" : isBack ? "taken back" : "merged";
+  if (await succeeds(git(["-C", repo, ...noPrograms, "merge-base", "--is-ancestor", head, "HEAD"]))) return isBack ? "taken back" : "merged";
+  // Another agent can have started from it, and its branch can go at any time.
+  return branches.some((name) => !name.startsWith("refs/heads/teletraan/")) ? "elsewhere" : "on its branch";
 }
 
 /** Deletes a copy. Its branch goes too, unless that holds work that is nowhere else. */
@@ -275,15 +288,16 @@ export async function removeWorkspace(workspace: Workspace, keepBranch: boolean)
   await git(["--git-dir", commonDir, ...noPrograms, "worktree", "remove", "--force", path]);
   for (const place of Object.values(packagesOf(workspace))) await rm(place, { recursive: true, force: true });
   if (!keepBranch) await git(["--git-dir", commonDir, ...noPrograms, "branch", "--quiet", "-D", branch]);
-  // Nobody needs the store of an agent once it has no copy, and nothing to take back.
-  const isInUse = !isOfAgent(commonDir) || (await readdir(join(commonDir, "worktrees")).catch(() => [])).length > 0 || (await mergesIn(commonDir)).length > 0;
+  // Nobody needs the store of an agent once it has no copy, nothing to take back, and nothing that could not be put back.
+  const isInUse = !isOfAgent(commonDir) || (await readdir(commonDir).catch(() => [])).some(isKept) || (await readdir(join(commonDir, "worktrees")).catch(() => [])).length > 0 || (await mergesIn(commonDir)).length > 0;
   if (!isInUse) await rm(commonDir, { recursive: true, force: true, maxRetries: 3 });
 }
 
 /** A name for commits, if the person has not told Git theirs. Without one, Git makes no commit. */
 async function signedBy(run: (...args: string[]) => Promise<string>): Promise<NodeJS.ProcessEnv> {
   if (await succeeds(run("var", "GIT_COMMITTER_IDENT"))) return {};
-  const { username } = userInfo();
+  // Not every system knows a name for the account, such as a container.
+  const username = await Promise.resolve().then(() => userInfo().username).catch(() => "teletraan");
   const email = `${username}@localhost`;
   return { GIT_AUTHOR_NAME: username, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: username, GIT_COMMITTER_EMAIL: email };
 }
@@ -338,6 +352,8 @@ interface Merge {
   at?: number;
   /** What took it back, if something did. */
   undone?: string;
+  /** Something newer of the same agent came in after it was taken back, so it doesn't come back in. */
+  isReplaced?: boolean;
   /** Who could read what this took away, for when it comes back. */
   rights?: Rights;
 }
@@ -346,14 +362,18 @@ const mergesFile = (commonDir: string) => join(commonDir, "teletraan", "merges.j
 const mergesIn = (commonDir: string): Promise<Merge[]> => readFile(mergesFile(commonDir), "utf8").then(JSON.parse).catch(() => []);
 /** Changes that list as it is at this moment. Another window can have added something. */
 async function noteMerges(commonDir: string, change: (merges: Merge[]) => Merge[]): Promise<void> {
+  const merges = change(await mergesIn(commonDir));
+  const branches = new Set((await git(["--git-dir", commonDir, "for-each-ref", "--format=%(refname)", "refs/heads/teletraan"])).split(/\r?\n/));
+  // What the person took back can come back in for as long as the agent's branch is there.
+  const canComeBack = ({ undone, isReplaced, branch }: Merge) => undone && !isReplaced && branches.has(`refs/heads/${branch}`);
   await mkdir(dirname(mergesFile(commonDir)), { recursive: true });
-  await writeFile(mergesFile(commonDir), JSON.stringify(change(await mergesIn(commonDir)).slice(-20), null, 2));
+  await writeFile(mergesFile(commonDir), JSON.stringify(merges.filter((merge, index) => index >= merges.length - 20 || canComeBack(merge)), null, 2));
 }
 
 /** The work of an agent that the person took back and that nothing newer of it came after, oldest first. */
 const takenBackOf = ({ branch }: Workspace, merges: Merge[]): Merge[] => {
   const its = merges.filter((merge) => merge.branch === branch);
-  return its.slice(its.findLastIndex(({ undone }) => !undone) + 1);
+  return its.slice(its.findLastIndex(({ undone }) => !undone) + 1).filter(({ isReplaced }) => !isReplaced);
 };
 
 /** Brings a commit into what the person has. Returns nothing if that already held all of it. */
@@ -374,23 +394,36 @@ async function turn(project: Project, from: string, to: string, message: string)
   return (await gitIn(project, ["commit-tree", `${to}^{tree}`, "-p", from, "-m", message], name)).trim();
 }
 
-/** Merges into a folder happen one after the other. Someone can press the button twice. */
-const inTurnAt = async <T>(repo: string, act: () => Promise<T>) => inTurn(`merge ${realTarget(await topOf(repo))}`, act);
+/** Merges into a folder happen one after the other. Someone can press the button twice, or in two windows. */
+async function inTurnAt<T>(repo: string, act: () => Promise<T>): Promise<T> {
+  const { top, store } = await projectAt(repo);
+  const lock = store ? `${storeOf(top)}.merge` : join(dirname(mergesFile(await commonDirOf(repo))), "merge.lock");
+  return inTurn(`merge ${realTarget(top)}`, () => alone(lock, async () => (await mendFolder(repo), act())));
+}
+
+/** Puts a folder back as it was if a merge into it was cut off, such as by a power cut. Returns what the person should know about that. */
+export async function mendFolder(repo: string): Promise<string | undefined> {
+  const said = await Promise.all((await storesOf(repo)).map((store) => mend({ top: resolve(repo), store })));
+  return said.filter(Boolean).join("\n") || undefined;
+}
 
 /** Brings an agent's work into the person's folder, or into the branch that they are on. Also if they took it back before. Returns whether that changed anything. */
 export const mergeBranch = (repo: string, workspace: Workspace, title = workspace.branch): Promise<boolean> =>
   inTurnAt(repo, async () => {
     const { branch, commonDir } = workspace;
     const project = await projectOf(workspace, repo);
-    const back = (await standing(workspace)) === "taken back" ? takenBackOf(workspace, await mergesIn(commonDir)) : [];
-    for (const merge of back) {
-      const again = await bring(project, await turn(project, merge.undone!, merge.after, merge.title));
-      const { undone, ...rest } = merge;
-      await noteMerges(commonDir, (merges) => merges.map((other) => (other.after === merge.after ? { ...rest, ...again, at: Date.now() } : other)));
+    const back = (await standing(workspace, repo)) === "taken back" ? takenBackOf(workspace, await mergesIn(commonDir)) : [];
+    for (const [index, { undone, ...was }] of back.entries()) {
+      const again = await turn(project, undone!, was.after, was.title).then((commit) => bring(project, commit)).catch((error: Error) => {
+        const isIn = back.slice(0, index).map(({ title }) => title);
+        throw isIn.length > 0 ? new Error(`This is back in: ${isIn.join(", ")}\nThis is not: ${was.title}\n${error.message}`) : error;
+      });
+      await noteMerges(commonDir, (merges) => merges.map((merge) => (merge.after === was.after ? { ...was, ...again, at: Date.now() } : merge)));
     }
     if (back.length > 0) return true;
     const merge = await bring(project, `refs/heads/${branch}`);
-    if (merge) await noteMerges(commonDir, (merges) => [...merges, { branch, title, ...merge, at: Date.now() }]);
+    const replaced = (other: Merge) => (other.branch === branch && other.undone ? { ...other, isReplaced: true } : other);
+    if (merge) await noteMerges(commonDir, (merges) => [...merges.map(replaced), { branch, title, ...merge, at: Date.now() }]);
     return merge !== undefined;
   });
 
@@ -399,19 +432,22 @@ async function lastIn(repo: string): Promise<{ merge: Merge; project: Project; c
   const now = await commonDirOf(repo);
   const found = await Promise.all((await commonDirsOf(repo)).map(async (commonDir) => {
     const project = commonDir === now && (await isRepo(repo)) ? { top: await topOf(repo) } : { top: resolve(repo), store: commonDir };
-    const merge = (await mergesIn(commonDir)).filter(({ undone }) => !undone).reduce<Merge | undefined>((last, merge) => (last && (last.at ?? 0) > (merge.at ?? 0) ? last : merge), undefined);
-    // On another branch, there is nothing of it to take back.
-    return merge && (await succeeds(gitIn(project, ["merge-base", "--is-ancestor", merge.after, "HEAD"]))) ? [{ merge, project, commonDir }] : [];
+    for (const merge of (await mergesIn(commonDir)).filter(({ undone }) => !undone).reverse().sort((one, other) => (other.at ?? 0) - (one.at ?? 0))) {
+      // The person can have merged something into another branch after that.
+      if (await succeeds(gitIn(project, ["merge-base", "--is-ancestor", merge.after, "HEAD"]))) return [{ merge, project, commonDir }];
+    }
+    return [];
   }));
   return found.flat().sort((one, other) => (one.merge.at ?? 0) - (other.merge.at ?? 0)).at(-1);
 }
-export const lastMerge = async (repo: string): Promise<Pick<Merge, "branch" | "title"> | undefined> => (await lastIn(repo))?.merge;
+export const lastMerge = async (repo: string): Promise<Pick<Merge, "branch" | "title" | "at"> | undefined> => (await lastIn(repo))?.merge;
 
-/** Takes back the last merge. What the person did since then stays. Returns what it was about. */
-export const undoMerge = (repo: string): Promise<string> =>
+/** Takes back the last merge, if it is the one that the person means. What they did since then stays. Returns what it was about. */
+export const undoMerge = (repo: string, branch?: string): Promise<string> =>
   inTurnAt(repo, async () => {
     const last = await lastIn(repo);
     if (!last) throw new Error("Nothing that Teletraan I merged here is left to take back.");
+    if (branch && last.merge.branch !== branch) throw new Error(`Something else came in after that, so take that back first: ${last.merge.title}`);
     const { merge, project, commonDir } = last;
     const undone = await turn(project, merge.after, merge.before, `Undo: ${merge.title}`);
     await bring(project, undone, merge.rights);

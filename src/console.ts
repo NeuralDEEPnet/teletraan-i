@@ -9,7 +9,7 @@ import { removeRecord, type EarlierRoom } from "./records.ts";
 import { nameOf, push, pushCommand, PushProblem, targetOf, unsentOf, type Target } from "./remote.ts";
 import { problemWith, projectAt } from "./folder.ts";
 import type { Answer } from "./types.ts";
-import { adviceFor, branchOf, changedFiles, changesTo, changeSummary, headOf, isRepo, keepChanges, mergeBranch, removeWorkspace, standing, undoMerge, type Workspace } from "./workspace.ts";
+import { adviceFor, branchOf, changedFiles, changesTo, changeSummary, headOf, isRepo, keepChanges, lastMerge, mergeBranch, removeWorkspace, standing, undoMerge, type Workspace } from "./workspace.ts";
 
 export const help = `/next                      what you can do now. To do one of these, type its number
 /approve <number>          allow one request, once. With --always, the same command every time
@@ -19,7 +19,7 @@ export const help = `/next                      what you can do now. To do one o
 /status                    every agent, and what needs you
 /changes [name] [file]     what Teletraan or another agent changed, or its changes to one file
 /merge [name]              put those changes into your folder. With Git, that merges them into the branch you are on
-/undo                      take back what you merged last. What you did since then stays
+/undo [name]               take back what you merged last. What you did since then stays
 /keep [name]               with Git: commit the changes to a branch of their own, and don't merge them yet
 /push [--yes]              with Git: push your branch, once you have seen what goes out
 /builds                    how your builds on GitHub are doing
@@ -178,8 +178,6 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
   let chosen = tool;
   /** Whether the person merged something here. From then on, a push can be what comes next. */
   let hasMerged = false;
-  /** Where the last merge went. */
-  let mergedInto = repo;
   /** What a push would have sent, and where to, when the person looked at it. */
   let seenPush: string | undefined;
   /** Agents whose changes the person has seen as they are now. */
@@ -238,7 +236,7 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
     const isTeamCutOff = agents.some((agent) => agent.onTeam && isCutOff(agent));
     for (const agent of agents.filter(({ onTeam }) => !onTeam)) {
       if (agent.state !== "completed" || (agent.coordinates && isTeamCutOff)) return agent.task;
-      if ((await standing(agent.workspace!).catch(() => "")) === "only here") return agent.task;
+      if ((await standing(agent.workspace!, agent.repo).catch(() => "")) === "only here") return agent.task;
     }
     return undefined;
   };
@@ -246,9 +244,9 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
   const next = async (tools?: Situation["tools"]): Promise<Step[]> => {
     const agents = room.agents.filter(({ onTeam }) => !onTeam).toSorted((a, b) => Number(b.coordinates) - Number(a.coordinates));
     const leads = agents.map(async (agent): Promise<Lead> => {
-      const where = agent.workspace && (await standing(agent.workspace).catch(() => undefined));
+      const where = agent.workspace && (await standing(agent.workspace, agent.repo).catch(() => undefined));
       const isOpen = where === "only here" || where === "on its branch";
-      hasMerged ||= where === "merged";
+      hasMerged ||= where === "merged" || where === "elsewhere";
       return { ...agent, standing: room.standing(agent), changes: !isOpen ? "none" : seen.has(agent) ? "looked at" : "new" };
     });
     const task = agents.length === 0 ? await lastTime().catch(() => undefined) : undefined;
@@ -388,16 +386,19 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
     async merge([name]) {
       const { agent, workspace } = withCopy(name);
       await keep(agent, workspace);
-      const where = await standing(workspace);
+      const where = await standing(workspace, agent.repo);
       if (where === "merged") return "That is merged already.";
       if (where === "no changes") return `${agent.name} has not changed anything.`;
       if (!(await mergeBranch(agent.repo, workspace, agent.task))) return `Nothing had to change. ${workspace.parts ? "Your folder" : "Your branch"} holds all of that already.`;
-      mergedInto = agent.repo;
       return `${workspace.parts ? "Its changes are in your folder now." : `Merged ${workspace.branch} into your branch.`} To take that back, type: /undo`;
     },
 
-    async undo() {
-      const title = await undoMerge(mergedInto);
+    async undo([name]) {
+      const named = name ? withCopy(name) : undefined;
+      // An agent can work on another folder, and its merge can be the last one.
+      const places = [...new Set([repo, ...room.agents.map((agent) => agent.repo)])];
+      const last = named ? [] : await Promise.all(places.map(async (place) => ({ place, at: (await lastMerge(place).catch(() => undefined))?.at ?? 0 })));
+      const title = await undoMerge(named?.agent.repo ?? last.reduce((one, other) => (other.at > one.at ? other : one)).place, named?.workspace.branch);
       return `Took back: ${short(title)}\nWhat you did since then is still there.`;
     },
 
@@ -457,13 +458,13 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
       const left: string[] = [];
       let removed = 0;
       for (const { agents } of await earlier()) {
-        const lead = agents.find(({ agent }) => agent.coordinates)?.agent;
-        // What its agents did is in the coordinator's copy, once all of them finished.
-        const isTaken = lead?.state === "completed" && !isOnlyHere(await standing(lead.workspace!));
+        const lead = agents.find(({ agent }) => agent.coordinates);
+        // What its agents did is in the coordinator's copy, once all of them finished and it read their reports.
+        const isTaken = lead?.agent.state === "completed" && lead.inbox.length === 0 && !isOnlyHere(await standing(lead.agent.workspace!, lead.agent.repo));
         for (const saved of agents) {
           const { name, task, state, onTeam } = saved.agent;
           const workspace = saved.agent.workspace!;
-          const where = await standing(workspace);
+          const where = await standing(workspace, saved.agent.repo);
           if (isOnlyHere(where) && word !== "--yes" && !(onTeam && isTaken && state === "completed")) {
             left.push(`  ${name}: ${short(task, 60)}\n    ${workspace.path}`);
             continue;

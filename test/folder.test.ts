@@ -29,7 +29,7 @@ const many = Object.fromEntries(Array.from({ length: 300 }, (_, index) => [`many
 const plain = async (folder: string) => (await projectAt(folder)) as { top: string; store: string };
 const merge = async (folder: string, workspace: Workspace) => (await keepChanges(workspace, "Work"), await mergeBranch(folder, workspace, "Work"));
 
-describe("a folder without Git", { concurrency: 4, timeout: 170_000 }, () => {
+describe("a folder without Git", { concurrency: 4, timeout: 380_000 }, () => {
   /** A plain folder with these files, and an agent's copy of it. */
   const open = async (t: TestContext, files: Record<string, string>) => {
     const { home, worktrees } = setup(t);
@@ -46,14 +46,14 @@ describe("a folder without Git", { concurrency: 4, timeout: 170_000 }, () => {
     putFiles(workspace.path, { "a.txt": "new\r\n", "new folder/c.txt": "c\n" });
     rmSync(join(workspace.path, "gone.txt"));
     assert.deepEqual((await changedFiles(workspace)).sort(), ["a.txt", "gone.txt", "new folder/c.txt"]);
-    assert.equal(await standing(workspace), "only here");
+    assert.equal(await standing(workspace, folder), "only here");
     assert.deepEqual([text("a.txt"), readdirSync(folder).sort()], ["old\r\n", ["a.txt", "gone.txt", "sub"]]);
 
     // What the person does meanwhile stays, also in a file that nobody saw before.
     putFiles(folder, { "sub/b.txt": "mine\n", "own.txt": "mine\n" });
     await merge(folder, workspace);
     assert.deepEqual([text("a.txt"), text("new folder/c.txt"), text("sub/b.txt"), text("own.txt"), existsSync(join(folder, "gone.txt"))], ["new\r\n", "c\n", "mine\n", "mine\n", false]);
-    assert.equal(await standing(workspace), "merged");
+    assert.equal(await standing(workspace, folder), "merged");
     assert.deepEqual(readdirSync(folder).sort(), ["a.txt", "new folder", "own.txt", "sub"], "nothing of ours is in there");
     assert.equal(await isRepo(folder), false);
 
@@ -70,7 +70,7 @@ describe("a folder without Git", { concurrency: 4, timeout: 170_000 }, () => {
     assert.equal((await lastMerge(folder))?.title, "Work");
     assert.equal(await undoMerge(folder), "Work");
     assert.deepEqual([text("a.txt"), text("gone.txt"), text("own.txt"), existsSync(join(folder, "more.txt"))], ["one\ntwo\nthree\nfour\n5\n", "x\n", "mine\n", false]);
-    assert.deepEqual([await standing(workspace), await lastMerge(folder)], ["taken back", undefined]);
+    assert.deepEqual([await standing(workspace, folder), await lastMerge(folder)], ["taken back", undefined]);
     await mergeBranch(folder, workspace, "Work");
     assert.deepEqual([text("a.txt"), text("more.txt"), existsSync(join(folder, "gone.txt"))], ["1\ntwo\nthree\nfour\n5\n", "more\n", false]);
   });
@@ -211,13 +211,13 @@ describe("a folder without Git", { concurrency: 4, timeout: 170_000 }, () => {
   test("a folder that is too big is not copied. Agents see names, and take in parts of it", async (t) => {
     const { home, worktrees } = setup(t);
     const folder = join(home, "drive");
-    putFiles(folder, { "shop/a.txt": "a\n", "shop/.env": "KEY=1", "photos/Trip 2024/x.jpg": "1", "photos/y.jpg": "1", "notes.txt": "n\n" });
+    putFiles(folder, { "shop/a.txt": "a\n", "shop/list.txt": "1\n2\n3\n4\n5\n", "shop/.env": "KEY=1", "photos/Trip 2024/x.jpg": "1", "photos/y.jpg": "1", "notes.txt": "n\n" });
     fillUp(folder);
     const workspace = await createWorkspace(folder, "heron-1", worktrees);
     assert.deepEqual([workspace.parts, readdirSync(workspace.path)], [[], [".git"]]);
 
     const names = await namesOf(folder, ".");
-    assert.match(names, /^shop\/ {3}2 inside$/m);
+    assert.match(names, /^shop\/ {3}3 inside$/m);
     assert.match(names, /^notes\.txt {3}2 bytes, \d{4}-\d\d-\d\d$/m);
     assert.equal(await findName(folder, "photos", "trip"), "photos/Trip 2024/");
     await assert.rejects(namesOf(folder, "../../.."), /is not in/);
@@ -239,12 +239,12 @@ describe("a folder without Git", { concurrency: 4, timeout: 170_000 }, () => {
     assert.deepEqual(readdirSync(workspace.path).sort(), [".git", "ideas", "notes.txt", "shop"]);
     assert.deepEqual(await changedFiles(workspace), ["ideas/new.txt"], "what came in is not a change of its own");
 
-    putFiles(workspace.path, { "shop/a.txt": "new\n" });
-    putFiles(folder, { "notes.txt": "mine\n", "shop/b.txt": "b\n" });
+    putFiles(workspace.path, { "shop/a.txt": "new\n", "shop/list.txt": "one\n2\n3\n4\n5\n" });
+    putFiles(folder, { "notes.txt": "mine\n", "shop/b.txt": "b\n", "shop/list.txt": "1\n2\n3\n4\nfive\n" });
     await merge(folder, workspace);
-    assert.deepEqual(["shop/a.txt", "ideas/new.txt", "notes.txt"].map((name) => readFileSync(join(folder, name), "utf8")), ["new\n", "new\n", "mine\n"]);
+    assert.deepEqual(["shop/a.txt", "shop/list.txt", "ideas/new.txt", "notes.txt"].map((name) => readFileSync(join(folder, name), "utf8")), ["new\n", "one\n2\n3\n4\nfive\n", "new\n", "mine\n"]);
     assert.equal((await catchUp(workspace, folder)).moved, true);
-    assert.deepEqual([readdirSync(join(workspace.path, "shop")).sort(), readFileSync(join(workspace.path, "notes.txt"), "utf8"), existsSync(join(workspace.path, "ideas/new.txt"))], [["a.txt", "b.txt"], "mine\n", true]);
+    assert.deepEqual([readdirSync(join(workspace.path, "shop")).sort(), readFileSync(join(workspace.path, "notes.txt"), "utf8"), existsSync(join(workspace.path, "ideas/new.txt"))], [["a.txt", "b.txt", "list.txt"], "mine\n", true]);
 
     // More comes in next to work that is not merged.
     putFiles(workspace.path, { "shop/a.txt": "newer\n" });
@@ -325,6 +325,12 @@ describe("a folder without Git", { concurrency: 4, timeout: 170_000 }, () => {
     putFiles(workspace.path, { "notes.txt": "new\n" });
     await merge(folder, workspace);
     assert.equal(readFileSync(join(folder, "notes.txt"), "utf8"), "new\n");
+
+    // Such as once what a build made is gone.
+    rmSync(join(folder, "huge"), { recursive: true });
+    putFiles(folder, { "more.txt": "more\n" });
+    await catchUp(workspace, folder);
+    assert.deepEqual([readdirSync(workspace.path).sort(), workspace.parts, workspace.outgrown], [[".git", "a.txt", "more.txt", "notes.txt"], ["."], undefined]);
   });
 
   test("a folder that is opened through a link is that folder", async (t) => {
@@ -478,7 +484,36 @@ describe("a job in a folder without Git", { concurrency: 4, timeout: 120_000 }, 
     putFiles(options.cwd, { "page.txt": "newer\n" });
     putFiles(folder, { "page.txt": "mine\n" });
     assert.match(await type("/merge").catch(({ message }) => message), /you changed the same place in the meantime: page\.txt/);
-    assert.equal(await standing(room.coordinator!.workspace!), "only here", "a copy is the only place for it");
+    assert.equal(await standing(room.coordinator!.workspace!, room.coordinator!.repo), "only here", "a copy is the only place for it");
+  });
+
+  test("an agent hears which part of its work was taken back, also while it works on the next, and after the person starts to use Git", async (t) => {
+    const { folder, runs, room, type, notices } = open(t, { "a.txt": "a\n" });
+    const part = async (number: number, order: string) => {
+      await type(order);
+      await until(() => runs.length === number);
+      putFiles(runs[number - 1]!.options.cwd, { [`${number}.txt`]: "x\n" });
+      return async () => {
+        runs[number - 1]!.finish();
+        await until(() => room.agents[0]!.state === "completed");
+        assert.match(await type("/merge heron"), /^Its changes are in your folder now/);
+      };
+    };
+    await (await part(1, '/launch "Write part one"'))();
+    const finish = await part(2, "/tell heron Now write part two");
+    assert.match(await type("/undo heron"), /^Took back: Write part one/);
+    await finish();
+    assert.deepEqual(readdirSync(folder).sort(), ["2.txt", "a.txt"]);
+
+    git(folder, "init", "-q", "-b", "main");
+    for (const setting of [["user.name", "Test"], ["user.email", "test@example.com"], ["commit.gpgSign", "false"]]) git(folder, "config", ...setting);
+    git(folder, "add", "a.txt");
+    git(folder, "commit", "-q", "-m", "start");
+    assert.equal((await projectAt(folder, true)).store, undefined, "from now on, Git keeps it");
+    await part(3, "/tell heron Now write part three");
+    assert.match(runs[2]!.options.prompt, /They took a part of your earlier work back, so that is not in there\. The rest is\. To see what it was: git diff \w+ \w+$/);
+    assert.deepEqual(readdirSync(runs[2]!.options.cwd).sort(), [".git", "2.txt", "3.txt", "a.txt"]);
+    assert.deepEqual(notices(), [], "it has all of the person's files");
   });
 
   test("in a home folder, an agent asks for each part, and goes on when the person has answered", async (t) => {

@@ -9,7 +9,9 @@ import { github } from "../builds.ts";
 import type { Entry } from "../core.ts";
 import { nameOf, projectAt } from "../folder.ts";
 import { providers } from "../room.ts";
+import { allDone } from "../store.ts";
 import { lookInNewPlaces } from "../which.ts";
+import { mendFolder } from "../workspace.ts";
 import { openDesk, type Desk } from "./desk.ts";
 import { appId, iconFile, toastId } from "./identity.ts";
 import { terminalMark, terminalSettings } from "./terminal.ts";
@@ -106,6 +108,8 @@ function onWork(): void {
 /** Waits until its agents stopped, but not forever. One that doesn't stop ends together with the app. */
 async function closed({ desk }: Open): Promise<void> {
   await Promise.race([desk?.close(), sleep(10_000)]);
+  // A merge writes the files itself, and must not stop halfway. If it does all the same, the next start puts them back.
+  await Promise.race([allDone(), sleep(300_000)]);
   // If a program that the app started still runs when the last window goes, such as Git, Electron can hang there for
   // good. Nobody would see that, but the app would not open again.
   for (let [tries, quiet] = [0, 0]; tries < 100 && quiet < 3; tries++) {
@@ -209,6 +213,8 @@ function openWindow(repo?: string): void {
       return "";
     }
     await open.desk?.close();
+    const mended = await mendFolder(top).catch(({ message }: Error) => message);
+    if (mended) void dialog.showMessageBox(window, { type: "info", message: mended });
     window.setTitle(`${nameOf(top)} - Teletraan I`);
     const tools = () => toolbox.view().tools.flatMap(({ id, name, state, installLine }) => (state === "looking" ? [] : { id, name, state, canInstall: installLine !== undefined }));
     open.desk = openDesk(project, tools, {

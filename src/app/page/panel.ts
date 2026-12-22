@@ -187,6 +187,7 @@ function changesTab(agent: AgentView): ComponentChild {
     "none": agent.onTeam ? "Teletraan takes these over when they are good." : "",
     "to look over": "Only in its own copy so far. Your files are as you left them.",
     "kept": `Kept on branch ${found.branch}, and not in yours yet.`,
+    "elsewhere": "Merged into another branch of yours, but not into the one that you are on.",
     "merged": isPlain ? "In your folder now." : "Merged into your branch.",
     "taken back": "You took this back. Your files are as they were before it, with what you did since.",
   }[agent.changes];
@@ -200,7 +201,7 @@ function changesTab(agent: AgentView): ComponentChild {
     !agent.onTeam && agent.changes !== "merged" && h("div", { class: "actions" },
       h("button", { class: "go", disabled: isBusy, onClick: () => merge("merge", agent.name) }, agent.changes === "taken back" ? "Put it back in" : isPlain ? "Put into my folder" : "Merge into my branch"),
       !isPlain && agent.changes === "to look over" && h("button", { disabled: isBusy, onClick: () => merge("keep", agent.name) }, "Keep on a branch")),
-    agent.canUndo && h("div", { class: "actions" }, h("button", { disabled: isBusy, onClick: () => merge("undo") }, "Take it back")));
+    agent.canUndo && h("div", { class: "actions" }, h("button", { disabled: isBusy, onClick: () => merge("undo", agent.name) }, "Take it back")));
 }
 
 // ---------- What it may do ----------

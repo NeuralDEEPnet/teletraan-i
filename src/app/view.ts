@@ -80,7 +80,7 @@ export interface UnsentView extends Unsent {
 export interface AgentView extends Pick<Agent, "id" | "name" | "provider" | "task" | "coordinates" | "onTeam" | "asksFirst" | "message"> {
   standing: Standing;
   /** Where its changes are now. Always "none" for the coordinator's agents, because it takes over what they did. */
-  changes: "none" | "to look over" | "kept" | "merged" | "taken back";
+  changes: "none" | "to look over" | "kept" | "elsewhere" | "merged" | "taken back";
   /** Whether its merge is the last one, which the person can take back. */
   canUndo: boolean;
   /** How many files it changed. */

@@ -63,8 +63,11 @@ function hasContainers(executable: string, env: NodeJS.ProcessEnv): Promise<bool
   return answer;
 }
 
+const isBelow = (places: string[], folder: string | undefined) => folder !== undefined && places.some((place) => isInside(realTarget(place), realTarget(folder)));
 /** Whether the person's own project is where commands write what they need for a moment. */
-const isTemporary = (origin: string | undefined) => origin !== undefined && ["/tmp", tmpdir()].some((place) => isInside(realTarget(place), realTarget(origin)));
+const isTemporary = (origin: string | undefined) => isBelow(["/tmp", tmpdir()], origin);
+/** On a Mac, Codex opens these for every command, whatever we say, but not a place in there that has a "deny" of its own. */
+const isOpenOnMac = (origin: string | undefined) => process.platform === "darwin" && isBelow(["/tmp", "/var/tmp"], origin);
 
 /** What Codex may do without asking. These win over the user's own Codex settings. */
 const limits = (options: RunOptions, env: NodeJS.ProcessEnv, programs: string[], userConfig: any, hasGate: boolean, isContained: boolean) => ({
@@ -73,14 +76,15 @@ const limits = (options: RunOptions, env: NodeJS.ProcessEnv, programs: string[],
   default_permissions: "teletraan",
   permissions: {
     teletraan: {
-      // This lists what can be read, instead of what can't. After a "deny" entry, Codex would keep even
-      // approved commands away from the network and those paths.
+      // This lists what can be read, instead of what can't. After a "deny" entry, Codex keeps even approved
+      // commands away from the network and those paths. So there is one only if nothing else closes the person's project.
       filesystem: {
         ":minimal": "read",
         ":workspace_roots": { ".": "write", ".git": "read" },
         ...(!isTemporary(options.origin) && { ":tmpdir": "write", ":slash_tmp": "write" }),
         ...(options.packages && { [options.packages.folder]: "write" }),
         ...Object.fromEntries(readable(options, env, programs).map((path) => [path, "read"])),
+        ...(isOpenOnMac(options.origin) && { [realTarget(options.origin!)]: "deny" }),
       },
       network: hasGate ? packages : { enabled: false },
     },

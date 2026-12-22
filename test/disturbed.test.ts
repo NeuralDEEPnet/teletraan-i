@@ -1,0 +1,165 @@
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, test, type TestContext } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+import { alone, allDone } from "../src/store.ts";
+import { createWorkspace, keepChanges, lastMerge, mendFolder, mergeBranch, standing, undoMerge, type Workspace } from "../src/workspace.ts";
+import { git, putFiles, setup, until, useOwnHome } from "./setup.ts";
+
+useOwnHome();
+const isWindows = process.platform === "win32";
+
+describe("a merge that something gets into the way of", { concurrency: 4, timeout: 300_000 }, () => {
+  const files = { "a.txt": "a\n", "b.txt": "b\n", "gone.txt": "gone\n", "old/deep/c.txt": "c\n", "turns": "file\n" };
+  const work = { "a.txt": "new\n", "b.txt": "new\n", "new/deep/d.txt": "d\n", "new/e.txt": "e\n", "turns/into/a/folder.txt": "x\n" };
+  /** A plain folder, and work that is ready to go into it. */
+  const open = async (t: TestContext) => {
+    const { home, worktrees } = setup(t);
+    const folder = join(home, "my things");
+    mkdirSync(folder);
+    putFiles(folder, files);
+    const workspace = await createWorkspace(folder, "heron-1", worktrees);
+    for (const name of ["gone.txt", "old", "turns"]) rmSync(join(workspace.path, name), { recursive: true });
+    putFiles(workspace.path, work);
+    await keepChanges(workspace, "Work");
+    const all = () => Object.fromEntries(readdirSync(folder, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map(({ parentPath, name }) => join(parentPath, name)).sort().map((path) => [path.slice(folder.length + 1).replaceAll("\\", "/"), readFileSync(path, "utf8")]));
+    const isIn = () => existsSync(join(folder, "turns/into/a/folder.txt")) && existsSync(join(folder, "new/e.txt")) && existsSync(join(folder, "new/deep/d.txt")) && all()["a.txt"] === "new\n" && all()["b.txt"] === "new\n";
+    /** Has Git try the last step of a merge for this long, and then fail. All files are written by then. */
+    const hold = (seconds: number) => {
+      git(workspace.commonDir, "config", "core.filesRefLockTimeout", String(seconds * 1000));
+      const lock = join(workspace.commonDir, "refs/heads/folder.lock");
+      writeFileSync(lock, "");
+      return () => rmSync(lock, { force: true });
+    };
+    return { folder, worktrees, workspace, all, isIn, hold };
+  };
+  /** Merges in a program of its own, as another window would. */
+  const elsewhere = (folder: string, workspace: Workspace) => {
+    const code = `const { mergeBranch } = await import(${JSON.stringify(new URL("../src/workspace.ts", import.meta.url).href)}); await mergeBranch(${JSON.stringify(folder)}, ${JSON.stringify(workspace)}, "Work");`;
+    const child = spawn(process.execPath, ["--no-warnings", "--input-type=module", "-e", code], { stdio: ["ignore", "ignore", "pipe"], detached: !isWindows });
+    let said = "";
+    child.stderr.on("data", (text) => (said += text));
+    const ended = new Promise<string>((resolve) => child.once("close", () => resolve(said)));
+    /** Ends it at once, with all that it started, as a power cut would. */
+    const cut = async () => {
+      if (isWindows) spawnSync("taskkill", ["/T", "/F", "/PID", String(child.pid)]);
+      else process.kill(-child.pid!, "SIGKILL");
+      await ended;
+    };
+    return { ended, cut };
+  };
+
+  test("what the person saves in that moment stays, and the rest is put back", async (t) => {
+    const { folder, workspace, all, isIn, hold } = await open(t);
+    const free = hold(4);
+    const merging = mergeBranch(folder, workspace, "Work");
+    const failed = assert.rejects(merging, /^Error: Nothing was changed, because not everything could be written\. You saved these at the same moment, and they stay as you saved them: new\/e\.txt, b\.txt\.\n/);
+    await until(isIn);
+    putFiles(folder, { "b.txt": "mine\n", "new/e.txt": "mine too\n", "own.txt": "own\n" });
+    await failed;
+    assert.deepEqual(all(), { ...files, "b.txt": "mine\n", "new/e.txt": "mine too\n", "own.txt": "own\n" });
+    assert.deepEqual(readdirSync(join(folder, "new")), ["e.txt"], "a folder that nobody needs is gone");
+    free();
+    await assert.rejects(mergeBranch(folder, workspace), /new\/e\.txt/, "nobody asked for that one to go");
+  });
+
+  test("when the computer goes off in the middle, the folder is put back at the next start", async (t) => {
+    const { folder, workspace, all, isIn, hold } = await open(t);
+    const long = new Date("2020-01-02T03:04:05Z");
+    utimesSync(join(folder, "a.txt"), long, long);
+    const free = hold(60);
+    const { cut } = elsewhere(folder, workspace);
+    await until(isIn);
+    await cut();
+    free();
+    assert.equal(all()["a.txt"], "new\n", "half done");
+    // Another program that starts then doesn't wait long for one that is gone.
+    assert.match((await mendFolder(folder))!, /^Teletraan I was ended in the middle of a merge into .*my things\. Your files are as they were before it, and the work is still in its copy\.$/);
+    assert.deepEqual([all(), readdirSync(folder).sort()], [files, ["a.txt", "b.txt", "gone.txt", "old", "turns"]]);
+    assert.equal(statSync(join(folder, "a.txt")).mtimeMs, long.getTime());
+    assert.deepEqual([await mendFolder(folder), await lastMerge(folder), await standing(workspace, folder)], [undefined, undefined, "only here"]);
+
+    // Once more, and this time the person goes on with a file before that.
+    const again = hold(60);
+    const second = elsewhere(folder, workspace);
+    await until(isIn);
+    await second.cut();
+    again();
+    await sleep(4500);
+    putFiles(folder, { "b.txt": "mine\n" });
+    const said = (await mendFolder(folder))!;
+    assert.match(said, /You saved these since then, so they stay as they are: b\.txt\. As they were before, they are in .*old\.$/);
+    assert.deepEqual(all(), { ...files, "b.txt": "mine\n" });
+    assert.equal(readFileSync(join(said.match(/they are in (.*)\.$/)![1]!, "b.txt"), "utf8"), "b\n");
+    putFiles(folder, { "b.txt": "b\n" });
+    await mergeBranch(folder, workspace, "Work");
+    assert.deepEqual(all(), work);
+    await undoMerge(folder);
+    assert.deepEqual(all(), files);
+  });
+
+  test("two windows wait for each other, and nobody leaves before a merge is done", async (t) => {
+    const { folder, worktrees, workspace, all, isIn, hold } = await open(t);
+    const free = hold(60);
+    const { ended } = elsewhere(folder, workspace);
+    await until(isIn);
+    // An agent that starts here now would get half of it.
+    const other = createWorkspace(folder, "swift-1", worktrees);
+    assert.equal(await Promise.race([other.then(() => "began"), sleep(1000).then(() => "waits")]), "waits");
+    free();
+    assert.equal(await ended, "");
+    assert.deepEqual([all(), readdirSync((await other).path).sort()], [work, [".git", "a.txt", "b.txt", "new", "turns"]]);
+    assert.equal((await lastMerge(folder))?.title, "Work");
+
+    let isBack = false;
+    void undoMerge(folder).then(() => (isBack = true));
+    await sleep(1);
+    await allDone();
+    assert.deepEqual([isBack, all()], [true, files]);
+  });
+
+  test("a sign that a program left behind doesn't keep others out, and one that is in use does", async (t) => {
+    const lock = join(setup(t).home, "door.lock");
+    const { pid } = spawnSync(process.execPath, ["-e", ""]);
+    const { hostname } = await import("node:os");
+    writeFileSync(lock, `abc ${pid} ${hostname()}`);
+    const order: string[] = [];
+    const visit = (name: string) => alone(lock, async () => {
+      order.push(`${name} in`);
+      await sleep(50);
+      order.push(`${name} out`);
+    });
+    await Promise.all(["one", "two", "three"].map(visit));
+    assert.equal(order.length, 6);
+    for (const index of [0, 2, 4]) assert.equal(order[index]!.split(" ")[0], order[index + 1]!.split(" ")[0], order.join());
+    assert.equal(existsSync(lock), false);
+    await assert.rejects(alone(lock, async () => assert.fail("no")), /no/);
+    assert.deepEqual(readdirSync(join(lock, "..")).filter((name) => name.startsWith("door")), [], "also after a mistake");
+  });
+
+  test("a link stays a link, and what it leads to is left alone", { skip: isWindows && "Windows only lets some people make links" }, async (t) => {
+    const { home, worktrees } = setup(t);
+    const folder = join(home, "my things");
+    putFiles(folder, { "a.txt": "a\n", "b.txt": "b\n" });
+    symlinkSync("a.txt", join(folder, "link"));
+    const long = new Date("2020-01-02T03:04:05Z");
+    utimesSync(join(folder, "a.txt"), long, long);
+    const workspace = await createWorkspace(folder, "heron-1", worktrees);
+    // As Git for Windows is set.
+    git(workspace.commonDir, "config", "core.symlinks", "false");
+    rmSync(join(workspace.path, "link"));
+    await keepChanges(workspace, "Work");
+    const lock = join(workspace.commonDir, "refs/heads/folder.lock");
+    writeFileSync(lock, "");
+    const isRight = () => assert.deepEqual([lstatSync(join(folder, "link")).isSymbolicLink(), readFileSync(join(folder, "link"), "utf8"), statSync(join(folder, "a.txt")).mtimeMs], [true, "a\n", long.getTime()]);
+    await assert.rejects(mergeBranch(folder, workspace), /Nothing was changed/);
+    isRight();
+    rmSync(lock);
+    await mergeBranch(folder, workspace, "Work");
+    assert.deepEqual(readdirSync(folder).sort(), ["a.txt", "b.txt"]);
+    await undoMerge(folder);
+    isRight();
+  });
+});

@@ -1,7 +1,9 @@
 import { randomBytes } from "node:crypto";
-import { appendFile, cp, lstat, mkdir, open, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { appendFile, cp, link, lstat, mkdir, open, readdir, readFile, rename, rm, utimes, writeFile } from "node:fs/promises";
+import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { forAll, gitIn, holdsHome, leftAlone, listParts, placeIn, placesOfPrograms, storeOf, TooBig, isNoPart, type LeftOut, type Plain } from "./folder.ts";
+import { setTimeout as sleep } from "node:timers/promises";
+import { forAll, gitIn, holdsHome, leftAlone, letters, listParts, placeIn, placesOfPrograms, storeOf, TooBig, isNoPart, type LeftOut, type Plain } from "./folder.ts";
 import { asNames, git, namesIn, succeeds } from "./git.ts";
 import { realTarget } from "./reach.ts";
 
@@ -54,6 +56,69 @@ export function inTurn<T>(place: string, act: () => Promise<T>): Promise<T> {
   queues.set(place, turn.catch(() => {}));
   return turn;
 }
+/** Waits until nothing is in line any more. Before that, this program must not end: a merge would stop halfway. */
+export async function allDone(): Promise<void> {
+  const last = [...queues.values()];
+  await Promise.all(last);
+  if ([...queues.values()].some((turn, index) => turn !== last[index])) await allDone();
+}
+
+/** Renews the time of a file for as long as something goes on. When it stands still, this program is gone. */
+export async function marking<T>(file: string, act: () => Promise<T>): Promise<T> {
+  const timer = setInterval(() => void utimes(file, new Date(), new Date()).catch(() => {}), 1000).unref();
+  try {
+    return await act();
+  } finally {
+    clearInterval(timer);
+  }
+}
+
+/** Whether the program that made this mark still runs, if we can tell. */
+function isRunning(mark: string): boolean | undefined {
+  const [, pid, computer] = mark.split(" ");
+  if (computer !== hostname()) return undefined;
+  try {
+    process.kill(Number(pid), 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+const patience = { step: 200, gone: 15_000, most: 300_000 };
+/** Does something that no other program of ours can do at the same time, such as the app next to a terminal. */
+export async function alone<T>(lock: string, act: () => Promise<T>): Promise<T> {
+  await mkdir(dirname(lock), { recursive: true, mode: 0o700 });
+  const mark = `${randomBytes(4).toString("hex")} ${process.pid} ${hostname()}`;
+  const markOf = (file: string) => readFile(file, "utf8").catch(() => "");
+  const claim = () => writeFile(lock, mark, { flag: "wx" }).then(() => true, ({ code }: NodeJS.ErrnoException) => {
+    // Windows says the others about a file that is on its way out.
+    if (code !== "EEXIST" && !(process.platform === "win32" && /^(EPERM|EACCES|EBUSY)$/.test(code!))) throw new Error(`Teletraan I can't write in ${dirname(lock)}: ${code}`);
+    return false;
+  });
+  let [seen, since] = ["", 0];
+  for (let waited = 0; !(await claim()); waited += patience.step) {
+    if (waited > patience.most) throw new Error("Another window of Teletraan I has been busy with this folder for minutes. Try that again later.");
+    const [other, about] = [await markOf(lock), await lstat(lock).catch(() => undefined)];
+    const now = `${other} ${about?.mtimeMs}`;
+    if (now !== seen) [seen, since] = [now, waited];
+    // Counts only the time in which we were awake ourselves, because the whole computer can have been asleep.
+    if (about && (isRunning(other) === false || waited - since > patience.gone)) {
+      const old = `${lock}.${randomBytes(4).toString("hex")}`;
+      await rename(lock, old).catch(() => {});
+      // Someone else can have been faster, and then this is theirs.
+      if ((await markOf(old)) !== other) await link(old, lock).catch(() => {});
+      await rm(old, { force: true });
+    } else await sleep(patience.step);
+  }
+  try {
+    return await marking(lock, act);
+  } finally {
+    if ((await markOf(lock)) === mark) await rm(lock, { force: true, maxRetries: 3 });
+  }
+}
+/** Does something with our Git data for a folder, one after the other, also if two programs are at it. */
+export const withStore = <T>(store: string, act: () => Promise<T>): Promise<T> => inTurn(store, () => alone(`${store}.lock`, act));
 
 /** Works on an index of its own, which can begin as a copy of another one. */
 export async function withIndex<T>(store: string, from: string | undefined, use: (index: string) => Promise<T>): Promise<T> {
@@ -74,10 +139,10 @@ export interface Entry {
 }
 const rowOf = (name: string, entry?: Entry) => (entry ? `${entry.mode} ${entry.blob}\t${name}` : `0 ${"0".repeat(40)}\t${name}`);
 
-/** Puts entries into an index without a look at any file. Without an entry, the name goes. */
+/** Puts entries into an index without a look at any file. Without an entry, the name goes. A file goes too if there is a folder of that name now, or the other way round. */
 export async function putEntries(project: Plain, index: string, entries: Iterable<[name: string, entry?: Entry]>): Promise<void> {
   const rows = [...entries].map(([name, entry]) => rowOf(name, entry));
-  if (rows.length > 0) await gitIn(project, ["update-index", "-z", "--index-info"], { GIT_INDEX_FILE: index }, asNames(rows));
+  if (rows.length > 0) await gitIn(project, ["update-index", "-z", "--replace", "--index-info"], { GIT_INDEX_FILE: index }, asNames(rows));
 }
 
 /** Every file in an index. */
@@ -128,8 +193,8 @@ export async function stage(project: Plain, index: string, files: string[], areM
     await forAll(files, 16, async (name) => {
       const place = join(project.top, name);
       const about = await lstat(place).catch((error: NodeJS.ErrnoException) => (/^(ENOENT|ENOTDIR)$/.test(error.code!) ? "gone" : "closed"));
-      // What is behind a link is somewhere else, and a folder is not this file.
-      if (about === "gone" || (typeof about !== "string" && about.isDirectory()) || realTarget(dirname(place)) !== dirname(join(real, name))) return gone.push(name);
+      // What is behind a link is somewhere else, and a folder is not this file. A Mac writes an umlaut in another way than Git.
+      if (about === "gone" || (typeof about !== "string" && about.isDirectory()) || letters(realTarget(dirname(place))) !== letters(dirname(join(real, name)))) return gone.push(name);
       const isReadable = typeof about !== "string" && (!about.isFile() || (await open(place).then((file) => file.close()).then(() => true, () => false)));
       return isReadable && usable.push(name);
     });
@@ -163,6 +228,8 @@ export async function advance(project: Plain, tree: string, message: string, lin
 /** One version of the folder, and what is missing in it. */
 export interface Version {
   commit: string;
+  /** Which parts of the folder are in there, besides the files that a copy had already. */
+  parts: string[];
   left: LeftOut;
   /** Why it doesn't hold everything, if it is too big for that. */
   tooBig?: string;
@@ -184,16 +251,24 @@ async function takeParts(project: Plain, parts: string[], known?: string): Promi
     const version = await advance(project, await treeOf(project, index), "The folder as the person has it");
     // An empty folder has no index.
     await rename(index, seen).catch(() => {});
-    return { commit: version, left };
+    return { commit: version, parts, left };
   });
 }
 
-/** The folder as it is now, for a copy that holds these parts, and what `known` has. If there is too much by now, nothing new comes in. */
-export const takeFolder = (project: Plain, parts: string[], known: string): Promise<Version> =>
-  inTurn(project.store, () => takeParts(project, parts, known).catch(async (error) => {
-    if (!(error instanceof TooBig)) throw error;
-    return { ...(await takeParts(project, [], known)), tooBig: error.message };
-  }));
+/** The folder as it is now, with what `known` has and the first of these choices that is not too big. If all are, nothing new comes in. */
+export const takeFolder = (project: Plain, choices: string[][], known: string): Promise<Version> =>
+  withStore(project.store, async () => {
+    let tooBig: string | undefined;
+    for (const parts of choices) {
+      try {
+        return { ...(await takeParts(project, parts, known)), tooBig };
+      } catch (error) {
+        if (!(error instanceof TooBig)) throw error;
+        tooBig = error.message;
+      }
+    }
+    return { ...(await takeParts(project, [], known)), tooBig };
+  });
 
 /** Whether any earlier version has one of these files, or something in one of these folders. */
 async function hadOnce(project: Plain, names: string[]): Promise<boolean> {
@@ -204,16 +279,16 @@ async function hadOnce(project: Plain, names: string[]): Promise<boolean> {
 }
 
 /** The first version that a copy of this folder begins with: all of it, or nothing if it is too big. */
-export async function beginFolder(project: Plain, agent: string): Promise<Version & { store: string; parts: string[] }> {
+export async function beginFolder(project: Plain, agent: string): Promise<Version & { store: string }> {
   // A home folder holds everything that a person has.
   let tooBig = `${project.top} holds everything you have.`;
   if (!holdsHome(project.top)) {
     try {
-      const all = await inTurn(project.store, () => takeParts(project, ["."]));
-      if (!(await hadOnce(project, all.left.ignored))) return { ...all, store: project.store, parts: ["."] };
+      const all = await withStore(project.store, () => takeParts(project, ["."]));
+      if (!(await hadOnce(project, all.left.ignored))) return { ...all, store: project.store };
       // Agents can read what a store has of earlier times. The person hears that no agent gets this, so it is not in the store of a new one.
       const store = storeOf(project.top, agent);
-      return { ...(await inTurn(store, () => takeParts({ ...project, store }, ["."]))), store, parts: ["."] };
+      return { ...(await withStore(store, () => takeParts({ ...project, store }, ["."]))), store };
     } catch (error) {
       if (!(error instanceof TooBig)) throw error;
       tooBig = error.message;
@@ -221,7 +296,7 @@ export async function beginFolder(project: Plain, agent: string): Promise<Versio
   }
   // What the person allows this agent to have is for no other one.
   const store = storeOf(project.top, agent);
-  return { ...(await inTurn(store, () => takeParts({ ...project, store }, []))), store, parts: [], tooBig };
+  return { ...(await withStore(store, () => takeParts({ ...project, store }, []))), store, tooBig };
 }
 
 /**
@@ -229,7 +304,7 @@ export async function beginFolder(project: Plain, agent: string): Promise<Versio
  * these parts, so nothing else in the copy changes.
  */
 export const addParts = (project: Plain, base: string, parts: string[]): Promise<Version> =>
-  inTurn(project.store, async () => {
+  withStore(project.store, async () => {
     const { files, left } = await listParts(project, parts);
     const there = await entriesIn(project, base);
     return withIndex(project.store, undefined, async (index) => {
@@ -240,7 +315,7 @@ export const addParts = (project: Plain, base: string, parts: string[]): Promise
       // From here on, both sides know these files. So a merge can tell what the agent changed in them.
       const tip = await tipOf(project);
       await advance(project, (await gitIn(project, ["rev-parse", `${tip}^{tree}`])).trim(), "More of the folder is in use", added);
-      return { commit: added, left };
+      return { commit: added, parts, left };
     });
   });
 

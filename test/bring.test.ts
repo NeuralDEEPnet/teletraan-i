@@ -13,7 +13,7 @@ const isRoot = process.getuid?.() === 0;
 const keep = (workspace: Workspace) => keepChanges(workspace, "Work");
 const merge = async (folder: string, workspace: Workspace) => (await keep(workspace), await mergeBranch(folder, workspace, "Work"));
 
-describe("work that goes into a plain folder", { concurrency: 4, timeout: 170_000 }, () => {
+describe("work that goes into a plain folder", { concurrency: 4, timeout: 380_000 }, () => {
   const open = async (t: TestContext, files: Record<string, string>) => {
     const { home, worktrees } = setup(t);
     const folder = join(home, "my things");
@@ -42,7 +42,7 @@ describe("work that goes into a plain folder", { concurrency: 4, timeout: 170_00
     assert.deepEqual(all(), files);
     assert.deepEqual(readdirSync(folder).sort(), ["a.txt", "b.txt", "gone.txt", "old", "turns"], "no folder is left over");
     assert.equal(statSync(join(folder, "a.txt")).mtimeMs, long.getTime());
-    assert.deepEqual([await lastMerge(folder), await standing(workspace)], [undefined, "only here"]);
+    assert.deepEqual([await lastMerge(folder), await standing(workspace, folder)], [undefined, "only here"]);
     assert.deepEqual(readdirSync(store).filter((name) => /^(work|index)-/.test(name)), [], "nothing of ours is left over");
     rmSync(lock);
     await mergeBranch(folder, workspace);
@@ -72,6 +72,28 @@ describe("work that goes into a plain folder", { concurrency: 4, timeout: 170_00
     assert.equal(rights("2024/private", "2024/private/pay.txt", "2024/diary.txt", "shared", "shared/a.txt"), "700 600 600 755 600");
     await undoMerge(folder);
     assert.deepEqual([before(), text("old.txt")], [first.replace(/^(700 600 755) 644/, "$1 600"), "o\n"]);
+  });
+
+  test("a closed folder stays closed when all in it is new, and a program stays one when it moves", { skip: isWindows && "Windows has no such rights" }, async (t) => {
+    const diary = "a line of a long text\n".repeat(20);
+    const { folder, workspace } = await open(t, { "private/a.txt": "a\n", "run.sh": "#!/bin/sh\n", "diary.txt": diary });
+    const mode = (name: string) => (statSync(join(folder, name)).mode & 0o777).toString(8);
+    chmodSync(join(folder, "private"), 0o700);
+    chmodSync(join(folder, "run.sh"), 0o755);
+    rmSync(join(workspace.path, "private/a.txt"));
+    putFiles(workspace.path, { "private/b.txt": "all new\n" });
+    await merge(folder, workspace);
+    assert.deepEqual([mode("private"), readdirSync(join(folder, "private"))], ["700", ["b.txt"]]);
+    await catchUp(workspace, folder);
+    mkdirSync(join(workspace.path, "bin"));
+    renameSync(join(workspace.path, "run.sh"), join(workspace.path, "bin/run.sh"));
+    chmodSync(join(folder, "diary.txt"), 0o600);
+    rmSync(join(workspace.path, "diary.txt"));
+    putFiles(workspace.path, { "diary 2026.txt": `${diary}more\n` });
+    await merge(folder, workspace);
+    assert.deepEqual([mode("bin/run.sh"), mode("diary 2026.txt")], ["755", "600"]);
+    await undoMerge(folder);
+    assert.deepEqual([mode("run.sh"), mode("diary.txt")], ["755", "600"]);
   });
 
   test("a name that the system has for another place gets nothing in", { skip: !isWindows && "Only Windows gives short names" }, async (t) => {
@@ -147,6 +169,19 @@ describe("work that goes into a plain folder", { concurrency: 4, timeout: 170_00
     assert.deepEqual([readFileSync(join(home, "disk/x.csv"), "utf8"), lstatSync(join(folder, "data")).isSymbolicLink()], ["far\n", true]);
   });
 
+  test("an undo doesn't bring back what the person deleted before the merge", async (t) => {
+    const { folder, all, worktrees, workspace } = await open(t, { "a.txt": "a\n" });
+    const other = await createWorkspace(folder, "swift-1", worktrees);
+    putFiles(workspace.path, { "x/b.txt": "b\n", "y": "y\n" });
+    await merge(folder, workspace);
+    for (const name of ["x", "y"]) rmSync(join(folder, name), { recursive: true });
+    putFiles(other.path, { "x": "a file now\n", "y/c.txt": "in a folder now\n" });
+    await merge(folder, other);
+    assert.deepEqual(all(), { "a.txt": "a\n", "x": "a file now\n", "y/c.txt": "in a folder now\n" });
+    await undoMerge(folder);
+    assert.deepEqual(all(), { "a.txt": "a\n" });
+  });
+
   test("all work of an agent that was taken back can come back in", async (t) => {
     const { folder, all, workspace } = await open(t, { "a.txt": "a\n" });
     putFiles(workspace.path, { "one.txt": "1\n" });
@@ -156,23 +191,56 @@ describe("work that goes into a plain folder", { concurrency: 4, timeout: 170_00
     await undoMerge(folder);
     await undoMerge(folder);
     assert.deepEqual(all(), { "a.txt": "a\n" });
-    assert.equal(await standing(workspace), "taken back");
+    assert.equal(await standing(workspace, folder), "taken back");
 
     // Also once the agent moved on.
     const { moved, takenBack } = await catchUp(workspace, folder);
     assert.deepEqual([moved, takenBack.length, readdirSync(workspace.path).sort()], [true, 2, [".git", "a.txt"]]);
     assert.match(git(workspace.path, "diff", "--stat", takenBack[0]!.before, takenBack[0]!.after), /one\.txt \| 1 \+/, "the agent can see what it was");
     assert.deepEqual((await catchUp(workspace, folder)).takenBack, [], "it hears that once");
-    assert.equal(await standing(workspace), "taken back");
+    assert.equal(await standing(workspace, folder), "taken back");
     assert.equal(await mergeBranch(folder, workspace), true);
     assert.deepEqual(all(), { "a.txt": "a\n", "one.txt": "1\n1\n", "two.txt": "2\n" });
     await undoMerge(folder);
     assert.deepEqual(all(), { "a.txt": "a\n", "one.txt": "1\n" }, "and out again, one by one");
 
+    // What the person put in the place of the second one keeps only that one out.
+    await undoMerge(folder);
+    putFiles(folder, { "two.txt": "mine\n" });
+    await assert.rejects(mergeBranch(folder, workspace, "Work"), /^Error: This is back in: Work\nThis is not: Work\nNothing was changed, because .*two\.txt/);
+    assert.deepEqual([all(), await standing(workspace, folder)], [{ "a.txt": "a\n", "one.txt": "1\n", "two.txt": "mine\n" }, "taken back"]);
+    rmSync(join(folder, "two.txt"));
+    assert.equal(await mergeBranch(folder, workspace), true);
+    for (let round = 0; round < 2; round++) await undoMerge(folder);
+    assert.deepEqual(all(), { "a.txt": "a\n" });
+
     // What came after it counts by itself.
     putFiles(workspace.path, { "three.txt": "3\n" });
     await merge(folder, workspace);
-    assert.equal(await standing(workspace), "merged");
+    assert.equal(await standing(workspace, folder), "merged");
+  });
+
+  test("work that the person took back comes back in later, but not what a better try replaced", async (t) => {
+    const { folder, text, workspace } = await open(t, { "a.txt": "a\n" });
+    const attempt = async (words: string) => {
+      await catchUp(workspace, folder);
+      putFiles(workspace.path, { "a.txt": words });
+      await merge(folder, workspace);
+      await undoMerge(folder);
+    };
+    await attempt("rejected\n");
+    await attempt("better\n");
+    // Many other merges came after it.
+    const list = join(workspace.commonDir, "teletraan", "merges.json");
+    const others = Array.from({ length: 30 }, () => ({ branch: "teletraan/other", title: "Other", before: workspace.base, after: workspace.base, at: 1 }));
+    writeFileSync(list, JSON.stringify([...JSON.parse(readFileSync(list, "utf8")), ...others]));
+    const other = await createWorkspace(folder, "swift-1", join(folder, "../copies"));
+    putFiles(other.path, { "b.txt": "b\n" });
+    await merge(folder, other);
+    const noted: { branch: string }[] = JSON.parse(readFileSync(list, "utf8"));
+    assert.deepEqual([noted.length, noted[0]!.branch, await standing(workspace, folder)], [21, workspace.branch, "taken back"]);
+    assert.equal(await mergeBranch(folder, workspace), true);
+    assert.equal(text("a.txt"), "better\n");
   });
 
   test("a file keeps its rights, and what else is known about it", { skip: isWindows && "Windows has no such rights" }, async (t) => {
@@ -297,7 +365,7 @@ describe("work that goes into a repo", { concurrency: 4, timeout: 120_000 }, () 
     await merge(repo, workspace);
     await undoMerge(repo);
     const { moved, takenBack } = await catchUp(workspace, repo);
-    assert.deepEqual([moved, takenBack.length, await standing(workspace)], [true, 1, "taken back"]);
+    assert.deepEqual([moved, takenBack.length, await standing(workspace, repo)], [true, 1, "taken back"]);
     await Promise.all([mergeBranch(repo, workspace, "Work"), mergeBranch(repo, workspace, "Work")]);
     assert.equal(readFileSync(join(repo, "a.txt"), "utf8"), "new\n");
     assert.equal(await undoMerge(repo), "Work");

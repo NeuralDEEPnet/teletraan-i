@@ -93,12 +93,12 @@ export function openDesk({ top: repo, store }: Project, tools: () => Situation["
   const lookAtChanges = (ids?: string[]): Promise<void> => (lastLook = lastLook.catch(() => {}).then(() => countChanges(ids)));
 
   async function countChanges(ids = room.agents.map(({ id }) => id)): Promise<void> {
-    const last = await lastMerge(repo).catch(() => undefined);
-    await Promise.all(room.agents.filter(({ id, workspace }) => workspace && ids.includes(id)).map(async ({ id, workspace, onTeam }) => {
+    await Promise.all(room.agents.filter(({ id, workspace }) => workspace && ids.includes(id)).map(async ({ id, workspace, onTeam, repo }) => {
       const files = await changeCounts(workspace!).then((files) => files.length, () => 0);
       // The coordinator takes over what its agents did.
-      const where = onTeam ? "no changes" : await standing(workspace!).catch(() => "no changes" as const);
-      changes.set(id, { files, changes: ({ "no changes": "none", "only here": "to look over", "on its branch": "kept", merged: "merged", "taken back": "taken back" } as const)[where], canUndo: where === "merged" && last?.branch === workspace!.branch });
+      const where = onTeam ? "no changes" : await standing(workspace!, repo).catch(() => "no changes" as const);
+      const canUndo = where === "merged" && (await lastMerge(repo).catch(() => undefined))?.branch === workspace!.branch;
+      changes.set(id, { files, changes: ({ "no changes": "none", "only here": "to look over", "on its branch": "kept", elsewhere: "elsewhere", merged: "merged", "taken back": "taken back" } as const)[where], canUndo });
     }));
     clashes = cleaned(await room.clashes());
     await refresh();
@@ -182,7 +182,8 @@ export function openDesk({ top: repo, store }: Project, tools: () => Situation["
     refresh,
     lookAgain() {
       if (Date.now() - builds.lookedAt > 3000) void builds.look();
-      void refresh();
+      // Another window can have merged something, or taken it back.
+      void lookAtChanges();
     },
     async close() {
       autopilot.stop();

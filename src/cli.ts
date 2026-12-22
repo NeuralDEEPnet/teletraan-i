@@ -12,7 +12,9 @@ import type { Step } from "./next.ts";
 import { openApp } from "./open-app.ts";
 import { homeOf, isInside } from "./reach.ts";
 import { canMakeSandbox, openRoom, providers, sandboxStep } from "./room.ts";
+import { allDone } from "./store.ts";
 import { commandFor, installWith, lookInNewPlaces } from "./which.ts";
+import { mendFolder } from "./workspace.ts";
 
 const usage = `Usage: teletraan [options] ["what you want done" | command]
        teletraan app [folder]
@@ -92,6 +94,8 @@ if (problem) {
   console.error(problem);
   process.exit(1);
 }
+const mended = await mendFolder(repo).catch(({ message }: Error) => message);
+if (mended) console.log(`${mended}\n`);
 /** These print something and are finished, also in a terminal. */
 const lookupOnly = ["log", "tools", "clean", "next", "builds"].includes(command[0]!);
 // Only a person at a real terminal can approve anything.
@@ -283,9 +287,15 @@ async function leave(sure: boolean): Promise<void> {
     return print(`${busy === 1 ? "An agent is" : `${busy} agents are`} still busy. To stop and leave, press Ctrl+C again or type: /quit --yes`);
   }
   await room.close();
+  // A merge writes the files itself, and must not stop halfway.
+  const waiting = setTimeout(() => print("This closes once your files are complete."), 1000);
+  await allDone();
+  clearTimeout(waiting);
   process.exit(0);
 }
 
+// If somebody closes the terminal's window, nothing can be read or shown any more. That is no reason to stop halfway through a merge.
+for (const stream of [process.stdin, process.stdout, process.stderr, terminal]) stream?.on("error", () => {});
 for (const signal of ["SIGTERM", "SIGHUP"] as const) process.on(signal, () => void leave(true));
 // While the person signs in, Ctrl+C is meant for the provider's program.
 process.on("SIGINT", () => held ?? void leave(true));

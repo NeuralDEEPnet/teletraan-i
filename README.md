@@ -145,7 +145,7 @@ Anything that starts with a slash is a command. The app has them too, under **Co
 | `/status` | Every agent, and what needs you |
 | `/changes [name] [file]` | What Teletraan I changed, or another agent |
 | `/merge [name]` | Puts those changes into your folder. With Git, that merges them into the branch you are on. |
-| `/undo` | Takes back what you merged last. What you did since then stays. |
+| `/undo [name]` | Takes back what you merged last. What you did since then stays. |
 | `/keep [name]` | With Git: only commits them, to a branch of their own |
 | `/push` | With Git: shows what a push of your branch would send. `/push --yes` sends it. |
 | `/builds` | What GitHub runs for your branch, and how it went |

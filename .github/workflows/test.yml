@@ -32,16 +32,16 @@ jobs:
         run: sh linux-sandbox.sh
       - run: npx install-electron
       # The app comes by itself, because a busy computer would make it miss its time limits.
-      - run: node --test --test-timeout=180000 $(ls test/*.test.ts | grep -v app.test)
+      - run: node --test --test-timeout=400000 $(ls test/*.test.ts | grep -v app.test)
         shell: bash
         timeout-minutes: 8
-      - run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}node --test --test-timeout=180000 test/app.test.ts
+      - run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}node --test --test-timeout=400000 test/app.test.ts
         timeout-minutes: 5
 
   # Windows 11 can hold the commands of agents, which the Windows above can't.
   windows-11:
     runs-on: windows-11-arm
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with:
@@ -57,7 +57,7 @@ jobs:
         run: |
           Import-Module PSReadLine
           Get-Content windows-sandbox.ps1 -Raw | Invoke-Expression
-      - run: node --test --test-timeout=180000 test/providers.test.ts test/reach.test.ts test/tunnel.test.ts test/folder.test.ts test/bring.test.ts
+      - run: node --test --test-timeout=400000 test/providers.test.ts test/reach.test.ts test/tunnel.test.ts test/folder.test.ts test/bring.test.ts test/disturbed.test.ts
         env:
           HELD: "yes"
 

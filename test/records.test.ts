@@ -140,6 +140,27 @@ describe("work from an earlier run", { concurrency: 4, timeout: 120_000 }, () =>
     assert.deepEqual(readRecords(worktrees, await commonDirsOf(repo)), []);
   });
 
+  test("clean keeps the work of a helper that the coordinator has not heard about", async (t) => {
+    const { open } = place(t);
+    const first = open("one");
+    await first.type("Write a book");
+    const lead = await first.run(1);
+    await lead.options.tools![0]!.run({ task: "Write a chapter" });
+    const helper = await first.run(2);
+    lead.finish();
+    await until(() => first.room.coordinator!.state === "completed");
+    // The program ends here. Next time, the person only has the helper go on.
+    const second = open("two");
+    await second.type("/resume");
+    await second.type("/tell heron Go on where you stopped");
+    const again = await second.run(1);
+    putFiles(helper.options.cwd, { "chapter.txt": "work of a day\n" });
+    again.finish();
+    await until(() => second.room.agents.find(({ name }) => name === "Heron")!.state === "completed");
+    assert.match(await open("three").type("/clean"), /These hold changes that you never kept[^]*Heron: Write a chapter/);
+    assert.ok(existsSync(join(helper.options.cwd, "chapter.txt")));
+  });
+
   test("a run counts as open for exactly as long as its program runs", async (t) => {
     const { home } = setup(t);
     const folder = join(home, ".teletraan");

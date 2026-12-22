@@ -76,6 +76,29 @@ describe("console", { concurrency: 4, timeout: 120_000 }, () => {
     assert.deepEqual(entries.map((entry) => entry.type), ["launched", "working", "started", "tool", "asked", "approval", "finished"]);
   });
 
+  test("undo takes back the last merge, wherever it was, or the one of an agent", async (t) => {
+    const { type, runs, room, repo, home } = open(t);
+    const other = join(home, "other");
+    putFiles(other, { "page.txt": "old\n" });
+    git(other, "init", "-q", "-b", "main");
+    for (const setting of [["user.name", "Test"], ["user.email", "test@example.com"], ["commit.gpgSign", "false"]]) git(other, "config", ...setting);
+    git(other, "add", "-A");
+    git(other, "commit", "-q", "-m", "start");
+    await type('/launch "The first"');
+    await type(`/launch "The second" --folder "${other}"`);
+    await until(() => runs.length === 2);
+    for (const { options, finish } of runs) (putFiles(options.cwd, { "page.txt": "new\n" }), finish());
+    await until(() => room.agents.every(({ state }) => state === "completed"));
+    const page = (folder: string) => readFileSync(join(folder, "page.txt"), "utf8").trim();
+    for (const name of ["heron", "swift"]) assert.match(await type(`/merge ${name}`), /^Merged /);
+    assert.deepEqual([page(repo), page(other)], ["new", "new"]);
+    assert.match(await type("/undo heron"), /^Took back: The first/);
+    assert.deepEqual([page(repo), page(other)], ["old", "new"]);
+    assert.match(await type("/undo"), /^Took back: The second/);
+    assert.deepEqual([page(repo), page(other)], ["old", "old"]);
+    assert.match(await type("/undo"), /^Nothing that Teletraan I merged here is left/);
+  });
+
   test("a command can be allowed every time, until the person takes that back", async (t) => {
     const { type, runs, screen } = open(t);
     await type("/launch Fix the page");
