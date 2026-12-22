@@ -25,7 +25,7 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
     });
     const screen = Object.fromEntries(["DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR"].map((name) => [name, process.env[name]]));
     const env = {
-      ...cleanEnv(home), ...(isLinux ? screen : {}), PATH: [resolve("node_modules/.bin"), process.env.PATH].join(delimiter),
+      ...cleanEnv(home), ...(isLinux ? screen : {}), PATH: [resolve("node_modules/.bin"), process.env.PATH].join(delimiter), CODEX_HOME: join(home, ".codex"),
       ANTHROPIC_BASE_URL: anthropic.url, ANTHROPIC_API_KEY: "test-only", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
     };
     const start = async (...args: string[]) => {
@@ -142,14 +142,15 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
     await page.getByText("What do you want done?").first().waitFor();
     await say(page, "Renew the page");
     await page.locator(".tile", { hasText: "Working" }).waitFor();
-    const close = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.close());
+    // On a Mac, an app stays open without a window, so this ends the app itself.
+    const quit = () => app.evaluate(({ app }) => app.quit());
     await answer(app, 1);
-    await close();
+    await quit();
     await page.waitForTimeout(300);
     assert.equal(await page.locator(".tile", { hasText: "Working" }).count(), 1);
     await answer(app, 0);
     const ended = once(app.process(), "exit");
-    await close();
+    await quit();
     assert.deepEqual(await ended, [0, null]);
 
     const { page: again } = await start();

@@ -75,7 +75,7 @@ function requestCard(request: RequestView, more: number): ComponentChild {
       h("button", { class: `go ${isArmed(request) ? "armed" : ""}`, disabled: !canApprove, onClick: () => approve(request) },
         isArmed(request) ? "Press again to approve" : canApprove || ui.seen.has(number) ? "Approve once" : "Read it to the end first"),
       h("button", { onClick: () => refuse(request) }, "Refuse"),
-      h("input", { id: "why", placeholder: "Why not? It reads this.", "aria-label": "Reason, if you refuse", autocomplete: "off" })),
+      h("input", { id: "why", placeholder: "Why not?", "aria-label": "Reason, if you refuse", autocomplete: "off" })),
     more > 0 && h("p", { class: "more" }, `${plural(more, "more request")} after this one.`));
 }
 
