@@ -75,8 +75,8 @@ export const needsYou = (pending: Asked, name: string) =>
 export function aboutAsking(tools: { name: string; asksFirst?: boolean }[]): string | undefined {
   const those = (asks: boolean) => list(tools.filter(({ asksFirst }) => asksFirst === asks).map(({ name }) => name));
   if (!those(true)) return undefined;
-  const others = those(false) ? `Agents on ${those(false)} have one, and work on their own. Inside WSL, all of them do.` : "Inside WSL, they work on their own.";
-  return `On Windows, agents on ${those(true)} ask you before every command, because they have no sandbox there. ${others}`;
+  const others = those(false) ? ` Agents on ${those(false)} have one, and work on their own.` : "";
+  return `Agents on ${those(true)} ask you before every command, because they have no sandbox here.${others} Windows 11 has one for all of them, from version 24H2 on and with all of its updates. To get it, type "teletraan update" in a terminal. In WSL, they have one too.`;
 }
 
 /** One tool, and what to do when it can't be used yet. */

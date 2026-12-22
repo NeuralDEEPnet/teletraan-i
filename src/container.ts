@@ -41,8 +41,8 @@ function powerShell(env: NodeJS.ProcessEnv): string {
   return join(env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
 }
 
-// Claude Code reads UTF-8, and an older PowerShell would write in the letters of the country it is set to.
-const before = "$ProgressPreference = 'SilentlyContinue'; try { [Console]::OutputEncoding = $OutputEncoding = [Text.UTF8Encoding]::new() } catch {}";
+// Claude Code reads UTF-8, and an older PowerShell would write in the letters of the country it is set to. A newer one colours its errors.
+const before = "$ProgressPreference = 'SilentlyContinue'; if ($PSStyle) { $PSStyle.OutputRendering = 'PlainText' }; try { [Console]::OutputEncoding = $OutputEncoding = [Text.UTF8Encoding]::new() } catch {}";
 // By itself, PowerShell doesn't pass on the number that a program ended with.
 const after = "$worked = $?; if ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE }; exit [int](-not $worked)";
 

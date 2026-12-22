@@ -3,7 +3,7 @@ import { execFile, execFileSync } from "node:child_process"; import { existsSync
 import { claude } from "../src/providers/claude.ts"; import { codex } from "../src/providers/codex.ts"; import { createWorkspace, placeForPackages } from "../src/workspace.ts"; import { anthropic, openai } from "./flex.ts"; import { findExecutable } from "../src/which.ts";
 const base = mkdtempSync(join(homedir(), "pipe-")); const repo = join(base, "repo");
 const files = {
-  "pipe.js": `const net = require("net"); const go = (name) => new Promise((r) => net.connect(String.raw\`\\\\.\\pipe\\\` + name).on("data", (d) => r(name + " REACHED " + d)).on("error", (e) => r(name + " " + e.code))); (async () => { for (const n of ["teletraan-usual", "teletraan-for-all"]) console.log(await go(n)); })();`,
+  "pipe.js": `const net = require("net"); const go = (name) => new Promise((r) => net.connect("\\\\\\\\.\\\\pipe\\\\" + name).on("data", (d) => r(name + " REACHED " + d)).on("error", (e) => r(name + " " + e.code))); (async () => { for (const n of ["teletraan-usual", "teletraan-for-all"]) console.log(await go(n)); })();`,
   "talk.js": `const { fork } = require("child_process"); if (process.send) { process.send("hello from the child"); } else { fork(__filename).on("message", (m) => { console.log("a child of its own: " + m); process.exit(); }); setTimeout(() => { console.log("no word from the child"); process.exit(); }, 5000); }`,
   "temp.js": `const os = require("os"), fs = require("fs"), path = require("path"); const t = os.tmpdir(); try { fs.writeFileSync(path.join(t, "x.txt"), "x"); console.log("temporary files work in", t); } catch (e) { console.log("temporary files", e.code, t); }`,
 };
