@@ -21,10 +21,13 @@ This is what makes several agents at once useful: they don't stop for every smal
 | A searchable log of everything | Works |
 | Master coordinator | Works |
 | Command line | Works |
+| Desktop app | Works |
+| Installing with one command | Works |
+| Clear next steps, and more work without asking | Next |
 | Plug-ins for more agents | Next |
-| Desktop app, build status, installers | Next |
+| Build status on the three systems | Next |
 
-The tests drive the real Claude Code 2.1.354, Codex 0.179.0 and Antigravity 1.5.32 programs against scripted stand-ins for their models, on Windows, macOS and Linux. Perplexity is tested with a scripted program. Real accounts, real models and long sessions can't be tested that way.
+The tests drive the real app, Claude Code 2.1.354, Codex 0.179.0 and Antigravity 1.5.32 against scripted stand-ins for the models, on Windows, macOS and Linux. Perplexity is tested with a scripted program. Real accounts, real models and long sessions can't be tested that way.
 
 ## Shape
 
@@ -34,9 +37,20 @@ The tests drive the real Claude Code 2.1.354, Codex 0.179.0 and Antigravity 1.5.
 - **Copies** (`src/workspace.ts`): one Git worktree and branch per agent.
 - **Log** (`src/log.ts`): one JSON line per event.
 - **Records** (`src/records.ts`): one file per agent next to its copy, so that a later run can carry on with it.
-- **Console** (`src/console.ts`) and **command line** (`src/cli.ts`): thin layers over the core. The desktop app will be another one, so all of them show the same state.
+- **Console** (`src/console.ts`): turns commands into actions on the core, and events into text. It knows nothing about terminals.
+- **Command line** (`src/cli.ts`): the console in a terminal.
+- **App** (`src/app`): the console in a window, on Electron. Its buttons send the same commands that you can type.
+- **Guard** (`src/process.ts`): on macOS and Linux, a small process that ends all agents when Teletraan I is killed. Windows does that by itself.
 
-TypeScript on Node, because the official ways to run both tools work well from it, and Electron can use the same core unchanged.
+TypeScript on Node, because the official ways to run both tools work well from it, and Electron can use the same core unchanged. Both run the source as it is, without a build step.
+
+## How the app is built
+
+- **One window is one project**, with its own core.
+- **The page can't reach the system.** It runs in Chromium's sandbox, loads only files from its own folder, and talks to the rest of the app through one short list of calls. It can't open a page on the web, and it draws text from agents as plain text or simple formatting, never as HTML.
+- **An approval needs a look and a press.** The end of the request must have been on screen, and presses right after it appears don't count. What can't be undone takes a second press.
+- **Agents can't press its keys.** Their sandbox can't reach the screen on Linux. On macOS that has not been tested yet.
+- **It contacts nobody by itself.** Chromium's own background traffic is turned off.
 
 ## How the coordinator works
 
@@ -48,6 +62,7 @@ It is an agent like the others, on Claude Code or Codex, with its own copy of th
 - **The result is one branch.** What the coordinator's copy holds at the end is what the person reviews, keeps and merges.
 - **It can't run away.** It has a limit on how much work it hands out before the person writes again. When the person stops it, its agents stop too, and nothing wakes it but the person.
 - **It has no say over approvals.** It can't answer requests, and it reaches only the agents it started.
+- **It survives a crash.** Every agent has a record next to its copy, so that a later run can carry on with the same session.
 
 ## How an agent is contained
 
@@ -65,13 +80,15 @@ Teletraan I starts the provider's own, unmodified program and tells it which lim
 
 If Claude Code can't start its sandbox on macOS or Linux, or Codex does not confirm the limits, the agent does no work.
 
+A command that runs in the sandbox never asks. Claude Code has its own list of commands that it asks about even there, such as pipes that it can't follow. That made 13 of 35 everyday commands ask, although the sandbox holds them just as well, so we allow them. If a company manages Claude Code with a policy, its questions stay.
+
 Antigravity has no limits that we can check, so it asks before every command and before every edit outside its copy. Perplexity works in its own cloud and reaches nothing here. [Subscriptions](subscriptions.md) has the details.
 
 Git data is read-only, because a worktree shares it with the user's own checkout: an agent that can write there can delete the user's branches or plant a hook. So agents leave their changes uncommitted, and the core commits them when the person says `keep`. The core runs Git on a copy without hooks or helper programs, because an agent could have planted some.
 
 ## Safety rules
 
-- **Only a person approves.** Not the coordinator, not another agent, and not a script: the command line answers only from a real terminal.
+- **Only a person approves.** Not the coordinator, not another agent, and not a script: the command line answers only from a real terminal, and the app only from its own window.
 - **You see what you approve.** A request shows the full command or edit, and where a link really leads. Text from an agent is cleaned and marked, so it can't fake a line of ours or hide part of a command.
 - **One answer, one request.** Requests have numbers that are never used twice, and there is no "always allow".
 - **Two steps for what can't be undone.** Requests that look like they publish, delete or cost money need a second yes. Spotting them is a hint for the person, never a reason to skip a request.
@@ -86,8 +103,10 @@ Git data is read-only, because a worktree shares it with the user's own checkout
 
 ## Next
 
-1. **Plug-ins.** `acp.ts` opens the door to dozens of agents that speak the [Agent Client Protocol](https://agentclientprotocol.com), and to your own. Each needs a check of how it could act without asking. A sandbox from Teletraan I would let them work without asking for every command.
-2. **The control room.** An orange metal console with glowing blue screens, all in original art. Status is never shown by color alone. Every agent and what needs you on one screen, with builds on the three systems.
+1. **What's next, and more on its own.** Always one clear next step, in the app and in the terminal. Up to three ideas from the coordinator that you pick with one key. An autopilot that goes on with them, still inside the copy.
+2. **Plug-ins.** `acp.ts` opens the door to dozens of agents that speak the [Agent Client Protocol](https://agentclientprotocol.com), and to your own. Each needs a check of how it could act without asking. A sandbox from Teletraan I would let them work without asking for every command.
+3. **Builds.** The state of the project's builds on Windows, macOS and Linux, on the main display.
+4. **Installers** with an icon, for people who don't use a terminal.
 
 ## Open questions
 

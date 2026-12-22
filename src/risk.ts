@@ -1,6 +1,6 @@
 import type { ApprovalRequest } from "./types.ts";
 
-export type Risk = "goes public" | "deletes data" | "may cost money";
+export type Risk = "goes public" | "deletes data" | "may cost money" | "mixes letters that look alike";
 
 const signs: Record<Risk, RegExp[]> = {
   "goes public": [
@@ -15,6 +15,8 @@ const signs: Record<Risk, RegExp[]> = {
     /\bgit\b.*\s(reset\s.*--hard|clean|restore|checkout\s.*--|branch\s.*-D|stash\s+(drop|clear)|push\s.*(--force\S*|-f)\b)/,
     /\bmkfs/i,
   ],
+  // A Cyrillic letter in an English word can make one package or website look like another.
+  "mixes letters that look alike": [/(?=\S*\p{Script=Latin})\S*[\p{Script=Cyrillic}\p{Script=Greek}]/u],
   "may cost money": [/\b(terraform|pulumi)\s.*\b(apply|up)\b/i, /\b(aws|gcloud|az|doctl|hcloud)\s.*\b(create|run|start|launch)\S*/i, /\b(stripe|paypal)\b/i],
 };
 

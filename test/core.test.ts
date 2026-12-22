@@ -73,6 +73,8 @@ describe("control room", { concurrency: 4, timeout: 60_000 }, () => {
     assert.deepEqual(await push, yes);
     void runs[0]!.ask("git push");
     assert.equal(room.answer(2, { allow: false }), "answered", "a no never needs a second step");
+    void runs[0]!.ask("npm install re\u0430ct");
+    assert.deepEqual(room.pending[0]!.risks, ["mixes letters that look alike"]);
   });
 
   test("with nobody there, every request is refused", async (t) => {

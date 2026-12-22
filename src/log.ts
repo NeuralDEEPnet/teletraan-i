@@ -20,3 +20,13 @@ export async function* readLog(file: string): AsyncGenerator<Entry> {
     }
   }
 }
+
+/** The last entries that match, oldest first. */
+export async function lastEntries(file: string, matches: (entry: Entry) => boolean, count: number): Promise<Entry[]> {
+  const found: Entry[] = [];
+  for await (const entry of readLog(file)) {
+    if (matches(entry)) found.push(entry);
+    if (found.length > count) found.shift();
+  }
+  return found;
+}

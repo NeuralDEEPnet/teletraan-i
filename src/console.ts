@@ -1,14 +1,15 @@
 import { parseArgs, stripVTControlCharacters } from "node:util";
-import type { Agent, ControlRoom, Entry, Pending } from "./core.ts";
-import { readLog } from "./log.ts";
+import { cannotLead, isCutOff, type Agent, type ControlRoom, type Entry, type Pending } from "./core.ts";
+import { lastEntries } from "./log.ts";
 import { removeRecord, type EarlierRoom } from "./records.ts";
-import { changesTo, changeSummary, keepChanges, removeWorkspace, standing } from "./workspace.ts";
+import { changesTo, changeSummary, keepChanges, mergeBranch, removeWorkspace, standing, type Workspace } from "./workspace.ts";
 
 export const help = `/approve <number> [--yes]  allow one request, once
 /refuse <number> [why]     say no, and say why
 /status                    every agent, and what needs you
 /changes [name] [file]     what Teletraan or another agent changed, or its changes to one file
-/keep [name]               commit those changes to a branch that you can merge
+/keep [name]               commit those changes to a branch of their own
+/merge [name]              keep them, and merge that branch into the one you are on
 /show [name]               one agent, what it asks, and what it did last
 /tell <name> <message>     send an agent another message
 /stop <name|all>           stop now, and keep the files
@@ -18,6 +19,7 @@ export const help = `/approve <number> [--yes]  allow one request, once
 /clean [--yes]             delete old copies whose changes you kept. With --yes, all old copies
 /log [words]               search everything that happened
 /tools                     which tools are installed and signed in
+/use <tool>                run Teletraan and new agents on this tool
 /login [tool]              sign in, in each tool's own program
 /quit                      stop every agent and leave`;
 
@@ -85,10 +87,19 @@ export function describe(entry: Entry): string {
   }
 }
 
+/** Finds log entries that hold all of these words. */
+export function matching(words: string[]): (entry: Entry) => boolean {
+  const wanted = words.map((word) => word.toLowerCase());
+  return (entry) => {
+    const text = `${JSON.stringify(entry)} ${describe(entry)}`.toLowerCase();
+    return wanted.every((word) => text.includes(word));
+  };
+}
+
 export interface ConsoleOptions {
   /** The repo that agents work on unless a command names another one. */
   repo: string;
-  /** What agents run on unless a command names another one. If not given, the first tool that is ready. */
+  /** What Teletraan and new agents run on, until the person chooses another. If not given, the first tool that is ready. */
   tool?: string;
   logFile: string;
   /** What earlier runs left behind in this repo, newest first. */
@@ -104,17 +115,16 @@ export interface Console {
   headline(entry: Entry): string;
   /** What to show at the start: which tools are ready, and work from last time that is not finished. */
   welcome(): Promise<string>;
+  /** What the last run here was about, if it left something to carry on with. */
+  lastTime(): Promise<string | undefined>;
+  /** What the person chose to run agents on. */
+  readonly tool: string | undefined;
 }
 
 /** Turns what a person types into actions on the core, and what happens there into text. Knows nothing about terminals. */
 export function createConsole(room: ControlRoom, { repo, tool, logFile, earlier }: ConsoleOptions): Console {
-  const busyTeam = () => room.agents.filter((agent) => agent.onTeam && (agent.state === "working" || agent.state === "waiting"));
+  let chosen = tool;
   const pendingFor = (agent: Agent) => room.pending.filter((pending) => pending.agent === agent);
-  const wordFor = (agent: Agent) => {
-    if (pendingFor(agent).length > 0) return "needs you";
-    if (agent.coordinates && agent.state === "completed" && busyTeam().length > 0) return "leading";
-    return { waiting: "in line", working: "working", completed: "finished", stopped: "stopped", failed: "stuck" }[agent.state];
-  };
 
   /** Without a name, this is the coordinator, or the only agent there is. */
   const find = (name: string | undefined): Agent => {
@@ -125,23 +135,21 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, earlier 
   };
   /** What a new agent runs on. */
   const pickTool = async () => {
-    const id = tool ?? (await room.tools()).find(({ readiness }) => readiness.state === "ready")?.provider.id;
+    const id = chosen ?? (await room.tools()).find(({ provider, readiness }) => readiness.state === "ready" && !provider.helperOnly)?.provider.id;
     if (id) return id;
-    throw new Error(`No tool is ready yet.\n${await commands.tools!([])}`);
+    throw new Error(`No tool is ready yet to run Teletraan.\n${await commands.tools!([])}`);
   };
   const withCopy = (name: string | undefined) => {
     const agent = find(name);
     if (!agent.workspace) throw new Error(`${agent.name} has no copy of the repo yet.`);
     return { agent, workspace: agent.workspace };
   };
-  const recent = async (matches: (entry: Entry) => boolean, count: number) => {
-    const found: Entry[] = [];
-    for await (const entry of readLog(logFile)) {
-      if (matches(entry)) found.push(entry);
-      if (found.length > count) found.shift();
-    }
-    return found.map((entry) => `${new Date(entry.at).toLocaleString()}  ${describe(entry)}`).join("\n");
+  const keep = (agent: Agent, workspace: Workspace) => {
+    if (agent.state === "working") throw new Error(`${agent.name} is still working. Wait for it, or stop it first.`);
+    return keepChanges(workspace, agent.task);
   };
+  const recent = async (matches: (entry: Entry) => boolean, count: number) =>
+    (await lastEntries(logFile, matches, count)).map((entry) => `${new Date(entry.at).toLocaleString()}  ${describe(entry)}`).join("\n");
 
   const answer = (command: "approve" | "refuse", [given, ...rest]: string[]): string => {
     const number = Number(given?.replace(/^#/, ""));
@@ -157,13 +165,24 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, earlier 
     const reason = rest.join(" ") || undefined;
     const result = room.answer(number, command === "approve" ? { allow: true } : { allow: false, reason }, sure);
     if (result !== "not sure") return "";
-    return `${quote(pending.request.detail)}\nThis can't simply be undone: it ${pending.risks.join(" and ")}.\nTo go ahead, type: /approve ${number} --yes`;
+    return `${quote(pending.request.detail)}\nLook twice: this ${pending.risks.join(" and ")}.\nTo go ahead, type: /approve ${number} --yes`;
   };
 
   const commands: Record<string, (words: string[]) => string | Promise<string>> = {
     help: () => help,
     tools: async () => (await room.tools()).map(describeTool).join("\n"),
     login: () => "Signing in needs a terminal of its own. Open teletraan first, then type: /login",
+
+    async use([id]) {
+      const tools = await room.tools();
+      const found = tools.find(({ provider }) => provider.id === id);
+      if (!found) return `Name a tool: ${tools.map(({ provider }) => provider.id).join(" or ")}`;
+      if (found.readiness.state !== "ready") return describeTool(found);
+      if (found.provider.helperOnly) return cannotLead(found.provider);
+      chosen = id;
+      const { coordinator } = room;
+      return coordinator && coordinator.provider !== id ? `New agents run on ${id}. Teletraan stays on ${coordinator.provider} until you start something new.` : `Teletraan and new agents run on ${id}.`;
+    },
 
     async launch(words) {
       const options = { tool: { type: "string" }, repo: { type: "string", default: repo }, model: { type: "string" } } as const;
@@ -175,7 +194,7 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, earlier 
 
     async status() {
       if (room.agents.length === 0) return "No agents yet. Say what you want done.";
-      const rows = room.agents.toSorted((a, b) => Number(b.coordinates) - Number(a.coordinates)).map((agent) => `${agent.name.padEnd(12)}${wordFor(agent).padEnd(11)}${agent.provider.padEnd(8)}${short(agent.task, 60)}`);
+      const rows = room.agents.toSorted((a, b) => Number(b.coordinates) - Number(a.coordinates)).map((agent) => `${agent.name.padEnd(12)}${room.standing(agent).padEnd(11)}${agent.provider.padEnd(8)}${short(agent.task, 60)}`);
       const clashes = (await room.clashes()).map(({ file, names }) => `${names.join(" and ")} both changed ${clean(file)}. Keep one, or have the other redo it.`);
       return [...rows, ...clashes, ...room.pending.map((pending) => needsYou(pending, pending.agent.name))].join("\n");
     },
@@ -183,7 +202,7 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, earlier 
     async show([name]) {
       const agent = find(name);
       const about = [
-        `${agent.name} ${wordFor(agent)}: ${clean(agent.task)}`,
+        `${agent.name} ${room.standing(agent)}: ${clean(agent.task)}`,
         ...(agent.message ? [clean(agent.message)] : []),
         ...(agent.workspace ? [`${agent.provider} in ${agent.workspace.path}, on branch ${agent.workspace.branch}`] : []),
       ];
@@ -215,9 +234,17 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, earlier 
 
     async keep([name]) {
       const { agent, workspace } = withCopy(name);
-      if (agent.state === "working") return `${agent.name} is still working. Wait for it, or stop it first.`;
-      const kept = await keepChanges(workspace, agent.task);
-      return kept ? `Kept on branch ${workspace.branch}. To bring it into your own: git merge ${workspace.branch}` : `${agent.name} has nothing new to keep.`;
+      const isNew = await keep(agent, workspace);
+      return isNew ? `Kept on branch ${workspace.branch}. To merge it into yours: /merge ${agent.name.toLowerCase()}` : `${agent.name} has nothing new to keep.`;
+    },
+
+    async merge([name]) {
+      const { agent, workspace } = withCopy(name);
+      await keep(agent, workspace);
+      const where = await standing(workspace);
+      if (where !== "on its branch") return where === "merged" ? "That is merged already." : `${agent.name} has not changed anything.`;
+      await mergeBranch(agent.repo, workspace);
+      return `Merged ${workspace.branch} into your branch.`;
     },
 
     async resume() {
@@ -252,14 +279,7 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, earlier 
       return left.length === 0 ? about : `${about} These hold changes that you never kept. To delete them too, type: /clean --yes\n${left.join("\n")}`;
     },
 
-    async log(words) {
-      const wanted = words.map((word) => word.toLowerCase());
-      const found = await recent((entry) => {
-        const text = `${entry.agent} ${entry.provider} ${entry.type} ${JSON.stringify(entry)} ${describe(entry)}`.toLowerCase();
-        return wanted.every((word) => text.includes(word));
-      }, 40);
-      return found || "Nothing in the log matches that.";
-    },
+    log: async (words) => (await recent(matching(words), 40)) || "Nothing in the log matches that.",
   };
 
   const orReason = async (work: () => string | Promise<string>) => {
@@ -284,12 +304,23 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, earlier 
       }),
 
     async welcome() {
-      const [tools, [last]] = await Promise.all([commands.tools!([]), earlier()]);
-      for (const { agent } of last?.agents.filter(({ agent }) => !agent.onTeam) ?? []) {
-        if (agent.state === "completed" && (await standing(agent.workspace!).catch(() => "")) !== "only here") continue;
-        return `${tools}\nLast time here: ${short(agent.task)}\nTo carry on with that, type /resume.`;
+      const [tools, task] = await Promise.all([commands.tools!([]), this.lastTime()]);
+      return task ? `${tools}\nLast time here: ${short(task)}\nTo carry on with that, type /resume.` : tools;
+    },
+
+    async lastTime() {
+      const [last] = await earlier();
+      const agents = last?.agents.map(({ agent }) => agent) ?? [];
+      const isTeamCutOff = agents.some((agent) => agent.onTeam && isCutOff(agent));
+      for (const agent of agents.filter(({ onTeam }) => !onTeam)) {
+        if (agent.state !== "completed" || (agent.coordinates && isTeamCutOff)) return agent.task;
+        if ((await standing(agent.workspace!).catch(() => "")) === "only here") return agent.task;
       }
-      return tools;
+      return undefined;
+    },
+
+    get tool() {
+      return chosen;
     },
 
     headline(entry) {
@@ -301,11 +332,11 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, earlier 
       if (agent.onTeam && ["working", "text", "tool"].includes(entry.type)) return "";
       if (agent.coordinates && ((entry.type === "told" && entry.by) || (entry.type === "working" && agent.sessionId))) return "";
       if (entry.type !== "finished" || agent.onTeam) return describe(entry);
-      const waitsFor = agent.coordinates && entry.outcome === "completed" ? busyTeam().map(({ name }) => name) : [];
+      const waitsFor = agent.coordinates && entry.outcome === "completed" ? room.busyTeam.map(({ name }) => name) : [];
       if (waitsFor.length > 0) return `${agent.name} waits for ${list(waitsFor)}.`;
       const name = agent.coordinates ? "" : ` ${agent.name.toLowerCase()}`;
       const them = entry.files === 1 ? "it" : "them";
-      return `${describe(entry)}${entry.files ? ` To see ${them}: /changes${name}   To keep ${them}: /keep${name}` : ""}`;
+      return `${describe(entry)}${entry.files ? ` To see ${them}: /changes${name}   To merge ${them}: /merge${name}` : ""}`;
     },
   };
 }

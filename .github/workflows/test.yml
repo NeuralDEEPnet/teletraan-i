@@ -38,12 +38,36 @@ jobs:
       - run: npm run typecheck
       - name: Set up the sandbox on Linux, as the README says
         if: runner.os == 'Linux'
+        run: sh linux-sandbox.sh && npx install-electron
+      - run: ${{ runner.os == 'Linux' && 'xvfb-run -a npm test' || 'npm test' }}
+        timeout-minutes: 8
+
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: git archive --format=tar.gz --prefix=teletraan-i/ --output=program.tar.gz HEAD
+      - name: Install on Linux or a Mac, as the README says
+        if: runner.os != 'Windows'
+        run: TELETRAAN_FROM="file://$PWD/program.tar.gz" sh install.sh
+      - name: Install on Windows, as the README says
+        if: runner.os == 'Windows'
+        shell: powershell
         run: |
-          sudo apt-get update
-          sudo apt-get install --yes bubblewrap socat
-          sudo ln -sf /etc/apparmor.d/bwrap-userns-restrict /etc/apparmor.d/disable/
-          sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict
-          printf 'abi <abi/4.0>,\nprofile bwrap /usr/bin/bwrap flags=(unconfined) { userns, }\n' | sudo tee /etc/apparmor.d/bwrap
-          sudo apparmor_parser -r /etc/apparmor.d/bwrap
-      - run: npm test
-        timeout-minutes: 5
+          $env:TELETRAAN_FROM = "program.tar.gz"
+          Get-Content install.ps1 -Raw | Invoke-Expression
+          Add-Content $env:GITHUB_PATH "$env:APPDATA\npm"
+      - run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        shell: bash
+      - run: teletraan help
+      - run: ${{ runner.os == 'Linux' && 'xvfb-run -a teletraan app .' || 'teletraan app .' }}

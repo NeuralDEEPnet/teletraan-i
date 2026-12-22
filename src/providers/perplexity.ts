@@ -17,6 +17,7 @@ export const perplexity: Provider = {
   name: "Perplexity",
   website: "https://github.com/perplexityai/perplexity",
   signIn: ["login", "--account-only"],
+  helperOnly: true,
   about: "web research with sources. It can't see the repository, so put what it needs in the task. The person must approve each use, because it can cost credits",
 
   async check(from): Promise<Readiness> {
@@ -41,7 +42,6 @@ export const perplexity: Provider = {
     const command = () => commandFor(options.executable ?? "perplexity", pathOf(env));
 
     const work = async (): Promise<{ outcome: Outcome; message?: string }> => {
-      if (options.tools?.length) return { outcome: "failed", message: "Perplexity can work for the coordinator, but can't be the coordinator. Start Teletraan I with --tool claude or --tool codex." };
       const answer = await ask(options, {
         action: "Perplexity search",
         detail: options.prompt,

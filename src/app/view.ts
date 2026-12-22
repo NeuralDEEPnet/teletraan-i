@@ -1,0 +1,104 @@
+import type { Agent, Entry, Pending, Standing } from "../core.ts";
+import type { ApprovalRequest, Readiness } from "../types.ts";
+
+// What crosses over between the app and the page in its window. All of it is plain data, and what an agent wrote is cleaned first.
+
+/** Shows which tools can be used. */
+export interface ToolsView {
+  tools: ToolView[];
+  /** What the person still has to type in a terminal before agents can make their sandbox. */
+  missingStep?: string;
+}
+
+export interface ToolView {
+  id: string;
+  name: string;
+  /** Set when it can work for Teletraan I, but not run it. */
+  helperOnly?: true;
+  state: Readiness["state"] | "looking";
+  /** What kind of account it uses, or what went wrong. */
+  detail?: string;
+  /** Whether the provider's program waits for the person to sign in, in the browser. */
+  signingIn?: boolean;
+}
+
+/** Shows one project. */
+export interface DeskView {
+  project: { name: string; path: string };
+  /** The coordinator comes first. */
+  agents: AgentView[];
+  /** Requests waiting for an answer, oldest first. */
+  requests: RequestView[];
+  /** Files that more than one agent changed. */
+  clashes: { file: string; names: string[] }[];
+  /** What the last run here was about, if it left something to carry on with. */
+  lastTime?: string;
+  /** What the person chose to run agents on. */
+  tool?: string;
+}
+
+export interface AgentView extends Pick<Agent, "id" | "name" | "provider" | "task" | "coordinates" | "onTeam" | "message"> {
+  standing: Standing;
+  /** Where its changes are now. Always "none" for the coordinator's agents, because it takes over what they did. */
+  changes: "none" | "to look over" | "kept" | "merged";
+  /** How many files it changed. */
+  files: number;
+  branch?: string;
+}
+
+export interface RequestView extends ApprovalRequest, Pick<Pending, "number" | "risks"> {
+  /** The id of the agent that asks. */
+  agent: string;
+}
+
+export interface ChangeView {
+  branch: string;
+  files: { file: string; added?: number; removed?: number }[];
+}
+
+/** What a window shows. */
+export interface View extends ToolsView {
+  /** Missing in a window that waits for the person to choose a project. */
+  desk?: DeskView;
+  /** Paths of projects that were open before, newest first. */
+  recent: string[];
+}
+
+/** What the page hears. */
+export interface News {
+  view: View;
+  entries: Entry[];
+  /** Whether these are all entries there are, and not only the new ones. */
+  isAll: boolean;
+}
+
+// What the page can ask for. Text that comes back is for the person to read. It is empty when there is nothing to say.
+
+export interface DeskCalls {
+  /** Passes a message on to the coordinator. */
+  say(message: string): Promise<string>;
+  /** Does what a command says, exactly as in the command line. */
+  run(words: string[]): Promise<string>;
+  /** Reads a line as if it was typed into the command line. */
+  type(line: string): Promise<string>;
+  changes(agent: string): Promise<ChangeView>;
+  /** What an agent changed in one file. */
+  diff(agent: string, file: string): Promise<string>;
+  searchLog(words: string): Promise<{ at: string; text: string }[]>;
+}
+
+export interface ToolCalls {
+  signIn(tool: string): void;
+  cancelSignIn(tool: string): void;
+}
+
+export interface WindowCalls {
+  /** Has everything there is to show sent again. */
+  start(): void;
+  /** Opens a project. Without a path, the person chooses a folder. */
+  openProject(path?: string): Promise<string>;
+  /** Shows a page in the person's own browser: where to get a tool, or where to sign in to it. */
+  openPage(about: "get" | "sign in", tool: string): void;
+}
+
+export type Calls = DeskCalls & ToolCalls & WindowCalls;

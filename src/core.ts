@@ -12,6 +12,9 @@ const names = [
 
 export type State = "waiting" | "working" | Outcome;
 
+/** How an agent stands, in the words that every screen uses. */
+export type Standing = "needs you" | "leading" | "working" | "in line" | "finished" | "stopped" | "stuck";
+
 export interface Agent {
   /** What the person calls it. Unique while Teletraan I is open. */
   name: string;
@@ -39,6 +42,13 @@ export interface Pending {
   request: ApprovalRequest;
   risks: Risk[];
 }
+
+/** Whether it has work to do, now or when there is room. */
+export const isBusy = (agent: Agent): boolean => agent.state === "waiting" || agent.state === "working";
+
+const closed = "Teletraan I was closed.";
+/** Whether it still had work to do when Teletraan I ended. */
+export const isCutOff = (agent: Agent): boolean => isBusy(agent) || agent.message === closed;
 
 type Finished = Extract<AgentEvent, { type: "finished" }>;
 
@@ -105,6 +115,8 @@ interface Job extends Saved {
   steps: number;
 }
 
+export const cannotLead = ({ id, name }: Provider): string => `${name} can work for Teletraan, but can't run it. To give it one task yourself, type: /launch --tool ${id} <task>`;
+
 /** Runs the agents, holds their requests in one queue, and records everything. Knows nothing about screens. */
 export class ControlRoom {
   readonly #options: RoomOptions;
@@ -134,9 +146,24 @@ export class ControlRoom {
     return this.agents.find((agent) => agent.coordinates);
   }
 
+  /** The coordinator's agents that have work to do. */
+  get busyTeam(): readonly Agent[] {
+    return this.agents.filter((agent) => agent.onTeam && isBusy(agent));
+  }
+
+  standing(agent: Agent): Standing {
+    if (this.pending.some((pending) => pending.agent === agent)) return "needs you";
+    if (agent.coordinates && agent.state === "completed" && this.busyTeam.length > 0) return "leading";
+    return ({ waiting: "in line", working: "working", completed: "finished", stopped: "stopped", failed: "stuck" } as const)[agent.state];
+  }
+
   /** Gives the coordinator a goal, or another message. The first one starts it. */
   direct(text: string, options: LaunchOptions): Agent {
-    if (!this.coordinator) return this.#add(text, { ...options, coordinates: true }).agent;
+    if (!this.coordinator) {
+      const provider = this.#provider(options.provider);
+      if (provider.helperOnly) throw new Error(cannotLead(provider));
+      return this.#add(text, { ...options, coordinates: true }).agent;
+    }
     this.tell(this.coordinator, text);
     return this.coordinator;
   }
@@ -160,8 +187,8 @@ export class ControlRoom {
     const jobs = agents.map((saved): Job => ({ ...saved, steps: 0, stopping: {} }));
     this.#jobs.push(...jobs);
     // Without a proper goodbye, nobody told the coordinator.
-    const cutOff = jobs.filter(({ agent }) => agent.state === "working" || agent.state === "waiting");
-    for (const { agent } of cutOff) Object.assign(agent, { state: "stopped", message: "Teletraan I was closed." });
+    const cutOff = jobs.filter(({ agent }) => isBusy(agent));
+    for (const { agent } of cutOff) Object.assign(agent, { state: "stopped", message: closed });
     const lost = cutOff.filter(({ agent }) => agent.onTeam).map(({ agent }) => agent.name);
     const lead = jobs.find(({ agent }) => agent.coordinates);
     if (lost.length > 0) lead?.inbox.push(`Teletraan I was closed while these agents were working: ${lost.join(", ")}. Their copies are as they left them. Send one a message to have it carry on.`);
@@ -189,6 +216,11 @@ export class ControlRoom {
 
   async stopAll(reason?: string): Promise<void> {
     await Promise.all(this.#jobs.map((job) => this.#stop(job, reason)));
+  }
+
+  /** Stops every agent because Teletraan I ends. They can go on next time. */
+  close(): Promise<void> {
+    return this.stopAll(closed);
   }
 
   /** Files that more than one agent has changed in its copy of the same repo. The coordinator sorts out its own agents. */
@@ -326,7 +358,7 @@ export class ControlRoom {
     const isNew = !agent.workspace;
     agent.workspace ??= await createWorkspace(agent.repo, agent.id, this.#options.worktrees, job.from);
     if (agent.onTeam) return [];
-    const teamIsBusy = agent.coordinates && this.agents.some((other) => other.onTeam && (other.state === "working" || other.state === "waiting"));
+    const teamIsBusy = agent.coordinates && this.busyTeam.length > 0;
     const moved = !isNew && job.catchUp && !teamIsBusy && (await catchUp(agent.workspace, agent.repo).catch(() => false));
     job.catchUp = false;
     if (!isNew && !moved) return [];
@@ -389,7 +421,7 @@ export class ControlRoom {
   /** Tells the coordinator how one of its agents did. Wakes it, unless the person stopped it. */
   #report(job: Job, { outcome, message }: Finished, changes: Report["changes"]): void {
     const lead = this.#jobs.find(({ agent }) => agent.coordinates)!;
-    const busy = this.agents.filter((agent) => agent.onTeam && (agent.state === "working" || agent.state === "waiting")).map((agent) => agent.name);
+    const busy = this.busyTeam.map((agent) => agent.name);
     job.reported = changes?.now;
     this.#tell(lead, report({ name: job.agent.name, outcome, message, said: job.said, changes, busy }), job.agent.name);
     if (!lead.stopping) this.#queue(lead);

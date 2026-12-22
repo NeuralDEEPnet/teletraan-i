@@ -1,0 +1,143 @@
+import { basename } from "node:path";
+import { clean, describe, matching, readLine } from "../console.ts";
+import { isBusy, type Agent, type Entry } from "../core.ts";
+import { lastEntries } from "../log.ts";
+import { logFile, openRoom } from "../room.ts";
+import { changeCounts, changesTo, standing } from "../workspace.ts";
+import type { AgentView, DeskCalls, DeskView } from "./view.ts";
+
+export interface Desk {
+  view(): DeskView;
+  calls: DeskCalls;
+  /** Everything that happened here, oldest first. */
+  trail: Entry[];
+  /** How many agents have work to do. */
+  busy(): number;
+  /** Stops every agent, and lets go of the project. */
+  close(): Promise<void>;
+}
+
+export interface Listener {
+  onEntry(entry: Entry): void;
+  /** Something the person should hear about when they are not looking. */
+  onCall(title: string, text: string): void;
+  /** Something else is different now. "isNewTrail" says whether earlier entries were added. */
+  onChange(isNewTrail?: boolean): void;
+}
+
+/** More than anyone reads back, and little enough to keep at hand. */
+const most = 4000;
+
+/** Cleans every text in here, because the page shows what agents wrote. */
+const cleaned = <T>(value: T): T => JSON.parse(JSON.stringify(value), (_, part) => (typeof part === "string" ? clean(part) : part));
+
+/** Runs one project for one window. Knows nothing about windows. */
+export function openDesk(repo: string, { onEntry, onCall, onChange }: Listener): Desk {
+  const { room, console, close } = openRoom({
+    repo,
+    attended: true,
+    onEvent(entry) {
+      const shown = cleaned(entry);
+      trail.push(shown);
+      if (trail.length > most) trail.shift();
+      onEntry(shown);
+      if (shown.type === "asked") onCall(`${shown.name} needs you`, shown.request.detail);
+      if (shown.type === "finished") {
+        void lookAtChanges([shown.agent]);
+        // The coordinator hears about its agents just after this, and then goes on.
+        setImmediate(() => {
+          const agent = room.agents.find(({ id }) => id === shown.agent)!;
+          const isOver = !agent.onTeam && shown.outcome !== "stopped" && ["finished", "stuck"].includes(room.standing(agent));
+          if (isOver) onCall(describe(shown), agent.task);
+        });
+      }
+    },
+  });
+  const trail: Entry[] = [];
+  const changes = new Map<string, Pick<AgentView, "changes" | "files">>();
+  let clashes: DeskView["clashes"] = [];
+  let lastTime: string | undefined;
+
+  const viewOf = (agent: Agent): AgentView => {
+    const { id, name, provider, task, coordinates, onTeam, message, workspace } = cleaned(agent);
+    const about = changes.get(id) ?? { changes: "none", files: 0 };
+    return { id, name, provider, task, coordinates, onTeam, message, standing: room.standing(agent), branch: workspace?.branch, ...about };
+  };
+
+  const copyOf = (id: string) => {
+    const workspace = room.agents.find((agent) => agent.id === id)?.workspace;
+    if (!workspace) throw new Error("It has no copy of the project yet.");
+    return workspace;
+  };
+
+  async function lookAtChanges(ids = room.agents.map(({ id }) => id)): Promise<void> {
+    await Promise.all(room.agents.filter(({ id, workspace }) => workspace && ids.includes(id)).map(async ({ id, workspace, onTeam }) => {
+      const files = await changeCounts(workspace!).then((files) => files.length, () => 0);
+      // The coordinator takes over what its agents did.
+      const where = onTeam ? "no changes" : await standing(workspace!).catch(() => "no changes" as const);
+      changes.set(id, { files, changes: ({ "no changes": "none", "only here": "to look over", "on its branch": "kept", merged: "merged" } as const)[where] });
+    }));
+    clashes = cleaned(await room.clashes());
+    onChange();
+  }
+
+  async function run(words: string[]): Promise<string> {
+    const text = clean(await console.run(words));
+    if (words[0] === "resume" && room.agents.length > 0) {
+      const ids = new Set(room.agents.map(({ id }) => id));
+      trail.splice(0, trail.length, ...cleaned(await lastEntries(logFile, ({ agent }) => ids.has(agent), most)));
+      onChange(true);
+    }
+    if (["resume", "keep", "merge"].includes(words[0]!)) await lookAtChanges();
+    onChange();
+    return text;
+  }
+
+  async function say(message: string): Promise<string> {
+    const text = clean(await console.say(message));
+    onChange();
+    return text;
+  }
+
+  console.lastTime().then((task) => {
+    lastTime = task && clean(task);
+    onChange();
+  }, () => {});
+
+  return {
+    view: () => ({
+      project: { name: basename(repo), path: repo },
+      agents: room.agents.toSorted((a, b) => Number(b.coordinates) - Number(a.coordinates)).map(viewOf),
+      requests: room.pending.map(({ number, risks, agent, request }) => ({ number, risks, agent: agent.id, ...cleaned(request) })),
+      clashes,
+      lastTime: room.agents.length === 0 ? lastTime : undefined,
+      tool: console.tool,
+    }),
+    calls: {
+      say,
+      run,
+      async type(line) {
+        const typed = readLine(line);
+        return "message" in typed ? typed.message && say(typed.message) : run(typed.command);
+      },
+      async changes(id) {
+        const workspace = copyOf(id);
+        return { branch: workspace.branch, files: cleaned(await changeCounts(workspace)) };
+      },
+      async diff(id, file) {
+        const workspace = copyOf(id);
+        // The page knows its cleaned name.
+        const found = (await changeCounts(workspace)).find((change) => clean(change.file) === file);
+        return found ? clean(await changesTo(workspace, found.file)) : "";
+      },
+      searchLog: async (words) =>
+        (await lastEntries(logFile, matching(words.split(/\s+/).filter(Boolean)), 300)).map((entry) => ({ at: entry.at, text: describe(entry) })),
+    },
+    trail,
+    busy: () => room.agents.filter(isBusy).length,
+    async close() {
+      await room.close();
+      close();
+    },
+  };
+}

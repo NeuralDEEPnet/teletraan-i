@@ -113,6 +113,7 @@ export function acpProvider(tool: AcpProgram): Provider {
     program: tool.program,
     website: tool.website,
     signIn: tool.signIn,
+    helperOnly: true,
 
     async check(from): Promise<Readiness> {
       const env = ownEnv(from);
@@ -232,7 +233,6 @@ export function acpProvider(tool: AcpProgram): Provider {
       };
 
       void (async () => {
-        if (options.tools?.length) return finish("failed", `${tool.name} can work for the coordinator, but can't be the coordinator yet. Start Teletraan I with --tool claude or --tool codex.`);
         const programs = startupFiles(options.cwd, tool);
         if (programs) {
           const reason = `This repo has files that make ${tool.name} start programs by itself.`;

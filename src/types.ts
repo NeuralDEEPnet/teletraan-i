@@ -69,12 +69,14 @@ export interface Readiness {
 
 export interface Provider {
   id: string;
-  /** What people call its program, if that is not the id. */
-  name?: string;
+  /** What people call it. */
+  name: string;
   /** The command that starts it, if that is not the id. */
   program?: string;
   /** What the coordinator must know before it gives this tool a task. */
   about?: string;
+  /** Set when it can work for the coordinator, but can't be it. */
+  helperOnly?: true;
   /** Where the person gets the provider's own program. */
   website: string;
   /** What to pass to that program to sign in. The sign-in itself never passes through Teletraan I. */

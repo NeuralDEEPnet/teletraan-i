@@ -19,7 +19,9 @@ export function findExecutable(name: string, path = process.env.PATH ?? ""): str
 /** The program and first arguments that start an installed tool. */
 export function commandFor(name: string, path?: string): [program: string, ...args: string[]] {
   const file = isAbsolute(name) ? name : findExecutable(name, path);
-  return file.endsWith(".js") ? [process.execPath, file] : [file];
+  if (!file.endsWith(".js")) return [file];
+  // In the desktop app, this program is the app and not Node.
+  return [process.versions.electron ? findExecutable("node", path) : process.execPath, file];
 }
 
 function isProgram(file: string): boolean {

@@ -74,6 +74,7 @@ export function puppet() {
   const runs: { options: RunOptions; ask: (detail: string, reason?: string) => Promise<Answer>; finish: (outcome?: Outcome, message?: string) => void }[] = [];
   const provider: Provider = {
     id: "puppet",
+    name: "Puppet",
     website: "https://example.com",
     signIn: ["login"],
     check: async () => ({ state: "ready" }),

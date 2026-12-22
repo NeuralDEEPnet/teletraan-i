@@ -5,10 +5,11 @@ import { describe, test, type TestContext } from "node:test";
 import { createConsole, readLine } from "../src/console.ts";
 import { ControlRoom, type Entry } from "../src/core.ts";
 import { openLog } from "../src/log.ts";
+import type { Provider } from "../src/types.ts";
 import { git, puppet, putFiles, setup, until } from "./setup.ts";
 
 describe("console", { concurrency: 4, timeout: 60_000 }, () => {
-  const open = (t: TestContext) => {
+  const open = (t: TestContext, more: Partial<Provider>[] = []) => {
     // Cleanup runs in the order it is asked for, and the agents must stop before their folder goes.
     t.after(() => room.stopAll());
     const { repo, worktrees, home } = setup(t, { "page.txt": "old\n" });
@@ -20,7 +21,8 @@ describe("console", { concurrency: 4, timeout: 60_000 }, () => {
       write(entry);
       screen.push(desk.headline(entry));
     };
-    const room = new ControlRoom({ providers: [provider], record, attended: true, worktrees });
+    const providers = [provider, ...more.map((changes) => ({ ...provider, ...changes }))];
+    const room = new ControlRoom({ providers, record, attended: true, worktrees });
     const desk = createConsole(room, { repo, logFile, earlier: async () => [] });
     const type = (line: string) => {
       const typed = readLine(line);
@@ -48,13 +50,15 @@ describe("console", { concurrency: 4, timeout: 60_000 }, () => {
     assert.match(await type("/keep heron"), /still working/);
     runs[0]!.finish();
     await until(() => room.agents[0]!.state === "completed");
-    assert.equal(screen.at(-1), "Heron is finished. It changed 1 file. To see it: /changes heron   To keep it: /keep heron");
+    assert.equal(screen.at(-1), "Heron is finished. It changed 1 file. To see it: /changes heron   To merge it: /merge heron");
     assert.match(await type("/status"), /Heron +finished/);
     assert.match(await type("/changes heron"), /page\.txt/);
     assert.match(await type("/changes heron page.txt"), /-old\n\+new/);
 
-    const [, merge] = (await type("/keep heron")).match(/git merge (\S+)/)!;
-    git(repo, "merge", "-q", merge!);
+    assert.match(await type("/keep heron"), /^Kept on branch teletraan\/heron\S*\. To merge it into yours: \/merge heron$/);
+    assert.equal(readFileSync(join(repo, "page.txt"), "utf8").replaceAll("\r", ""), "old\n");
+    assert.match(await type("/merge heron"), /^Merged \S+ into your branch\.$/);
+    assert.equal(await type("/merge heron"), "That is merged already.");
     assert.equal(readFileSync(join(repo, "page.txt"), "utf8").replaceAll("\r", ""), "new\n");
     assert.equal(git(repo, "log", "-1", "--format=%s"), "Fix the page");
 
@@ -117,6 +121,27 @@ describe("console", { concurrency: 4, timeout: 60_000 }, () => {
     assert.match(await type("/show swift"), /no agent called swift/);
   });
 
+  test("the person chooses the tool that new agents run on", async (t) => {
+    const { type, room, runs } = open(t, [{ id: "second" }, { id: "third", check: async () => ({ state: "signed out" }) }]);
+    assert.equal(await type("/use nothing"), "Name a tool: puppet or second or third");
+    assert.match(await type("/use third"), /^third +not signed in/);
+    await type("Renew the page");
+    assert.equal(room.coordinator!.provider, "puppet", "the first one that is ready");
+    assert.match(await type("/use second"), /^New agents run on second\. Teletraan stays on puppet/);
+    await type("/launch Fix it");
+    assert.equal(room.agents[1]!.provider, "second");
+    await until(() => runs.length === 2);
+  });
+
+  test("a tool that can only help is never the coordinator", async (t) => {
+    const { type, room, runs } = open(t, [{ id: "second" }, { id: "third", name: "Third", helperOnly: true }]);
+    assert.match(await type("/use third"), /^Third can work for Teletraan, but can't run it\..*\/launch --tool third/);
+    assert.throws(() => room.direct("Renew the page", { provider: "third", repo: "." }), /can't run it/);
+    await type("/launch --tool third Look it up");
+    assert.equal(room.agents[0]!.provider, "third");
+    await until(() => runs.length === 1);
+  });
+
   test("plain words go to the coordinator, and only what matters is shown", async (t) => {
     const { type, room, runs, screen, repo } = open(t);
     assert.equal(await type("Renew the page and show me"), "");
@@ -153,11 +178,10 @@ describe("console", { concurrency: 4, timeout: 60_000 }, () => {
       "Teletraan waits for Heron.",
       "Heron is finished. It changed 1 file.",
       "Teletraan | The page is new.",
-      "Teletraan is finished. It changed 2 files. To see them: /changes   To keep them: /keep",
+      "Teletraan is finished. It changed 2 files. To see them: /changes   To merge them: /merge",
     ]);
     assert.match(await type("/changes"), /page\.txt[^]*title\.txt/);
-    const [, merge] = (await type("/keep")).match(/git merge (\S+)/)!;
-    git(repo, "merge", "-q", merge!);
+    assert.match(await type("/merge"), /^Merged /);
     assert.equal(readFileSync(join(repo, "title.txt"), "utf8").trim(), "title");
   });
 });
