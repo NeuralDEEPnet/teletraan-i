@@ -163,6 +163,8 @@ function openWindow(repo?: string): void {
   });
   const id = window.webContents.id;
   const fit = () => {
+    // On a Mac, the page can still get ready after its window is gone.
+    if (window.isDestroyed()) return;
     const [width, height] = window.getContentSize();
     const size = Math.min(settings.size, width! / enough.width, height! / enough.height);
     window.webContents.setZoomFactor(size);

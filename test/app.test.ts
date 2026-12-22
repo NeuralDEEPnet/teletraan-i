@@ -315,7 +315,8 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
     assert.deepEqual(await ended, [0, null]);
 
     const { app: next, page: again } = await start();
-    assert.deepEqual([await placeOf(next), await sizeOf(next)], [place, "0.80"], "the window is as it was");
+    await until(async () => (await sizeOf(next)) === "0.80", "everything to be as big as it was");
+    assert.deepEqual(await placeOf(next), place, "the window is as it was");
     await again.locator(".next button", { hasText: "Carry on with: Renew the page" }).click();
     await again.locator(".tile", { hasText: "Stopped" }).waitFor();
     assert.equal(await again.locator(".note").count(), 0);
