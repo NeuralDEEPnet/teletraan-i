@@ -11,9 +11,9 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
-      - run: npm ci && npm install --global @anthropic-ai/claude-code@2.1.354 pnpm@10
+      - run: npm ci && npm install --global @anthropic-ai/claude-code@2.1.354 pnpm@10 bun
         shell: bash
       - run: Get-Content windows-sandbox.ps1 -Raw | Invoke-Expression
         shell: powershell
-      - run: node probe/stores.ts pnpmdump; Get-ChildItem $env:LOCALAPPDATA -Name | Select-String pnpm; Get-ChildItem $env:LOCALAPPDATA/Packages -Name | Select-String "mxc|wxc|container"
+      - run: node probe/stores.ts env pnpm pws bun workspaces npm
         env: { TOOL: claude }

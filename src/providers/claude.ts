@@ -168,7 +168,7 @@ export const claude: Provider = {
       read: [...systemFolders(env), ...opened.filter((place) => place !== options.cwd && place !== packages.folder)],
       write: [options.cwd, packages.folder],
       // Cargo would ask whether the certificate of the gate still counts.
-      env: { ...commandEnv(forCommands), ...plainlyForGo(forCommands), CARGO_HTTP_CHECK_REVOKE: "false", TEMP: packages.folder, TMP: packages.folder },
+      env: { ...commandEnv(forCommands), ...plainlyForGo(forCommands), CARGO_HTTP_CHECK_REVOKE: "false", LOCALAPPDATA: packages.folder, TEMP: packages.folder, TMP: packages.folder },
       notes: packages.notes,
       gate: gate.port,
     } : undefined;

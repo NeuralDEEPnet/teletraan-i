@@ -59,6 +59,9 @@ const after = "$worked = $?; if ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE }
 /** Gives a line for PowerShell that runs this command in a container. The line itself holds nothing of the command. */
 export async function contain(command: string, { cwd, read, write, env, notes, gate }: Walls): Promise<string> {
   const name = join(notes, randomBytes(6).toString("hex"));
+  const quoted = (part: string) => `'${part.replaceAll("'", "''")}'`;
+  // Windows points these at places of the container's own, where a file can't be moved. pnpm would try that for a minute.
+  const places = ["LOCALAPPDATA", "TEMP", "TMP"].flatMap((name) => (env[name] ? [`$env:${name} = ${quoted(env[name])}`] : [])).join("; ");
   const node = await realNode(env);
   const inside = [node, tunnel, "inside", powerShell(env), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", `${name}.ps1`];
   const settings = {
@@ -79,8 +82,7 @@ export async function contain(command: string, { cwd, read, write, env, notes, g
   };
   await mkdir(notes, { recursive: true });
   // The mark at the start tells an older PowerShell that this is UTF-8.
-  await writeFile(`${name}.ps1`, `\uFEFF${before}\n${command}\n${after}\n`);
+  await writeFile(`${name}.ps1`, `\uFEFF${before}; ${places}\n${command}\n${after}\n`);
   await writeFile(`${name}.json`, JSON.stringify(settings));
-  const quoted = (part: string) => `'${part.replaceAll("'", "''")}'`;
   return `& ${[node, tunnel, "outside", String(gate), containerProgram, `${name}.json`].map(quoted).join(" ")}; Remove-Item ${quoted(`${name}.*`)}`;
 }

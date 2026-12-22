@@ -133,6 +133,8 @@ On macOS, some programs check certificates with the system, which doesn't know t
 
 On Windows, a container that may reach the gate can also look up the names of servers, and a name can carry data out. So the containers for Claude Code have no network at all, and the gate comes to them another way: through the standard input and output of the program that starts the container (`src/tunnel.ts`). Codex makes its containers itself, and with its own gate they would reach everything on the computer that listens, such as a database or another proxy. So its downloads ask there.
 
+Nothing in a container can make a junction, the link between folders that npm and pnpm use on Windows. If Windows is in Developer Mode, another kind of link works, and `src/links.cjs` has Node make that one. If not, an install that needs links has to ask.
+
 Other kinds of packages, such as Maven or NuGet, still ask.
 
 ## Safety rules
