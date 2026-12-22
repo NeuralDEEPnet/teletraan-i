@@ -1,0 +1,77 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import type { TestContext } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+import { ask, type Answer, type Outcome, type Provider, type RunOptions } from "../src/types.ts";
+
+export const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { stdio: "pipe" }).toString().trim();
+
+export function putFiles(folder: string, files: Record<string, string>): void {
+  for (const [name, content] of Object.entries(files)) {
+    mkdirSync(join(folder, name, ".."), { recursive: true });
+    writeFileSync(join(folder, name), content);
+  }
+}
+
+/** An empty home folder with one repo in it. Not in the temp folder, where agents may write. */
+export function setup(t: TestContext, files: Record<string, string> = {}) {
+  const base = join(homedir(), ".teletraan-test");
+  mkdirSync(base, { recursive: true });
+  const home = realpathSync.native(mkdtempSync(join(base, "home-")));
+  t.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+  const repo = join(home, "code", "repo");
+  mkdirSync(repo, { recursive: true });
+  putFiles(repo, files);
+  git(repo, "init", "-q", "-b", "main");
+  git(repo, "config", "user.name", "Test");
+  git(repo, "config", "user.email", "test@example.com");
+  git(repo, "config", "commit.gpgSign", "false");
+  git(repo, "add", "-A");
+  git(repo, "commit", "-q", "--allow-empty", "-m", "start");
+  return { home, repo, worktrees: join(home, ".teletraan", "worktrees") };
+}
+
+/** A clean environment, so that no real account, key or setting can reach a test. */
+export function cleanEnv(home: string): NodeJS.ProcessEnv {
+  const kept = ["PATH", "PATHEXT", "SystemRoot", "SystemDrive", "ComSpec", "ProgramFiles", "ProgramData", "TEMP", "TMP", "TMPDIR"];
+  return {
+    ...Object.fromEntries(kept.map((name) => [name, process.env[name]])),
+    HOME: home,
+    USERPROFILE: home,
+    APPDATA: join(home, "AppData", "Roaming"),
+    LOCALAPPDATA: join(home, "AppData", "Local"),
+  };
+}
+
+export async function until(isTrue: () => unknown, what = String(isTrue)): Promise<void> {
+  const deadline = Date.now() + 30_000;
+  while (!isTrue()) {
+    assert.ok(Date.now() < deadline, `waited too long for ${what}`);
+    await sleep(10);
+  }
+}
+
+/** A provider plug-in whose every step the test decides. */
+export function puppet() {
+  const runs: { options: RunOptions; ask: (detail: string, reason?: string) => Promise<Answer>; finish: (outcome?: Outcome, message?: string) => void }[] = [];
+  const provider: Provider = {
+    id: "puppet",
+    start(options) {
+      const abort = new AbortController();
+      let settle!: (outcome: Outcome) => void;
+      const done = new Promise<Outcome>((resolve) => (settle = resolve));
+      const finish = (outcome: Outcome = "completed", message?: string) => {
+        abort.abort();
+        options.onEvent({ type: "finished", outcome, message });
+        settle(outcome);
+      };
+      options.onEvent({ type: "started", sessionId: options.resume ?? `session-${runs.length + 1}` });
+      runs.push({ options, finish, ask: (detail, reason) => ask(options, { action: "command", detail, reason, cwd: options.cwd }, abort.signal) });
+      return { done, stop: async () => finish("stopped") };
+    },
+  };
+  return { provider, runs };
+}

@@ -3,26 +3,38 @@ export type AgentEvent =
   | { type: "started"; sessionId: string }
   | { type: "text"; text: string }
   | { type: "tool"; name: string; detail: string }
-  | { type: "approval"; request: ApprovalRequest; decision: Decision }
+  /** Something the person should know about how this agent runs. */
+  | { type: "notice"; text: string }
+  | { type: "approval"; request: ApprovalRequest; answer: Answer }
   | { type: "finished"; outcome: Outcome; message?: string };
 
 export type Outcome = "completed" | "stopped" | "failed";
-export type Decision = "allow" | "deny";
+
+/** The agent is told the reason for a no. */
+export type Answer = { allow: true } | { allow: false; reason?: string };
 
 export interface ApprovalRequest {
-  provider: string;
-  /** Short label such as "Bash" or "command". */
+  /** "command", "file change", or the name of another tool. */
   action: string;
   /** Exactly what would run or change. */
   detail: string;
+  /** The agent's own words, which may be wrong. */
+  reason?: string;
   cwd: string;
 }
 
-export type Approver = (request: ApprovalRequest, signal: AbortSignal) => Promise<Decision>;
+export type Approver = (request: ApprovalRequest, signal: AbortSignal) => Promise<Answer>;
 
 export interface RunOptions {
   prompt: string;
+  /** Carries on with this earlier session. */
+  resume?: string;
+  /** Added to the provider's own instructions. */
+  instructions?: string;
+  /** The agent's own copy. It can change anything in here without asking. */
   cwd: string;
+  /** Paths outside the copy that its commands may read, but never change. */
+  readOnly: string[];
   approve: Approver;
   onEvent: (event: AgentEvent) => void;
   model?: string;
@@ -42,20 +54,15 @@ export interface Provider {
   start(options: RunOptions): AgentRun;
 }
 
-/** Asks the approver, and treats any failure to answer as a denial. */
-export async function decide(
-  options: RunOptions,
-  request: ApprovalRequest,
-  signal: AbortSignal,
-): Promise<Decision> {
-  let decision: Decision = "deny";
+/** Asks the approver, and treats any failure to answer as a no. */
+export async function ask(options: RunOptions, request: ApprovalRequest, signal: AbortSignal): Promise<Answer> {
+  let answer: Answer = { allow: false };
   try {
-    if (!signal.aborted && (await options.approve(request, signal)) === "allow" && !signal.aborted) {
-      decision = "allow";
-    }
+    if (!signal.aborted) answer = await options.approve(request, signal);
+    if (signal.aborted) answer = { allow: false };
   } catch {
-    // Fail closed.
+    answer = { allow: false };
   }
-  options.onEvent({ type: "approval", request, decision });
-  return decision;
+  options.onEvent({ type: "approval", request, answer });
+  return answer;
 }

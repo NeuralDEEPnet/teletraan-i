@@ -1,20 +1,34 @@
+import type { ChildProcess } from "node:child_process";
 import { query } from "@anthropic-ai/claude-agent-sdk";
-import type { AgentRun, Outcome, Provider, RunOptions } from "../types.ts";
-import { decide } from "../types.ts";
+import { endTree, killTree, launch } from "../process.ts";
+import { homeOf, secretNames, toolFolders, withoutSecrets } from "../reach.ts";
+import { ask, type AgentRun, type Outcome, type Provider, type RunOptions } from "../types.ts";
 import { findExecutable } from "../which.ts";
 
-/** Shows a plain command as is, and everything else in full so that no option goes unseen. */
-function describe(input: Record<string, unknown>): string {
-  const { command, description: _description, ...rest } = input;
-  if (typeof command !== "string") return JSON.stringify(input);
-  return Object.keys(rest).length === 0 ? command : `${command}\n${JSON.stringify(rest)}`;
+// Only these, so that an update to Claude Code can't quietly add a tool that reaches outside.
+const tools = [
+  "Agent", "Task", "Bash", "PowerShell", "Read", "Glob", "Grep", "Edit", "Write", "NotebookEdit",
+  "TodoWrite", "ToolSearch", "WebFetch", "WebSearch", "EnterPlanMode", "ExitPlanMode",
+];
+const actions: Record<string, string> = {
+  Bash: "command", PowerShell: "command", Edit: "file change", Write: "file change", NotebookEdit: "file change", ExitPlanMode: "plan",
+};
+
+const otherDisks = ["/mnt", "/media", "/Volumes"];
+
+/** Shows every option in full, so that nothing in a request goes unseen. The agent's own description is shown apart. */
+function describe({ command, description, dangerouslyDisableSandbox, ...rest }: Record<string, unknown>): string {
+  const options = Object.entries(rest).map(([name, value]) => `${name}: ${typeof value === "string" ? value : JSON.stringify(value)}`);
+  return [...(typeof command === "string" ? [command] : []), ...options].join("\n");
 }
 
 /** Drives the user's own, unmodified Claude Code. Sign-in stays inside Claude Code. */
 export const claude: Provider = {
   id: "claude",
   start(options: RunOptions): AgentRun {
+    const env = withoutSecrets(options.env ?? process.env, /^(ANTHROPIC|CLAUDE)_/);
     const abort = new AbortController();
+    let child: ChildProcess | undefined;
     let stopping = false;
     let release!: () => void;
     const finishedInput = new Promise<void>((resolve) => (release = resolve));
@@ -34,25 +48,58 @@ export const claude: Provider = {
       options: {
         cwd: options.cwd,
         model: options.model,
+        resume: options.resume,
         abortController: abort,
-        pathToClaudeCodeExecutable: options.executable ?? findExecutable("claude"),
-        env: options.env ?? process.env,
-        // Only the user's own settings: a repo must not be able to pre-approve commands.
-        settingSources: ["user"],
-        permissionMode: "default",
-        // There is no way to answer its questions yet.
-        disallowedTools: ["AskUserQuestion"],
-        canUseTool: async (name, toolInput, { signal }) => {
+        pathToClaudeCodeExecutable: options.executable ?? findExecutable("claude", env.PATH),
+        // Without background work, the first result means that the agent and its subagents are finished.
+        env: { ...env, CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" },
+        spawnClaudeCodeProcess: ({ command, args, cwd, env, signal }) => {
+          const started = launch(command, args, cwd ?? options.cwd, env);
+          signal.addEventListener("abort", () => killTree(started), { once: true });
+          // On Windows, Claude Code says here that it has no sandbox.
+          started.stderr.on("data", (chunk) => {
+            const text = String(chunk).match(/Sandbox disabled: .*/)?.[0];
+            if (text) options.onEvent({ type: "notice", text });
+          });
+          return (child = started);
+        },
+        systemPrompt: { type: "preset", preset: "claude_code", append: options.instructions },
+        tools,
+        // No settings files and no MCP servers. A repo's own could run programs, and the user's could open the sandbox.
+        settingSources: [],
+        strictMcpConfig: true,
+        settingsDelivery: "initialize",
+        settings: {
+          disableClaudeAiConnectors: true,
+          sandbox: {
+            enabled: true,
+            // Better no work than work without limits. Windows has no sandbox for Claude Code, so it asks before each command there.
+            failIfUnavailable: process.platform !== "win32",
+            autoAllowBashIfSandboxed: true,
+            filesystem: {
+              // The copy may be inside the home folder, and so may the repo it came from.
+              denyRead: [homeOf(env), ...otherDisks],
+              allowRead: [options.cwd, ...options.readOnly, ...toolFolders(env)],
+              denyWrite: options.readOnly,
+            },
+            credentials: { envVars: secretNames(env).map((name) => ({ name, mode: "deny" as const })) },
+          },
+        },
+        // File edits inside the copy don't ask. Everything the sandbox can't contain comes to canUseTool.
+        permissionMode: "acceptEdits",
+        canUseTool: async (name, toolInput, { signal, blockedPath }) => {
+          const detail = describe(toolInput);
           const request = {
-            provider: "claude",
-            action: name,
-            detail: describe(toolInput),
+            action: actions[name] ?? name,
+            // A link can make a path outside the copy look like one inside it.
+            detail: blockedPath && !detail.includes(blockedPath) ? `${detail}\nleads to: ${blockedPath}` : detail,
+            reason: typeof toolInput.description === "string" ? toolInput.description : undefined,
             cwd: options.cwd,
           };
-          const decision = await decide(options, request, AbortSignal.any([signal, abort.signal]));
-          return decision === "allow"
+          const answer = await ask(options, request, AbortSignal.any([signal, abort.signal]));
+          return answer.allow
             ? { behavior: "allow", updatedInput: toolInput }
-            : { behavior: "deny", message: "Denied in Teletraan I." };
+            : { behavior: "deny", message: answer.reason ?? "The person said no." };
         },
       },
     });
@@ -68,15 +115,16 @@ export const claude: Provider = {
             options.onEvent({ type: "started", sessionId: item.session_id });
           } else if (item.type === "assistant") {
             for (const block of item.message.content) {
-              if (block.type === "text") options.onEvent({ type: "text", text: block.text });
+              // What a subagent says goes to the agent that started it.
+              if (block.type === "text" && !item.parent_tool_use_id) options.onEvent({ type: "text", text: block.text });
               if (block.type === "tool_use") {
-                options.onEvent({ type: "tool", name: block.name, detail: JSON.stringify(block.input) });
+                options.onEvent({ type: "tool", name: actions[block.name] ?? block.name, detail: describe(block.input as Record<string, unknown>) });
               }
             }
           } else if (item.type === "result") {
             const ok = item.subtype === "success" && !item.is_error;
             outcome = ok ? "completed" : "failed";
-            if (!ok) message = item.subtype === "success" ? item.result : item.errors.join("\n");
+            if (!ok) message = item.subtype === "success" ? item.result : item.errors.join("\n").replace(/ Set sandbox\.failIfUnavailable=false.*/, "");
             break;
           }
         }
@@ -85,6 +133,7 @@ export const claude: Provider = {
       } finally {
         release();
         session.close();
+        if (child) await endTree(child);
       }
       if (stopping) {
         outcome = "stopped";

@@ -1,8 +1,5 @@
 name: Test
-on:
-  push:
-    branches: [main]
-  pull_request:
+on: [push, pull_request]
 permissions:
   contents: read
 concurrency:
@@ -26,4 +23,10 @@ jobs:
       - run: npm ci
       - run: npm install --global @anthropic-ai/claude-code@2.1.354
       - run: npm run typecheck
+      - name: Install what the sandboxes need on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes bubblewrap socat
+          sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
       - run: npm test

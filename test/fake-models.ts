@@ -6,9 +6,12 @@ import type { AddressInfo } from "node:net";
  * without an account. The scripted model asks for one action, then says it is done.
  */
 export type Action =
-  | { run: string }
+  /** Run a command, if `leave` is set outside the sandbox. */
+  | { run: string; leave?: string }
   /** Create this file with the given content, through the provider's own editing tool. */
   | { write: string; content: string }
+  /** Start a subagent that does this. */
+  | { helper: Action }
   /** Start a reply and never finish it. */
   | "hang";
 
@@ -16,6 +19,8 @@ export interface FakeModel {
   url: string;
   /** Resolves when the first model request arrives. */
   called: Promise<void>;
+  /** Every model request so far, as JSON. */
+  requests: string[];
   close(): void;
 }
 
@@ -24,6 +29,7 @@ type Reply = (body: any, response: ServerResponse) => void;
 async function serve(path: string, reply: Reply): Promise<FakeModel> {
   let markCalled!: () => void;
   const called = new Promise<void>((resolve) => (markCalled = resolve));
+  const requests: string[] = [];
   const server = createServer(async (request: IncomingMessage, response) => {
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(chunk as Buffer);
@@ -31,14 +37,16 @@ async function serve(path: string, reply: Reply): Promise<FakeModel> {
       response.writeHead(404, { "content-type": "application/json" }).end("{}");
       return;
     }
+    requests.push(Buffer.concat(chunks).toString());
     response.writeHead(200, { "content-type": "text/event-stream" });
-    reply(JSON.parse(Buffer.concat(chunks).toString()), response);
+    reply(JSON.parse(requests.at(-1)!), response);
     markCalled();
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     called,
+    requests,
     close() {
       server.closeAllConnections();
       server.close();
@@ -49,28 +57,37 @@ async function serve(path: string, reply: Reply): Promise<FakeModel> {
 const event = (response: ServerResponse, data: { type: string } & Record<string, unknown>) =>
   response.write(`event: ${data.type}\ndata: ${JSON.stringify(data)}\n\n`);
 
+const forHelper = "You are the helper.";
+let lastId = 0;
+
+/** What Claude Code's model would send to take an action. */
+function claudeTool(action: Exclude<Action, "hang">): [name: string, input: object] {
+  if ("helper" in action) return ["Agent", { description: "Get help", prompt: forHelper, subagent_type: "general-purpose" }];
+  if ("write" in action) return ["Write", { file_path: action.write, content: action.content }];
+  return ["Bash", { command: action.run, description: action.leave ?? "Test command", ...(action.leave ? { dangerouslyDisableSandbox: true } : {}) }];
+}
+
 export const fakeAnthropic = (action: Action) =>
   serve("/v1/messages", (body, response) => {
-    const answered = JSON.stringify(body.messages).includes('"tool_result"');
-    const [name, input] =
-      action === "hang" ? [] : "run" in action
-        ? ["Bash", { command: action.run, description: "Test command" }]
-        : ["Write", { file_path: action.write, content: action.content }];
-    const canAct = body.tools?.some((tool: any) => tool.name === name);
-    const block =
-      answered || !canAct ? { type: "text", text: "" } : { type: "tool_use", id: "toolu_test1", name, input: {} };
-    const delta =
-      block.type === "text"
-        ? { type: "text_delta", text: "All done." }
-        : { type: "input_json_delta", partial_json: JSON.stringify(input) };
     event(response, {
       type: "message_start",
       message: {
-        id: "msg_test", type: "message", role: "assistant", model: body.model, content: [],
+        id: `msg_${++lastId}`, type: "message", role: "assistant", model: body.model, content: [],
         stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 },
       },
     });
     if (action === "hang") return;
+    const mine = "helper" in action && JSON.stringify(body.messages[0]).includes(forHelper) ? action.helper : action;
+    const [name, input] = claudeTool(mine as Exclude<Action, "hang">);
+    // Only what came after the last message from the person counts as an answer.
+    const isPrompt = (message: any) => message.role === "user" && message.content.some?.((part: any) => part.type === "text" && !part.text.startsWith("<"));
+    const isAnswer = JSON.stringify(body.messages.slice(body.messages.findLastIndex(isPrompt))).includes('"tool_result"');
+    const canAct = body.tools?.some((tool: any) => tool.name === name);
+    const block = isAnswer || !canAct ? { type: "text", text: "" } : { type: "tool_use", id: `toolu_${++lastId}`, name, input: {} };
+    const delta =
+      block.type === "text"
+        ? { type: "text_delta", text: "All done." }
+        : { type: "input_json_delta", partial_json: JSON.stringify(input) };
     event(response, { type: "content_block_start", index: 0, content_block: block });
     event(response, { type: "content_block_delta", index: 0, delta });
     event(response, { type: "content_block_stop", index: 0 });
@@ -83,19 +100,41 @@ export const fakeAnthropic = (action: Action) =>
     response.end();
   });
 
-export const fakeOpenAI = (action: Action) =>
-  serve("/v1/responses", (body, response) => {
+/** What Codex's model would send to take an action. It writes JavaScript that calls the tools. */
+function codexTool(action: Exclude<Action, "hang">, step: number): object | undefined {
+  const call = { id: `call_${++lastId}`, call_id: `call_${lastId}` };
+  const code = (input: string) => ({ ...call, type: "custom_tool_call", namespace: "functions", name: "exec", input });
+  const helper = (name: string, args: object) => ({ ...call, type: "function_call", namespace: "collaboration", name, arguments: JSON.stringify(args) });
+  if ("helper" in action) {
+    return [helper("spawn_agent", { task_name: "helper", message: forHelper }), helper("wait_agent", { timeout_ms: 20_000 })][step];
+  }
+  if (step > 0) return undefined;
+  if ("write" in action) {
+    const patch = `*** Begin Patch\n*** Add File: ${action.write}\n+${action.content}\n*** End Patch`;
+    return code(`text(await tools.apply_patch(${JSON.stringify(patch)}))`);
+  }
+  const leaving = action.leave ? { sandbox_permissions: "require_escalated", justification: action.leave } : {};
+  return code(`text(await tools.exec_command(${JSON.stringify({ cmd: action.run, ...leaving })}))`);
+}
+
+export function fakeOpenAI(action: Action) {
+  let mainThread: string | undefined;
+  return serve("/v1/responses", (body, response) => {
     event(response, { type: "response.created", response: { id: "resp_1" } });
     if (action === "hang") return;
-    const answered = body.input.some((item: any) => /^(function|custom_tool)_call_output$/.test(item.type));
-    const item = answered
-      ? { type: "message", id: "msg_1", role: "assistant", content: [{ type: "output_text", text: "All done." }] }
-      : "run" in action
-        ? { type: "function_call", id: "fc_1", call_id: "call_1", name: "exec_command", arguments: JSON.stringify({ cmd: action.run }) }
-        : {
-            type: "custom_tool_call", id: "ctc_1", call_id: "call_1", name: "apply_patch",
-            input: `*** Begin Patch\n*** Add File: ${action.write}\n+${action.content}\n*** End Patch`,
-          };
+    const thread = JSON.parse(body.client_metadata["x-codex-turn-metadata"]).thread_id;
+    mainThread ??= thread;
+    const mine = "helper" in action && thread !== mainThread ? action.helper : action;
+    // A helper also sees everything its parent did, up to its own task. The reason for a no is not a new task.
+    const isPrompt = (item: any) => {
+      const text = JSON.stringify(item);
+      return (item.type === "message" && item.role === "user" && !text.includes("The person said no")) || text.includes("Message Type: NEW_TASK");
+    };
+    const sincePrompt = body.input.slice(body.input.findLastIndex(isPrompt));
+    const step = sincePrompt.filter((item: any) => /_call_output$/.test(item.type)).length;
+    const item = codexTool(mine as Exclude<Action, "hang">, step) ?? {
+      type: "message", id: `msg_${++lastId}`, role: "assistant", content: [{ type: "output_text", text: "All done." }],
+    };
     event(response, { type: "response.output_item.done", output_index: 0, item });
     event(response, {
       type: "response.completed",
@@ -106,3 +145,4 @@ export const fakeOpenAI = (action: Action) =>
     });
     response.end();
   });
+}

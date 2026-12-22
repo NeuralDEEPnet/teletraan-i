@@ -1,0 +1,202 @@
+import { parseArgs, stripVTControlCharacters } from "node:util";
+import type { Agent, ControlRoom, Entry, Pending } from "./core.ts";
+import { readLog } from "./log.ts";
+import { changesTo, changeSummary, keepChanges } from "./workspace.ts";
+
+export const help = `launch <task> [--tool claude|codex] [--repo path] [--model name]
+                         start an agent on a task, in its own copy of the repo
+status                   every agent, and what needs you
+show <name>              one agent, what it asks, and what it did last
+approve <number> [--yes] allow one request, once
+refuse <number> [why]    say no, and say why
+tell <name> <message>    send an agent another message
+stop <name|all>          stop now, and keep the files
+changes <name> [file]    what an agent changed, or its changes to one file
+keep <name>              commit an agent's changes to its branch
+log [words]              search everything that happened
+quit                     stop every agent and leave`;
+
+/**
+ * Removes escape codes, control characters, and invisible or direction-changing characters, so that an agent
+ * can't repaint the screen or make a command look like another one.
+ */
+export const clean = (text: string) =>
+  stripVTControlCharacters(text)
+    .replaceAll("\r\n", "\n")
+    .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, "?");
+
+/** Marks every line that came from an agent, so that none can pass for one of ours. */
+const quote = (text: string, mark = "  | ") =>
+  clean(text).trimEnd().split("\n").map((line) => mark + line).join("\n");
+
+const short = (text: string, length = 100) => {
+  const [line = "", ...more] = clean(text).trim().split("\n");
+  return line.length > length || more.length > 0 ? `${line.slice(0, length)} ...` : line;
+};
+
+/** A request in full. Nothing is shortened, because the person decides on what they see here. */
+function describeRequest(name: string, { number, request, risks }: Pick<Pending, "number" | "request" | "risks">): string {
+  return [
+    `#${number} ${name} asks for ${request.action === "command" ? "a command outside its limits" : `a ${clean(request.action)}`}`,
+    quote(request.detail),
+    ...(request.reason ? [quote(`It says: ${request.reason}`, "  ")] : []),
+    ...(risks.length > 0 ? [`  Careful: this ${risks.join(" and ")}.`] : []),
+  ].join("\n");
+}
+
+/** A request that is open now, and how to answer it. */
+export const needsYou = (pending: Pick<Pending, "number" | "request" | "risks">, name: string) =>
+  `${describeRequest(name, pending)}\n  approve ${pending.number}   or   refuse ${pending.number} <why>`;
+
+const outcomes = { completed: "is finished", stopped: "was stopped", failed: "is stuck" };
+
+/** One event as text for a person. */
+export function describe(entry: Entry): string {
+  const { name } = entry;
+  switch (entry.type) {
+    case "launched": return `${name} (${entry.provider}) takes the task: ${short(entry.task)}`;
+    case "working": return `${name} is working in ${entry.path}`;
+    case "started": return `${name} started session ${clean(entry.sessionId)}`;
+    case "told": return `${name} was told: ${short(entry.text)}`;
+    case "text": return quote(entry.text, `${name} | `);
+    case "tool": return `${name} | [${clean(entry.name)}] ${short(entry.detail)}`;
+    case "notice": return `${name}: ${short(entry.text, 400)}`;
+    case "asked": return describeRequest(name, entry);
+    case "approval": return `${name}'s request was ${entry.answer.allow ? "approved" : "refused"}: ${short(entry.request.detail)}`;
+    case "finished": return `${name} ${outcomes[entry.outcome]}${entry.message ? `: ${clean(entry.message)}` : "."}`;
+  }
+}
+
+export interface ConsoleOptions {
+  /** The repo that agents work on unless a command names another one. */
+  repo: string;
+  logFile: string;
+}
+
+/** Turns one typed line into an action on the core, and the core's answer into text. Knows nothing about terminals. */
+export function createConsole(room: ControlRoom, { repo, logFile }: ConsoleOptions): (words: string[]) => Promise<string> {
+  const pendingFor = (agent: Agent) => room.pending.filter((pending) => pending.agent === agent);
+  const wordFor = (agent: Agent) =>
+    pendingFor(agent).length > 0 ? "needs you" : { waiting: "in line", working: "working", completed: "finished", stopped: "stopped", failed: "stuck" }[agent.state];
+
+  const find = (name: string | undefined): Agent => {
+    const agent = room.agents.find((agent) => agent.name.toLowerCase() === name?.toLowerCase());
+    if (agent) return agent;
+    throw new Error(name ? `There is no agent called ${name}. Type status to see them all.` : "Name an agent, such as heron.");
+  };
+  const withCopy = (name: string | undefined) => {
+    const agent = find(name);
+    if (!agent.workspace) throw new Error(`${agent.name} has no copy of the repo yet.`);
+    return { agent, workspace: agent.workspace };
+  };
+  const recent = async (matches: (entry: Entry) => boolean, count: number) => {
+    const found: Entry[] = [];
+    for await (const entry of readLog(logFile)) {
+      if (matches(entry)) found.push(entry);
+      if (found.length > count) found.shift();
+    }
+    return found.map((entry) => `${new Date(entry.at).toLocaleString()}  ${describe(entry)}`).join("\n");
+  };
+
+  const answer = (command: "approve" | "refuse", [given, ...rest]: string[]): string => {
+    const number = Number(given?.replace(/^#/, ""));
+    const pending = room.pending.find((pending) => pending.number === number);
+    if (!pending) {
+      // A name is not enough to approve something: what it asks for may have changed since the person looked.
+      const agent = room.agents.find((agent) => agent.name.toLowerCase() === given?.toLowerCase());
+      const asked = agent ? pendingFor(agent) : [];
+      if (asked.length > 0) return asked.map((pending) => needsYou(pending, agent!.name)).join("\n");
+      return `There is no open request ${given ? `called ${given}` : "with that number"}. Type status to see them all.`;
+    }
+    const sure = command === "approve" && rest.includes("--yes");
+    const reason = rest.join(" ") || undefined;
+    const result = room.answer(number, command === "approve" ? { allow: true } : { allow: false, reason }, sure);
+    if (result !== "not sure") return "";
+    return `${quote(pending.request.detail)}\nThis can't simply be undone: it ${pending.risks.join(" and ")}.\nTo go ahead, type: approve ${number} --yes`;
+  };
+
+  const commands: Record<string, (words: string[]) => string | Promise<string>> = {
+    help: () => help,
+
+    launch(words) {
+      const options = { tool: { type: "string", default: "claude" }, repo: { type: "string", default: repo }, model: { type: "string" } } as const;
+      const { values, positionals } = parseArgs({ args: words, options, allowPositionals: true });
+      if (positionals.length === 0) return 'Say what it should do: launch "Fix the login page"';
+      const agent = room.launch(positionals.join(" "), { provider: values.tool, repo: values.repo, model: values.model });
+      return agent.state === "waiting" ? `${agent.name} starts when another agent is finished.` : "";
+    },
+
+    async status() {
+      if (room.agents.length === 0) return 'No agents yet. Start one with: launch "Fix the login page"';
+      const rows = room.agents.map((agent) => `${agent.name.padEnd(12)}${wordFor(agent).padEnd(11)}${agent.provider.padEnd(8)}${short(agent.task, 60)}`);
+      const clashes = (await room.clashes()).map(({ file, names }) => `${names.join(" and ")} both changed ${clean(file)}. Keep one, or have the other redo it.`);
+      return [...rows, ...clashes, ...room.pending.map((pending) => needsYou(pending, pending.agent.name))].join("\n");
+    },
+
+    async show([name]) {
+      const agent = find(name);
+      const about = [
+        `${agent.name} ${wordFor(agent)}: ${clean(agent.task)}`,
+        ...(agent.message ? [clean(agent.message)] : []),
+        ...(agent.workspace ? [`${agent.provider} in ${agent.workspace.path}, on branch ${agent.workspace.branch}`] : []),
+      ];
+      return [...about, await recent((entry) => entry.agent === agent.id, 12), ...pendingFor(agent).map((pending) => needsYou(pending, agent.name))].join("\n");
+    },
+
+    approve: (words) => answer("approve", words),
+    refuse: (words) => answer("refuse", words),
+
+    tell([name, ...message]) {
+      const agent = find(name);
+      if (message.length === 0) return "Add a message after the name.";
+      const busy = agent.state === "working";
+      room.tell(agent, message.join(" "));
+      return busy ? `${agent.name} gets this when it finishes what it is doing.` : "";
+    },
+
+    async stop([name]) {
+      if (name === "all") await room.stopAll();
+      else await room.stop(find(name));
+      return "";
+    },
+
+    async changes([name, file]) {
+      const { agent, workspace } = withCopy(name);
+      if (file) return clean(await changesTo(workspace, file)).trimEnd() || `${agent.name} did not change ${file}.`;
+      return clean(await changeSummary(workspace)).trimEnd() || `${agent.name} has not changed anything.`;
+    },
+
+    async keep([name]) {
+      const { agent, workspace } = withCopy(name);
+      if (agent.state === "working") return `${agent.name} is still working. Wait for it, or stop it first.`;
+      const kept = await keepChanges(workspace, agent.task);
+      return kept ? `Kept on branch ${workspace.branch}. To bring it into your own: git merge ${workspace.branch}` : `${agent.name} has nothing new to keep.`;
+    },
+
+    async log(words) {
+      const wanted = words.map((word) => word.toLowerCase());
+      const found = await recent((entry) => {
+        const text = `${entry.agent} ${entry.provider} ${entry.type} ${JSON.stringify(entry)} ${describe(entry)}`.toLowerCase();
+        return wanted.every((word) => text.includes(word));
+      }, 40);
+      return found || "Nothing in the log matches that.";
+    },
+  };
+
+  return async ([command = "", ...words]) => {
+    if (command === "") return "";
+    if (!Object.hasOwn(commands, command)) return `There is no command called ${command}. Type help to see them all.`;
+    try {
+      return await commands[command]!(words);
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error);
+    }
+  };
+}
+
+/** Splits a typed line into words. Quotes keep words together, except in a message, which is passed on as typed. */
+export function splitWords(line: string): string[] {
+  const message = line.match(/^\s*(tell|refuse)\s+(\S+)\s+(.*\S)/);
+  if (message) return message.slice(1);
+  return [...line.matchAll(/"([^"]*)"|(\S+)/g)].map(([, quoted, word]) => quoted ?? word!);
+}

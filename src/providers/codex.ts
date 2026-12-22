@@ -1,11 +1,59 @@
-import { spawn } from "node:child_process";
+import { realpathSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { killTree } from "../process.ts";
-import type { AgentRun, Outcome, Provider, RunOptions } from "../types.ts";
-import { decide } from "../types.ts";
+import { endTree, launch } from "../process.ts";
+import { homeOf, isInside, secretNames, showPath, toolFolders, withoutSecrets } from "../reach.ts";
+import { ask, type AgentRun, type ApprovalRequest, type Outcome, type Provider, type RunOptions } from "../types.ts";
 import { findExecutable } from "../which.ts";
 
-type Message = { id?: number | string; method?: string; params?: any; result?: any; error?: { message: string } };
+type Message = { id?: number | string; method?: string; params?: any; result?: any; error?: { code?: number; message: string } };
+
+const system = [
+  "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/etc", "/opt", "/nix", "/snap", "/var/lib",
+  "/System", "/Library", "/Applications", "/private/etc", "/private/var/db", "/private/var/select",
+];
+
+/** What commands may read. Leaves out folders inside another one on the list, which can break Codex's sandbox on Linux. */
+function readable(options: RunOptions, env: NodeJS.ProcessEnv, executable: string): string[] {
+  const home = homeOf(env);
+  // Codex tells the model about the user's own skills, so it must be able to read them.
+  const skills = [join(env.CODEX_HOME ?? join(home, ".codex"), "skills"), join(home, ".agents", "skills")];
+  const paths = [...system, ...toolFolders(env), ...skills, ...options.readOnly, programFolder(executable)];
+  return paths.filter((path) => !paths.some((other) => isInside(other, path)));
+}
+
+/** What Codex may do without asking. These win over the user's own Codex settings. */
+const limits = (options: RunOptions, env: NodeJS.ProcessEnv, executable: string, userConfig: any) => ({
+  permissions: {
+    teletraan: {
+      // This lists what can be read, instead of what can't. After a "deny" entry, Codex would keep even
+      // approved commands away from the network and those paths.
+      filesystem: {
+        ":minimal": "read",
+        ":workspace_roots": { ".": "write", ".git": "read" },
+        ":tmpdir": "write",
+        ":slash_tmp": "write",
+        ...Object.fromEntries(readable(options, env, executable).map((path) => [path, "read"])),
+      },
+      network: { enabled: false },
+    },
+  },
+  // The repo's own .codex folder can start programs, even in a repo the user trusts elsewhere.
+  projects: { [options.cwd]: { trust_level: "untrusted" } },
+  // A hook could approve for the user. Apps, plugins and MCP servers reach outside the copy.
+  features: { hooks: false, apps: false, plugins: false },
+  mcp_servers: Object.fromEntries(Object.keys(userConfig.mcp_servers ?? {}).map((name) => [name, { enabled: false }])),
+  // Search OpenAI's own index. A live search could carry data out.
+  web_search: "cached",
+  // Keep keys out of the commands it runs.
+  shell_environment_policy: { ignore_default_excludes: false, exclude: secretNames(env) },
+});
+
+/** Codex starts itself again inside its sandbox. From npm, that program is in a package next to the one on the PATH. */
+function programFolder(executable: string): string {
+  const program = realpathSync(executable);
+  return program.endsWith(".js") ? resolve(program, "../../..") : dirname(program);
+}
 
 /** Says exactly what an approval covers, or returns undefined when Codex did not tell us. */
 function describe(params: any, fileChanges: Map<string, string>): string | undefined {
@@ -14,13 +62,19 @@ function describe(params: any, fileChanges: Map<string, string>): string | undef
     return `Connect to ${host} over ${protocol}`;
   }
   const detail: string | undefined = params.command ?? fileChanges.get(params.itemId);
-  return detail && params.grantRoot ? `${detail}\nand write anywhere in ${params.grantRoot} from now on` : detail;
+  if (!detail) return undefined;
+  const extras = [
+    params.grantRoot && `and write anywhere in ${params.grantRoot} from now on`,
+    params.additionalPermissions && `with extra permissions: ${JSON.stringify(params.additionalPermissions)}`,
+  ];
+  return [detail, ...extras.filter(Boolean)].join("\n");
 }
 
 /** Drives the user's own Codex through `codex app-server`. Sign-in stays inside Codex. */
 export const codex: Provider = {
   id: "codex",
   start(options: RunOptions): AgentRun {
+    const env = withoutSecrets(options.env ?? process.env, /^(OPENAI|CODEX)_/);
     const abort = new AbortController();
     const fileChanges = new Map<string, string>();
     const pending = new Map<number, { resolve: (value: any) => void; reject: (error: Error) => void }>();
@@ -33,16 +87,9 @@ export const codex: Provider = {
     let settle!: (outcome: Outcome) => void;
     const done = new Promise<Outcome>((resolve) => (settle = resolve));
 
-    const executable = options.executable ?? findExecutable("codex", (options.env ?? process.env).PATH);
+    const executable = options.executable ?? findExecutable("codex", env.PATH);
     const [program, ...args] = executable.endsWith(".js") ? [process.execPath, executable] : [executable];
-    const child = spawn(program!, [...args, "app-server"], {
-      cwd: options.cwd,
-      env: options.env ?? process.env,
-      stdio: ["pipe", "pipe", "pipe"],
-      windowsHide: true,
-      // Its own process group on macOS and Linux, so killTree can reach everything it started.
-      detached: process.platform !== "win32",
-    });
+    const child = launch(program!, [...args, "app-server"], options.cwd, env);
 
     const send = (message: Message) => {
       if (child.stdin.writable) child.stdin.write(JSON.stringify(message) + "\n");
@@ -55,60 +102,60 @@ export const codex: Provider = {
       });
     };
 
-    const finish = (outcome: Outcome, message?: string) => {
+    const finish = async (outcome: Outcome, message?: string) => {
       if (settled) return;
       settled = true;
       abort.abort();
       for (const { reject } of pending.values()) reject(new Error("Codex closed"));
       pending.clear();
-      const result = stopping ? "stopped" : outcome;
-      const report = () => {
-        clearTimeout(kill);
-        killTree(child);
-        options.onEvent({ type: "finished", outcome: result, message: stopping ? undefined : message });
-        settle(result);
-      };
-      // Closing its input asks Codex to exit. Force it if it does not.
-      const kill = setTimeout(() => killTree(child), 2000);
-      if (child.exitCode !== null || child.signalCode !== null || child.pid === undefined) return report();
-      child.once("exit", report);
       child.stdin.end();
+      await endTree(child);
+      const result = stopping ? "stopped" : outcome;
+      options.onEvent({ type: "finished", outcome: result, message: stopping ? undefined : message });
+      settle(result);
     };
 
-    const handleRequest = async (message: Message) => {
-      const { id, method, params } = message;
-      if (method === "item/commandExecution/requestApproval" || method === "item/fileChange/requestApproval") {
-        const detail = describe(params, fileChanges);
-        const request = {
-          provider: "codex",
-          action: method === "item/fileChange/requestApproval" ? "file change" : params.kind === "writeStdin" ? "terminal input" : "command",
-          detail: detail ?? "Refused: Codex did not say what this would do",
-          cwd: params.cwd ?? options.cwd,
-        };
-        // Nobody can approve what they cannot see.
-        const approve = detail ? options.approve : async () => "deny" as const;
-        const decision = await decide({ ...options, approve }, request, abort.signal);
-        send({ id, result: { decision: decision === "allow" ? "accept" : "decline" } });
-        return;
+    const handleRequest = async ({ id, method, params }: Message) => {
+      if (method !== "item/commandExecution/requestApproval" && method !== "item/fileChange/requestApproval") {
+        // Anything we do not understand is refused, never waved through.
+        return send({ id, error: { code: -32601, message: `Unsupported request: ${method}` } });
       }
-      // Anything we do not understand is refused, never waved through.
-      send({ id, error: { code: -32601, message: `Unsupported request: ${method}` } as any });
+      const detail = describe(params, fileChanges);
+      const request: ApprovalRequest = {
+        action: method === "item/fileChange/requestApproval" ? "file change" : params.kind === "writeStdin" ? "terminal input" : "command",
+        detail: detail ?? "Refused, because Codex did not say what this would do.",
+        reason: params.reason ?? undefined,
+        cwd: params.cwd ?? options.cwd,
+      };
+      // Nobody can approve what they cannot see.
+      const approve = detail ? options.approve : async () => ({ allow: false as const });
+      const answer = await ask({ ...options, approve }, request, abort.signal);
+      send({ id, result: { decision: answer.allow ? "accept" : "decline" } });
+      if (!answer.allow && answer.reason) {
+        const input = [{ type: "text", text: `The person said no: ${answer.reason}` }];
+        call("turn/steer", { threadId: params.threadId, expectedTurnId: params.turnId, input }).catch(() => {});
+      }
     };
 
     const handleNotification = ({ method, params }: Message) => {
-      if (method === "item/completed" && params.item.type === "agentMessage") {
-        options.onEvent({ type: "text", text: params.item.text });
-      } else if (method === "item/started" && params.item.type === "commandExecution") {
-        options.onEvent({ type: "tool", name: "command", detail: params.item.command });
-      } else if (method === "item/started" && params.item.type === "fileChange") {
-        const detail = params.item.changes.map((change: any) => `${change.kind.type} ${change.path}\n${change.diff}`).join("\n");
-        fileChanges.set(params.item.id, detail);
+      // Subagents run in threads of their own. Their commands are shown, but only the main thread ends the run.
+      const isMain = params?.threadId === threadId;
+      const item = params?.item;
+      if (method === "item/completed" && item.type === "agentMessage" && isMain) {
+        options.onEvent({ type: "text", text: item.text });
+      } else if (method === "item/started" && item.type === "commandExecution") {
+        options.onEvent({ type: "tool", name: "command", detail: item.command });
+      } else if (method === "item/started" && item.type === "fileChange") {
+        const detail = item.changes
+          .map(({ kind, path, diff }: any) => `${kind.type} ${showPath(path)}\n${diff}${kind.move_path ? `\nmoves to ${showPath(kind.move_path)}` : ""}`)
+          .join("\n");
+        fileChanges.set(item.id, detail);
         options.onEvent({ type: "tool", name: "file change", detail });
-      } else if (method === "turn/started") {
+      } else if (method === "turn/started" && isMain) {
         turnId = params.turn.id;
-      } else if (method === "turn/completed") {
+      } else if (method === "turn/completed" && isMain) {
         const { status, error } = params.turn;
-        finish(status === "completed" ? "completed" : status === "interrupted" ? "stopped" : "failed", error?.message);
+        void finish(status === "completed" ? "completed" : status === "interrupted" ? "stopped" : "failed", error?.message);
       }
     };
 
@@ -130,41 +177,49 @@ export const codex: Provider = {
     });
     child.stderr.on("data", (chunk) => (stderr = (stderr + chunk).slice(-2000)));
     child.stdin.on("error", () => {});
-    child.on("error", (error) => finish("failed", error.message));
-    child.on("exit", () => finish("failed", stderr.trim() || "Codex exited early"));
+    child.on("error", (error) => void finish("failed", error.message));
+    child.on("exit", () => void finish("failed", stderr.trim() || "Codex exited early"));
 
     void (async () => {
-      await call("initialize", { clientInfo: { name: "teletraan_i", title: "Teletraan I", version: "0.0.1" } });
+      await call("initialize", {
+        clientInfo: { name: "teletraan_i", title: "Teletraan I", version: "0.0.1" },
+        // Named permission profiles need this.
+        capabilities: { experimentalApi: true },
+      });
       send({ method: "initialized" });
       const { account, requiresOpenaiAuth } = await call("account/read", { refreshToken: false });
       if (requiresOpenaiAuth && !account) return finish("failed", "Codex is not signed in. Run `codex login`, then try again.");
-      const { thread } = await call("thread/start", {
+      // Without a folder, this leaves out the repo's own settings, which we don't load either.
+      const { config } = await call("config/read", { includeLayers: false });
+      const started = await call(options.resume ? "thread/resume" : "thread/start", {
+        threadId: options.resume,
         cwd: options.cwd,
         model: options.model,
-        approvalPolicy: "untrusted",
+        developerInstructions: [config.developer_instructions, options.instructions].filter(Boolean).join("\n\n"),
+        permissions: "teletraan",
+        approvalPolicy: "on-request",
         approvalsReviewer: "user",
-        // Asking for write access here makes Codex mark the repo as trusted in the user's own settings, and a
-        // trusted repo's .codex folder can start programs without approval. The turn below asks for it instead.
-        sandbox: "read-only",
+        config: limits(options, env, executable, config),
       });
-      threadId = thread.id;
-      options.onEvent({ type: "started", sessionId: thread.id });
+      // An older Codex ignores what it does not know, and would run with the user's own settings instead.
+      if (started.activePermissionProfile?.id !== "teletraan" || started.approvalPolicy !== "on-request" || started.approvalsReviewer !== "user") {
+        return finish("failed", "Codex did not accept Teletraan I's safety limits, so nothing was run. Update Codex, then try again.");
+      }
+      const sessionId: string = (threadId = started.thread.id);
       if (stopping) return finish("stopped");
-      const { turn } = await call("turn/start", {
-        threadId,
-        input: [{ type: "text", text: options.prompt }],
-        sandboxPolicy: { type: "workspaceWrite", writableRoots: [], networkAccess: false },
-      });
+      const { turn } = await call("turn/start", { threadId, input: [{ type: "text", text: options.prompt }] });
       turnId = turn.id;
+      // Only now has Codex saved something that can be resumed.
+      options.onEvent({ type: "started", sessionId });
     })().catch((error: Error) => finish("failed", error.message));
 
     return {
       done,
       async stop() {
         stopping = true;
-        const deadline = setTimeout(() => finish("stopped"), 3000);
+        const deadline = setTimeout(() => void finish("stopped"), 3000);
         if (threadId && turnId) await call("turn/interrupt", { threadId, turnId }).catch(() => finish("stopped"));
-        else finish("stopped");
+        else void finish("stopped");
         await done;
         clearTimeout(deadline);
       },

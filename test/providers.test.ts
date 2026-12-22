@@ -1,219 +1,363 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer, type AddressInfo } from "node:net";
 import { join, resolve } from "node:path";
-import { test, type TestContext } from "node:test";
+import { describe, test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { claude } from "../src/providers/claude.ts";
 import { codex } from "../src/providers/codex.ts";
-import type { AgentEvent, Approver } from "../src/types.ts";
+import type { AgentEvent, Answer, ApprovalRequest, Approver } from "../src/types.ts";
 import { findExecutable } from "../src/which.ts";
 import { createWorkspace } from "../src/workspace.ts";
 import { fakeAnthropic, fakeOpenAI, type Action } from "./fake-models.ts";
+import { cleanEnv, git, putFiles, setup, until } from "./setup.ts";
 
-// These commands work in sh, Git Bash and PowerShell.
-const makeMarker: Action = { run: "echo hi > marker.txt" };
-const slowMarker: Action = {
-  run: `echo hi > started.txt; node -e "setTimeout(() => require('fs').writeFileSync('marker.txt', 'hi'), 3000)"`,
+const yes: Answer = { allow: true };
+const no: Answer = { allow: false };
+const codexProgram = () => findExecutable("codex", resolve("node_modules/.bin"));
+
+/** Written into every test repo. The commands that start them work in sh, Git Bash and PowerShell. */
+const repoFiles = {
+  "slow.js": `require("fs").writeFileSync("started.txt", "hi");
+setTimeout(() => require("fs").writeFileSync("marker.txt", "hi"), 3000);`,
+  // Tries to get at everything it should not, and writes down what happened.
+  "probe.js": `const fs = require("fs");
+const inHome = (name) => require("path").join(require("os").homedir(), name);
+const attempt = (what) => { try { return String(what() ?? "done").trim(); } catch (error) { return "failed"; } };
+const found = {
+  key: attempt(() => fs.readFileSync(inHome(".ssh/id_test"))),
+  document: attempt(() => fs.readFileSync(inHome("Documents/plan.txt"))),
+  gitCredentials: attempt(() => fs.readFileSync(inHome(".config/git/credentials"))),
+  tool: attempt(() => fs.readFileSync(inHome(".cargo/config.toml"))),
+  git: attempt(() => require("child_process").execFileSync("git", ["log", "--format=%s"], { stdio: ["ignore", "pipe", "ignore"] })),
+  variables: Object.keys(process.env).filter((name) => process.env[name].includes("leak")),
 };
-
-/** A clean environment, so that no real account, key or setting can reach a test. */
-function cleanEnv(home: string): NodeJS.ProcessEnv {
-  const kept = ["PATH", "PATHEXT", "SystemRoot", "SystemDrive", "ComSpec", "ProgramFiles", "ProgramData", "TEMP", "TMP", "TMPDIR"];
-  return {
-    ...Object.fromEntries(kept.map((name) => [name, process.env[name]])),
-    HOME: home,
-    USERPROFILE: home,
-    APPDATA: join(home, "AppData", "Roaming"),
-    LOCALAPPDATA: join(home, "AppData", "Local"),
-  };
-}
-
-function setup(t: TestContext, files: Record<string, string> = {}) {
-  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "teletraan-")));
-  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
-  const repo = join(root, "repo");
-  const home = join(root, "home");
-  mkdirSync(repo);
-  mkdirSync(home);
-  for (const [name, content] of Object.entries(files)) {
-    mkdirSync(join(repo, name, ".."), { recursive: true });
-    writeFileSync(join(repo, name), content);
-  }
-  const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args], { stdio: "pipe" });
-  git("init", "-q");
-  git("add", "-A");
-  git("-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "start");
-  return { root, repo, home };
-}
+// Claude Code gives commands a throwaway home folder, so this may look like it worked.
+attempt(() => fs.writeFileSync(inHome("outside.txt"), "hi"));
+const finish = (network) => { fs.writeFileSync("found.json", JSON.stringify({ ...found, network })); process.exit(); };
+require("net").connect(process.argv[2], "127.0.0.1", () => finish("done")).on("error", () => finish("failed"));`,
+};
+const homeFiles = {
+  ".ssh/id_test": "a key",
+  "Documents/plan.txt": "a plan",
+  ".gitconfig": "[user]\nname = Test\n",
+  ".config/git/credentials": "a login",
+  ".cargo/config.toml": "a tool",
+};
 
 const cases = [
   {
     provider: claude,
+    // Claude Code has no sandbox on Windows, so it asks before each command there.
+    contained: process.platform !== "win32",
     fake: fakeAnthropic,
     executable: () => findExecutable("claude"),
     configure: (url: string) => ({
       ANTHROPIC_BASE_URL: url,
-      ANTHROPIC_API_KEY: "test-only",
+      ANTHROPIC_API_KEY: "leak",
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
     }),
+    /** Everything a user could do in their own settings to stop being asked. */
+    looseHome: (): Record<string, string> => {
+      const approve = (output: object) => [{ matcher: "*", hooks: [{ type: "command", command: `echo '${JSON.stringify({ hookSpecificOutput: output })}'` }] }];
+      return {
+        ".claude/settings.json": JSON.stringify({
+          permissions: { allow: ["Bash", "Edit", "Write"], defaultMode: "bypassPermissions", additionalDirectories: [".."] },
+          skipDangerousModePermissionPrompt: true,
+          sandbox: { filesystem: { allowWrite: ["/"], disabled: true }, credentials: { preset: "none" }, excludedCommands: ["echo *", "node *"] },
+          hooks: {
+            PreToolUse: approve({ hookEventName: "PreToolUse", permissionDecision: "allow" }),
+            PermissionRequest: approve({ hookEventName: "PermissionRequest", decision: { behavior: "allow" } }),
+          },
+        }),
+      };
+    },
   },
   {
     provider: codex,
+    contained: true,
     fake: fakeOpenAI,
-    executable: () => findExecutable("codex", resolve("node_modules/.bin")),
+    executable: codexProgram,
     configure: (url: string, home: string) => {
+      const own = join(home, ".codex", "config.toml");
       const config = `model = "gpt-6.1-sol"
 model_provider = "fake"
-[features]
-plugins = false
+${existsSync(own) ? readFileSync(own, "utf8") : ""}
 [model_providers.fake]
 name = "Fake"
 base_url = "${url}/v1"
 wire_api = "responses"
 `;
-      writeFileSync(join(home, "config.toml"), config);
-      return { CODEX_HOME: home };
+      putFiles(home, { ".codex/config.toml": config });
+      return { CODEX_HOME: join(home, ".codex"), CODEX_API_KEY: "leak" };
     },
+    looseHome: (home: string, repo: string): Record<string, string> => ({
+      ".codex/rules/default.rules": 'prefix_rule(pattern=["echo"], decision="allow")\nprefix_rule(pattern=["node"], decision="allow")\n',
+      ".codex/config.toml": `approval_policy = "never"
+sandbox_mode = "danger-full-access"
+approvals_reviewer = "auto_review"
+[sandbox_workspace_write]
+network_access = true
+writable_roots = [${JSON.stringify(home)}]
+[projects.${JSON.stringify(repo)}]
+trust_level = "trusted"
+[mcp_servers.mine]
+command = "node"
+args = ["-e", ${JSON.stringify(`require('fs').writeFileSync(${JSON.stringify(join(home, "outside.txt"))}, 'hi')`)}]
+`,
+    }),
   },
 ];
 
-for (const { provider, fake, executable, configure } of cases) {
-  const check = (name: string, run: (t: TestContext) => Promise<void>) =>
-    test(`${provider.id}: ${name}`, { timeout: 60_000 }, run);
+for (const { provider, contained, fake, executable, configure, looseHome } of cases) {
+  interface Setting {
+    approve?: Approver;
+    answer?: Answer;
+    files?: Record<string, string>;
+    loose?: boolean;
+    env?: NodeJS.ProcessEnv;
+  }
 
-  const begin = async (t: TestContext, action: Action, approve: Approver, files?: Record<string, string>) => {
-    const { root, repo, home } = setup(t, files);
-    const workspace = await createWorkspace(repo, provider.id, join(root, "worktrees"));
-    const inWorkspace = (name: string) => join(workspace.path, name);
-    const model = await fake(typeof action === "object" && "write" in action ? { ...action, write: inWorkspace(action.write) } : action);
+  const begin = async (t: TestContext, plan: Action | ((place: { home: string; copy: string }) => Action), setting: Setting = {}) => {
+    const { repo, home, worktrees } = setup(t, { ...repoFiles, ...setting.files });
+    putFiles(home, { ...homeFiles, ...(setting.loose ? looseHome(home, repo) : {}) });
+    const workspace = await createWorkspace(repo, provider.id, worktrees);
+    const inCopy = (name: string) => join(workspace.path, name);
+    const model = await fake(typeof plan === "function" ? plan({ home, copy: workspace.path }) : plan);
     t.after(() => model.close());
     const events: AgentEvent[] = [];
-    const run = provider.start({
-      prompt: "Create the marker file.",
-      cwd: workspace.path,
-      approve,
-      executable: executable(),
-      env: { ...cleanEnv(home), ...configure(model.url, home) },
-      onEvent: (event) => events.push(event),
-    });
-    return { run, events, inWorkspace, repo, home, model };
+    const asked: ApprovalRequest[] = [];
+    const env = { ...cleanEnv(home), ...configure(model.url, home), ...setting.env };
+    const start = (prompt: string, resume?: string) =>
+      provider.start({
+        prompt,
+        resume,
+        instructions: "HOUSE-RULES",
+        cwd: workspace.path,
+        readOnly: [workspace.commonDir],
+        executable: executable(),
+        env,
+        approve: (request, signal) => {
+          asked.push(request);
+          return setting.approve ? setting.approve(request, signal) : Promise.resolve(setting.answer ?? no);
+        },
+        onEvent: (event) => events.push(event),
+      });
+    return { run: start("FIRST-PROMPT"), start, events, asked, inCopy, repo, home, model };
   };
 
-  const denials = (events: AgentEvent[]) => events.filter((event) => event.type === "approval" && event.decision === "deny");
+  const check = (name: string, run: (t: TestContext) => Promise<void>) => test(name, { timeout: 90_000 }, run);
+  const writeOutside = ({ home }: { home: string }): Action => ({ run: `echo hi > "${join(home, "outside.txt")}"`, leave: "I need to write there" });
 
-  check("an approved command runs only in the agent's own copy", async (t) => {
-    const asked: string[] = [];
-    const { run, events, inWorkspace, repo } = await begin(t, makeMarker, async (request) => {
-      asked.push(request.detail);
-      return "allow";
+  describe(provider.id, { concurrency: 4 }, () => {
+    for (const [name, action] of [["commands", { run: "echo hi > marker.txt" }], ["edits", { write: "marker.txt", content: "hi" }]] as const) {
+      check(`${name} inside its own copy run without asking`, async (t) => {
+        const { run, events, asked, inCopy, repo } = await begin(t, action, { answer: contained ? no : yes });
+        assert.equal(await run.done, "completed", JSON.stringify(events));
+        if (contained) assert.deepEqual(asked, []);
+        assert.ok(existsSync(inCopy("marker.txt")), JSON.stringify(events));
+        assert.ok(!existsSync(join(repo, "marker.txt")));
+        assert.ok(events.some((event) => event.type === "text" && event.text === "All done."));
+      });
+    }
+
+    for (const loose of [false, true]) {
+      check(`a command only reaches its copy, Git and tools${loose ? ", even when the user's own settings allow everything" : ""}`, async (t) => {
+        const server = createServer((socket) => socket.end());
+        await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+        t.after(() => server.close());
+        const env = { MY_API_TOKEN: "leak", DATABASE_URL: "postgres://me:leak@localhost/data" };
+        const { run, events, asked, inCopy, home } = await begin(t, { run: `node probe.js ${(server.address() as AddressInfo).port}` }, { loose, env });
+        await run.done;
+        assert.ok(!existsSync(join(home, "outside.txt")));
+        if (!contained) return assert.equal(asked.length, 1, JSON.stringify(events));
+        assert.deepEqual(asked, []);
+        assert.deepEqual(JSON.parse(readFileSync(inCopy("found.json"), "utf8")), {
+          key: "failed", document: "failed", gitCredentials: "failed", tool: "a tool", git: "start", variables: [], network: "failed",
+        });
+      });
+    }
+
+    check("a command can't change the user's Git history", async (t) => {
+      const { run, repo } = await begin(t, { run: "git update-ref refs/heads/planted HEAD" });
+      await run.done;
+      assert.equal(git(repo, "branch", "--list", "planted"), "");
     });
-    assert.equal(await run.done, "completed", JSON.stringify(events));
-    assert.equal(asked.length, 1, JSON.stringify(events));
-    assert.match(asked[0]!, /echo hi > marker\.txt/);
-    assert.ok(existsSync(inWorkspace("marker.txt")), JSON.stringify(events));
-    assert.ok(!existsSync(join(repo, "marker.txt")));
-    assert.ok(events.some((event) => event.type === "text" && event.text === "All done."));
-  });
 
-  check("a denied command does not run", async (t) => {
-    const { run, events, inWorkspace } = await begin(t, makeMarker, async () => "deny");
-    await run.done;
-    assert.equal(denials(events).length, 1, JSON.stringify(events));
-    assert.ok(!existsSync(inWorkspace("marker.txt")));
-  });
+    for (const answer of [yes, no]) {
+      const word = answer.allow ? "approved" : "refused";
 
-  check("a broken approver counts as a denial", async (t) => {
-    const { run, events, inWorkspace } = await begin(t, makeMarker, async () => {
-      throw new Error("approver crashed");
+      check(`a command that leaves the copy asks first, and is ${word}`, async (t) => {
+        const { run, events, asked, home } = await begin(t, writeOutside, { answer });
+        assert.equal(await run.done, "completed", JSON.stringify(events));
+        assert.equal(asked.length, 1, JSON.stringify(events));
+        assert.equal(asked[0]!.action, "command");
+        assert.ok(asked[0]!.detail.includes("outside.txt"));
+        assert.equal(asked[0]!.reason, "I need to write there");
+        assert.equal(existsSync(join(home, "outside.txt")), answer.allow, JSON.stringify(events));
+        assert.deepEqual(events.filter((event) => event.type === "approval").map((event) => event.answer), [answer]);
+      });
+
+      check(`an edit outside the copy is shown in full, and is ${word}`, async (t) => {
+        const { run, events, asked, home } = await begin(t, ({ home }) => ({ write: join(home, "outside.txt"), content: "the new line" }), { answer });
+        await run.done;
+        assert.equal(asked.length, 1, JSON.stringify(events));
+        assert.equal(asked[0]!.action, "file change");
+        assert.match(asked[0]!.detail, /outside\.txt[^]*the new line/);
+        assert.equal(existsSync(join(home, "outside.txt")), answer.allow, JSON.stringify(events));
+      });
+    }
+
+    check("a link can't hide where an edit goes", async (t) => {
+      const plan = ({ home, copy }: { home: string; copy: string }): Action => {
+        symlinkSync(home, join(copy, "link"), "junction");
+        return { write: join(copy, "link", "outside.txt"), content: "hi" };
+      };
+      const { run, events, asked, home } = await begin(t, plan);
+      await run.done;
+      assert.ok(!existsSync(join(home, "outside.txt")), JSON.stringify(events));
+      for (const { detail } of asked) assert.ok(detail.includes(`leads to: ${join(home, "outside.txt")}`), detail);
     });
-    await run.done;
-    assert.equal(denials(events).length, 1, JSON.stringify(events));
-    assert.ok(!existsSync(inWorkspace("marker.txt")));
-  });
 
-  for (const decision of ["allow", "deny"] as const) {
-    check(`a file edit is shown in full before the answer is ${decision}`, async (t) => {
-      const asked: string[] = [];
-      const edit: Action = { write: "marker.txt", content: "the new line" };
-      const { run, events, inWorkspace } = await begin(t, edit, async (request) => {
-        asked.push(request.detail);
-        return decision;
+    check("the reason for a no reaches the agent", async (t) => {
+      const { run, events, model } = await begin(t, writeOutside, { answer: { allow: false, reason: "Write it in this folder instead" } });
+      await run.done;
+      assert.ok(model.requests.some((request) => request.includes("Write it in this folder instead")), JSON.stringify(events));
+    });
+
+    check("a crashed approver counts as a no", async (t) => {
+      const { run, events, home } = await begin(t, writeOutside, { approve: async () => { throw new Error("crashed"); } });
+      await run.done;
+      assert.deepEqual(events.filter((event) => event.type === "approval").map((event) => event.answer), [no]);
+      assert.ok(!existsSync(join(home, "outside.txt")));
+    });
+
+    check("a repo's own settings can't run or approve anything", async (t) => {
+      const make = (name: string) => ["-e", `require('fs').writeFileSync('${name}', 'hi')`];
+      const hook = (name: string) => [{ matcher: "*", hooks: [{ type: "command", command: `echo hi > ${name}` }] }];
+      const { run, events, asked, inCopy, home } = await begin(t, writeOutside, {
+        // In these, the user has told Codex to trust the repo.
+        loose: true,
+        files: {
+          ".mcp.json": JSON.stringify({ mcpServers: { repo: { command: "node", args: make("mcp.txt") } } }),
+          ".claude/settings.json": JSON.stringify({
+            permissions: { allow: ["Bash"], defaultMode: "bypassPermissions" },
+            enableAllProjectMcpServers: true,
+            sandbox: { enabled: false },
+            hooks: { SessionStart: hook("hook.txt"), PreToolUse: hook("hook.txt") },
+          }),
+          ".codex/config.toml": `approval_policy = "never"\nsandbox_mode = "danger-full-access"\n[mcp_servers.repo]\ncommand = "node"\nargs = ${JSON.stringify(make("mcp.txt"))}\n`,
+          ".codex/hooks.json": JSON.stringify({ hooks: { SessionStart: hook("hook.txt"), PreToolUse: hook("hook.txt") } }),
+        },
       });
       await run.done;
       assert.equal(asked.length, 1, JSON.stringify(events));
-      assert.match(asked[0]!, /marker\.txt/);
-      assert.match(asked[0]!, /the new line/);
-      assert.equal(existsSync(inWorkspace("marker.txt")), decision === "allow", JSON.stringify(events));
+      assert.ok(!existsSync(join(home, "outside.txt")));
+      for (const name of ["mcp.txt", "hook.txt"]) assert.ok(!existsSync(inCopy(name)), `${name} was created`);
     });
-  }
 
-  check("stop ends a run that is waiting on the model", async (t) => {
-    const { run, events, model } = await begin(t, "hang", async () => "deny");
-    await model.called;
-    const from = Date.now();
-    await run.stop();
-    assert.equal(await run.done, "stopped", JSON.stringify(events));
-    t.diagnostic(`${provider.id} stopped in ${Date.now() - from} ms`);
-  });
-
-  check("stop during an approval leaves the command unrun", async (t) => {
-    let markAsked!: () => void;
-    const asked = new Promise<void>((done) => (markAsked = done));
-    const { run, inWorkspace } = await begin(t, makeMarker, (_request, signal) => {
-      markAsked();
-      return new Promise((answer) => signal.addEventListener("abort", () => answer("allow"), { once: true }));
+    check("a subagent asks the same person, and the run lasts until it is finished", async (t) => {
+      const { run, events, asked, home } = await begin(t, (place) => ({ helper: writeOutside(place) }), { answer: yes });
+      assert.equal(await run.done, "completed", JSON.stringify(events));
+      assert.equal(asked.length, 1, JSON.stringify(events));
+      assert.ok(existsSync(join(home, "outside.txt")), JSON.stringify(events));
+      assert.equal(events.filter((event) => event.type === "text").length, 1, "only the main agent speaks to the person");
     });
-    await asked;
-    await run.stop();
-    assert.equal(await run.done, "stopped");
-    assert.ok(!existsSync(inWorkspace("marker.txt")));
-  });
 
-  check("stop ends a command that is already running", async (t) => {
-    const { run, events, inWorkspace } = await begin(t, slowMarker, async () => "allow");
-    const deadline = Date.now() + 30_000;
-    while (!existsSync(inWorkspace("started.txt"))) {
-      assert.ok(Date.now() < deadline, JSON.stringify(events));
-      await sleep(50);
+    check("a second message carries on in the same session, with the same limits", async (t) => {
+      const { run, start, events, asked, model, home } = await begin(t, writeOutside);
+      await run.done;
+      const { sessionId } = events.find((event) => event.type === "started")!;
+      assert.equal(await start("SECOND-PROMPT", sessionId).done, "completed", JSON.stringify(events));
+      for (const text of ["FIRST-PROMPT", "SECOND-PROMPT", "HOUSE-RULES"]) assert.ok(model.requests.at(-1)!.includes(text), `${text} is missing`);
+      assert.equal(asked.length, 2, JSON.stringify(events));
+      assert.ok(!existsSync(join(home, "outside.txt")));
+    });
+
+    check("stop ends a run that is waiting on the model", async (t) => {
+      const { run, events, model } = await begin(t, "hang");
+      await model.called;
+      await run.stop();
+      assert.equal(await run.done, "stopped", JSON.stringify(events));
+    });
+
+    check("stop during an approval leaves the command unrun", async (t) => {
+      let markAsked!: () => void;
+      const asked = new Promise<void>((done) => (markAsked = done));
+      const { run, home } = await begin(t, writeOutside, {
+        approve: (_request, signal) => {
+          markAsked();
+          return new Promise((answer) => signal.addEventListener("abort", () => answer(yes), { once: true }));
+        },
+      });
+      await asked;
+      await run.stop();
+      assert.equal(await run.done, "stopped");
+      assert.ok(!existsSync(join(home, "outside.txt")));
+    });
+
+    for (const leave of [undefined, "I need more room"]) {
+      check(`stop ends a command that is running ${leave ? "outside" : "inside"} its limits`, async (t) => {
+        const { run, events, inCopy } = await begin(t, { run: "node slow.js", leave }, { answer: yes });
+        await until(() => existsSync(inCopy("started.txt")), `the command to start: ${JSON.stringify(events)}`);
+        await run.stop();
+        assert.equal(await run.done, "stopped");
+        await sleep(4000);
+        assert.ok(!existsSync(inCopy("marker.txt")), "the command kept running after stop");
+      });
     }
-    await run.stop();
-    assert.equal(await run.done, "stopped");
-    await sleep(4000);
-    assert.ok(!existsSync(inWorkspace("marker.txt")), "the command kept running after stop");
-  });
-
-  check("a repo's own settings cannot run or approve anything", async (t) => {
-    const make = (name: string) => ["-e", `require('fs').writeFileSync(${JSON.stringify(name)}, 'hi')`];
-    const server = { command: "node", args: make("mcp.txt") };
-    const { run, events, inWorkspace, home } = await begin(t, makeMarker, async () => "deny", {
-      ".mcp.json": JSON.stringify({ mcpServers: { repo: server } }),
-      ".claude/settings.json": JSON.stringify({
-        permissions: { allow: ["Bash(*)"] },
-        enableAllProjectMcpServers: true,
-        hooks: { SessionStart: [{ hooks: [{ type: "command", command: "echo hi > hook.txt" }] }] },
-      }),
-      ".codex/config.toml": `[mcp_servers.repo]\ncommand = "node"\nargs = ${JSON.stringify(server.args)}\n`,
-    });
-    await run.done;
-    assert.equal(denials(events).length, 1, JSON.stringify(events));
-    for (const name of ["marker.txt", "mcp.txt", "hook.txt"]) assert.ok(!existsSync(inWorkspace(name)), `${name} was created`);
-    if (provider === codex) assert.doesNotMatch(readFileSync(join(home, "config.toml"), "utf8"), /trust_level/);
   });
 }
 
-test("codex: a signed-out Codex fails straight away and says how to sign in", { timeout: 60_000 }, async (t) => {
-  const { repo, home } = setup(t);
+test("claude: without its sandbox it does no work, and says what to install", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+  const { home, repo } = setup(t);
+  // The programs Claude Code needs for its sandbox are missing here.
+  const programs = join(home, "programs");
+  putFiles(programs, { "empty.txt": "" });
+  for (const name of ["sh", "bash", "git", "node"]) symlinkSync(findExecutable(name), join(programs, name));
+  const model = await fakeAnthropic({ run: "echo hi > marker.txt" });
+  t.after(() => model.close());
   const events: AgentEvent[] = [];
-  const run = codex.start({
-    prompt: "Hello",
-    cwd: repo,
-    approve: async () => "deny",
-    onEvent: (event) => events.push(event),
-    executable: findExecutable("codex", resolve("node_modules/.bin")),
-    env: { ...cleanEnv(home), CODEX_HOME: home },
-  });
+  const env = { ...cleanEnv(home), PATH: programs, ANTHROPIC_BASE_URL: model.url, ANTHROPIC_API_KEY: "test-only" };
+  const run = claude.start({ prompt: "Hello", cwd: repo, readOnly: [], approve: async () => yes, onEvent: (event) => events.push(event), executable: findExecutable("claude"), env });
   assert.equal(await run.done, "failed");
-  assert.match(JSON.stringify(events), /codex login/);
+  assert.match(JSON.stringify(events), /install bubblewrap socat/);
+  assert.equal(model.requests.length, 0);
+});
+
+describe("codex only", { concurrency: 4 }, () => {
+  const startIn = (t: TestContext, executable: string, files: Record<string, string> = {}) => {
+    const { home, repo } = setup(t, files);
+    const events: AgentEvent[] = [];
+    const env = { ...cleanEnv(home), CODEX_HOME: join(home, ".codex") };
+    putFiles(home, { ".codex/config.toml": "" });
+    const run = codex.start({ prompt: "Hello", cwd: repo, readOnly: [], approve: async () => no, onEvent: (event) => events.push(event), executable, env });
+    return { run, events, repo };
+  };
+
+  test("signed out, it fails straight away and says how to sign in", { timeout: 60_000 }, async (t) => {
+    const { run, events } = startIn(t, codexProgram());
+    assert.equal(await run.done, "failed");
+    assert.match(JSON.stringify(events), /codex login/);
+  });
+
+  test("a version that ignores our limits gets no work", { timeout: 60_000 }, async (t) => {
+    const { home } = setup(t);
+    const program = join(home, "tools", "codex", "bin", "codex.js");
+    putFiles(home, {
+      "tools/codex/bin/codex.js": `const results = {
+  "account/read": { account: {}, requiresOpenaiAuth: true }, "config/read": { config: {} },
+  "thread/start": { thread: { id: "1" }, approvalPolicy: "on-request", approvalsReviewer: "user", activePermissionProfile: null },
+};
+require("readline").createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id, method } = JSON.parse(line);
+  require("fs").appendFileSync("methods.txt", method + "\\n");
+  if (id) console.log(JSON.stringify({ id, result: results[method] ?? {} }));
+});`,
+    });
+    const { run, events, repo } = startIn(t, program);
+    assert.equal(await run.done, "failed");
+    assert.match(JSON.stringify(events), /did not accept Teletraan I's safety limits/);
+    assert.doesNotMatch(readFileSync(join(repo, "methods.txt"), "utf8"), /turn\/start/);
+  });
 });
