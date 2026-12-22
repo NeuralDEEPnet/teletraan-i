@@ -1,4 +1,4 @@
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { execFile, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { join } from "node:path";
 
 const launched = new Set<ChildProcess>();
@@ -22,6 +22,12 @@ export function launch(program: string, args: string[], cwd: string, env: NodeJS
   child.once("exit", () => launched.delete(child));
   return child;
 }
+
+/** Runs a short command and returns what it printed, also when it fails. */
+export const outputOf = ([program, ...args]: string[], env: NodeJS.ProcessEnv): Promise<{ ok: boolean; text: string }> =>
+  new Promise((resolve) => {
+    execFile(program!, args, { env, timeout: 20_000, windowsHide: true }, (error, stdout, stderr) => resolve({ ok: !error, text: (stdout || stderr).trim() }));
+  });
 
 const running = (child: ChildProcess) => child.pid !== undefined && child.exitCode === null && child.signalCode === null;
 

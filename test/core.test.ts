@@ -20,7 +20,7 @@ describe("control room", { concurrency: 4, timeout: 60_000 }, () => {
     const { repo, worktrees, home } = setup(t, { "shared.txt": "start\n" });
     const { provider, runs } = puppet();
     const log: Entry[] = [];
-    const room = new ControlRoom({ providers: { puppet: provider }, record: (entry) => log.push(entry), attended: true, worktrees, ...options });
+    const room = new ControlRoom({ providers: [provider], record: (entry) => log.push(entry), attended: true, worktrees, ...options });
     const launch = (task: string) => room.launch(task, { provider: "puppet", repo });
     // Copies are made at the same time, so agents can start in any order.
     const running = async (task: string) => {
@@ -158,7 +158,7 @@ describe("control room", { concurrency: 4, timeout: 60_000 }, () => {
     };
     const using = (provider: Provider, executable: string): Provider => ({ ...provider, start: (options) => provider.start({ ...options, env, executable }) });
     const room = new ControlRoom({
-      providers: { claude: using(claude, findExecutable("claude")), codex: using(codex, findExecutable("codex", resolve("node_modules/.bin"))) },
+      providers: [using(claude, findExecutable("claude")), using(codex, findExecutable("codex", resolve("node_modules/.bin")))],
       record() {}, attended: true, worktrees,
     });
     for (const provider of ["claude", "codex"]) room.launch("Write the file", { provider, repo });

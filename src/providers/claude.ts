@@ -1,9 +1,9 @@
 import type { ChildProcess } from "node:child_process";
 import { query } from "@anthropic-ai/claude-agent-sdk";
-import { endTree, killTree, launch } from "../process.ts";
+import { endTree, killTree, launch, outputOf } from "../process.ts";
 import { homeOf, secretNames, toolFolders, withoutSecrets } from "../reach.ts";
-import { ask, type AgentRun, type Outcome, type Provider, type RunOptions } from "../types.ts";
-import { findExecutable } from "../which.ts";
+import { ask, type AgentRun, type Outcome, type Provider, type Readiness, type RunOptions } from "../types.ts";
+import { commandFor, findExecutable } from "../which.ts";
 
 // Only these, so that an update to Claude Code can't quietly add a tool that reaches outside.
 const tools = [
@@ -22,11 +22,28 @@ function describe({ command, description, dangerouslyDisableSandbox, ...rest }: 
   return [...(typeof command === "string" ? [command] : []), ...options].join("\n");
 }
 
+const ownEnv = (env = process.env) => withoutSecrets(env, /^(ANTHROPIC|CLAUDE)_/);
+
 /** Drives the user's own, unmodified Claude Code. Sign-in stays inside Claude Code. */
 export const claude: Provider = {
   id: "claude",
+  website: "https://code.claude.com/docs/en/setup",
+  signIn: ["auth", "login"],
+
+  async check(from): Promise<Readiness> {
+    const env = ownEnv(from);
+    try {
+      const { text } = await outputOf([...commandFor("claude", env.PATH), "auth", "status", "--json"], env);
+      const { loggedIn, subscriptionType, authMethod } = JSON.parse(text);
+      if (!loggedIn) return { state: "signed out" };
+      return { state: "ready", detail: subscriptionType ? `${subscriptionType} plan` : authMethod };
+    } catch (error) {
+      return { state: "not installed", detail: (error as Error).message };
+    }
+  },
+
   start(options: RunOptions): AgentRun {
-    const env = withoutSecrets(options.env ?? process.env, /^(ANTHROPIC|CLAUDE)_/);
+    const env = ownEnv(options.env);
     const abort = new AbortController();
     let child: ChildProcess | undefined;
     let stopping = false;
@@ -125,6 +142,7 @@ export const claude: Provider = {
             const ok = item.subtype === "success" && !item.is_error;
             outcome = ok ? "completed" : "failed";
             if (!ok) message = item.subtype === "success" ? item.result : item.errors.join("\n").replace(/ Set sandbox\.failIfUnavailable=false.*/, "");
+            if (message?.startsWith("Not logged in")) message = "Claude Code is not signed in.";
             break;
           }
         }

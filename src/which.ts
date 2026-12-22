@@ -16,6 +16,12 @@ export function findExecutable(name: string, path = process.env.PATH ?? ""): str
   throw new Error(`${name} is not installed or not on PATH`);
 }
 
+/** The program and first arguments that start an installed tool. */
+export function commandFor(name: string, path?: string): [program: string, ...args: string[]] {
+  const file = isAbsolute(name) ? name : findExecutable(name, path);
+  return file.endsWith(".js") ? [process.execPath, file] : [file];
+}
+
 function isProgram(file: string): boolean {
   try {
     accessSync(file, constants.X_OK);

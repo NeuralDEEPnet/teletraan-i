@@ -3,7 +3,9 @@ import type { Agent, ControlRoom, Entry, Pending } from "./core.ts";
 import { readLog } from "./log.ts";
 import { changesTo, changeSummary, keepChanges } from "./workspace.ts";
 
-export const help = `launch <task> [--tool claude|codex] [--repo path] [--model name]
+export const help = `tools                    which tools are installed and signed in
+login <tool>             sign in to a tool, in its own program
+launch <task> [--tool claude|codex] [--repo path] [--model name]
                          start an agent on a task, in its own copy of the repo
 status                   every agent, and what needs you
 show <name>              one agent, what it asks, and what it did last
@@ -47,6 +49,16 @@ function describeRequest(name: string, { number, request, risks }: Pick<Pending,
 /** A request that is open now, and how to answer it. */
 export const needsYou = (pending: Pick<Pending, "number" | "request" | "risks">, name: string) =>
   `${describeRequest(name, pending)}\n  approve ${pending.number}   or   refuse ${pending.number} <why>`;
+
+/** One tool, and what to do when it can't be used yet. */
+export function describeTool({ provider: { id, website }, readiness: { state, detail } }: Awaited<ReturnType<ControlRoom["tools"]>>[number]): string {
+  const about = {
+    "ready": `ready${detail ? ` (${clean(detail)})` : ""}`,
+    "signed out": `not signed in. To sign in, type: login ${id}`,
+    "not installed": `not installed. Get it from ${website}`,
+  };
+  return `${id.padEnd(8)}${about[state]}`;
+}
 
 const outcomes = { completed: "is finished", stopped: "was stopped", failed: "is stuck" };
 
@@ -117,12 +129,16 @@ export function createConsole(room: ControlRoom, { repo, logFile }: ConsoleOptio
 
   const commands: Record<string, (words: string[]) => string | Promise<string>> = {
     help: () => help,
+    tools: async () => (await room.tools()).map(describeTool).join("\n"),
+    login: () => "Signing in needs a terminal of its own. Open teletraan first, then type: login <tool>",
 
-    launch(words) {
-      const options = { tool: { type: "string", default: "claude" }, repo: { type: "string", default: repo }, model: { type: "string" } } as const;
+    async launch(words) {
+      const options = { tool: { type: "string" }, repo: { type: "string", default: repo }, model: { type: "string" } } as const;
       const { values, positionals } = parseArgs({ args: words, options, allowPositionals: true });
       if (positionals.length === 0) return 'Say what it should do: launch "Fix the login page"';
-      const agent = room.launch(positionals.join(" "), { provider: values.tool, repo: values.repo, model: values.model });
+      const provider = values.tool ?? (await room.tools()).find(({ readiness }) => readiness.state === "ready")?.provider.id;
+      if (!provider) return `No tool is ready yet.\n${await commands.tools!([])}`;
+      const agent = room.launch(positionals.join(" "), { provider, repo: values.repo, model: values.model });
       return agent.state === "waiting" ? `${agent.name} starts when another agent is finished.` : "";
     },
 

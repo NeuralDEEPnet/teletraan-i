@@ -1,10 +1,10 @@
 import { realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { endTree, launch } from "../process.ts";
+import { endTree, launch, outputOf } from "../process.ts";
 import { homeOf, isInside, secretNames, showPath, toolFolders, withoutSecrets } from "../reach.ts";
-import { ask, type AgentRun, type ApprovalRequest, type Outcome, type Provider, type RunOptions } from "../types.ts";
-import { findExecutable } from "../which.ts";
+import { ask, type AgentRun, type ApprovalRequest, type Outcome, type Provider, type Readiness, type RunOptions } from "../types.ts";
+import { commandFor, findExecutable } from "../which.ts";
 
 type Message = { id?: number | string; method?: string; params?: any; result?: any; error?: { code?: number; message: string } };
 
@@ -70,11 +70,26 @@ function describe(params: any, fileChanges: Map<string, string>): string | undef
   return [detail, ...extras.filter(Boolean)].join("\n");
 }
 
+const ownEnv = (env = process.env) => withoutSecrets(env, /^(OPENAI|CODEX)_/);
+
 /** Drives the user's own Codex through `codex app-server`. Sign-in stays inside Codex. */
 export const codex: Provider = {
   id: "codex",
+  website: "https://learn.chatgpt.com/docs",
+  signIn: ["login"],
+
+  async check(from): Promise<Readiness> {
+    const env = ownEnv(from);
+    try {
+      const { ok, text } = await outputOf([...commandFor("codex", env.PATH), "login", "status"], env);
+      return ok ? { state: "ready", detail: text.replace(/^Logged in using /i, "") } : { state: "signed out" };
+    } catch (error) {
+      return { state: "not installed", detail: (error as Error).message };
+    }
+  },
+
   start(options: RunOptions): AgentRun {
-    const env = withoutSecrets(options.env ?? process.env, /^(OPENAI|CODEX)_/);
+    const env = ownEnv(options.env);
     const abort = new AbortController();
     const fileChanges = new Map<string, string>();
     const pending = new Map<number, { resolve: (value: any) => void; reject: (error: Error) => void }>();
@@ -88,8 +103,8 @@ export const codex: Provider = {
     const done = new Promise<Outcome>((resolve) => (settle = resolve));
 
     const executable = options.executable ?? findExecutable("codex", env.PATH);
-    const [program, ...args] = executable.endsWith(".js") ? [process.execPath, executable] : [executable];
-    const child = launch(program!, [...args, "app-server"], options.cwd, env);
+    const [program, ...args] = commandFor(executable);
+    const child = launch(program, [...args, "app-server"], options.cwd, env);
 
     const send = (message: Message) => {
       if (child.stdin.writable) child.stdin.write(JSON.stringify(message) + "\n");
@@ -188,7 +203,7 @@ export const codex: Provider = {
       });
       send({ method: "initialized" });
       const { account, requiresOpenaiAuth } = await call("account/read", { refreshToken: false });
-      if (requiresOpenaiAuth && !account) return finish("failed", "Codex is not signed in. Run `codex login`, then try again.");
+      if (requiresOpenaiAuth && !account) return finish("failed", "Codex is not signed in.");
       // Without a folder, this leaves out the repo's own settings, which we don't load either.
       const { config } = await call("config/read", { includeLayers: false });
       const started = await call(options.resume ? "thread/resume" : "thread/start", {

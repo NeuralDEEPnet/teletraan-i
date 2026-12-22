@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { risks, type Risk } from "./risk.ts";
-import type { AgentEvent, AgentRun, Answer, ApprovalRequest, Outcome, Provider } from "./types.ts";
+import type { AgentEvent, AgentRun, Answer, ApprovalRequest, Outcome, Provider, Readiness } from "./types.ts";
 import { changedFiles, createWorkspace, type Workspace } from "./workspace.ts";
 
 const names = [
@@ -49,7 +49,7 @@ export type RoomEvent =
 export type Entry = RoomEvent & { at: string; agent: string; name: string; provider: string };
 
 export interface RoomOptions {
-  providers: Record<string, Provider>;
+  providers: Provider[];
   /** Receives everything that happens, in order. */
   record: (entry: Entry) => void;
   /** Whether a person is there to answer. If not, every request is refused. */
@@ -88,9 +88,14 @@ export class ControlRoom {
     return [...this.#pending.values()];
   }
 
+  /** Which tools are installed and signed in. Looks again each time, because the person can sign in at any moment. */
+  tools(): Promise<{ provider: Provider; readiness: Readiness }[]> {
+    return Promise.all(this.#options.providers.map(async (provider) => ({ provider, readiness: await provider.check() })));
+  }
+
   /** Starts an agent on a task, or lines it up when enough are working already. */
   launch(task: string, { provider, repo, model }: { provider: string; repo: string; model?: string }): Agent {
-    if (!Object.hasOwn(this.#options.providers, provider)) throw new Error(`There is no tool called ${provider}`);
+    this.#provider(provider);
     const count = this.#jobs.length;
     const name = names[count % names.length]! + (count < names.length ? "" : Math.floor(count / names.length) + 1);
     const id = `${name.toLowerCase()}-${randomBytes(4).toString("hex")}`;
@@ -149,6 +154,12 @@ export class ControlRoom {
     return [...byFile.values()].filter(({ names }) => names.length > 1);
   }
 
+  #provider(id: string): Provider {
+    const provider = this.#options.providers.find((provider) => provider.id === id);
+    if (!provider) throw new Error(`There is no tool called ${id}`);
+    return provider;
+  }
+
   #job(agent: Agent): Job {
     return this.#jobs.find((job) => job.agent === agent)!;
   }
@@ -180,7 +191,7 @@ export class ControlRoom {
       const { path, branch, commonDir } = agent.workspace;
       this.#record(job, { type: "working", path, branch });
       if (job.stopping) return this.#record(job, { type: "finished", outcome: "stopped" });
-      job.run = this.#options.providers[agent.provider]!.start({
+      job.run = this.#provider(agent.provider).start({
         prompt: [...(agent.sessionId ? [] : [agent.task]), ...job.inbox.splice(0)].join("\n\n"),
         resume: agent.sessionId,
         instructions,

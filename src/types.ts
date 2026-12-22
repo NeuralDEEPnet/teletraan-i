@@ -49,8 +49,20 @@ export interface AgentRun {
   stop(): Promise<void>;
 }
 
+/** Whether a provider's own program can be used right now. */
+export interface Readiness {
+  state: "ready" | "signed out" | "not installed";
+  /** What kind of account it uses, or what went wrong. */
+  detail?: string;
+}
+
 export interface Provider {
   id: string;
+  /** Where the person gets the provider's own program. */
+  website: string;
+  /** What to pass to that program to sign in. The sign-in itself never passes through Teletraan I. */
+  signIn: string[];
+  check(env?: NodeJS.ProcessEnv): Promise<Readiness>;
   start(options: RunOptions): AgentRun;
 }
 

@@ -23,24 +23,14 @@ jobs:
       - run: npm ci
       - run: npm install --global @anthropic-ai/claude-code@2.1.354
       - run: npm run typecheck
-      - name: Install what the sandboxes need on Linux
+      - name: Set up the sandbox on Linux, as the README says
         if: runner.os == 'Linux'
-        # The profile is the one from https://code.claude.com/docs/en/sandbox-troubleshooting
         run: |
           sudo apt-get update
           sudo apt-get install --yes bubblewrap socat
-          lsb_release -d; ls /etc/apparmor.d | grep -i bwrap; sudo aa-status | grep -i bwrap; sysctl kernel.apparmor_restrict_unprivileged_userns
-          sudo tee /etc/apparmor.d/bwrap > /dev/null <<'EOF'
-          abi <abi/4.0>,
-          include <tunables/global>
-
-          profile bwrap /usr/bin/bwrap flags=(unconfined) {
-            userns,
-            include if exists <local/bwrap>
-          }
-          EOF
-          sudo systemctl reload apparmor
-          sudo aa-status | grep -i bwrap
-          bwrap --ro-bind / / --unshare-user unshare --user --map-root-user echo nested namespaces work || true
+          sudo ln -sf /etc/apparmor.d/bwrap-userns-restrict /etc/apparmor.d/disable/
+          sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict
+          printf 'abi <abi/4.0>,\nprofile bwrap /usr/bin/bwrap flags=(unconfined) { userns, }\n' | sudo tee /etc/apparmor.d/bwrap
+          sudo apparmor_parser -r /etc/apparmor.d/bwrap
       - run: npm test
         timeout-minutes: 4

@@ -20,7 +20,7 @@ describe("console", { concurrency: 4, timeout: 60_000 }, () => {
       write(entry);
       screen.push(asText(entry));
     };
-    const room = new ControlRoom({ providers: { claude: provider }, record, attended: true, worktrees });
+    const room = new ControlRoom({ providers: [provider], record, attended: true, worktrees });
     const run = createConsole(room, { repo, logFile });
     return { type: (line: string) => run(splitWords(line)), runs, repo, screen, logFile };
   };
@@ -29,7 +29,7 @@ describe("console", { concurrency: 4, timeout: 60_000 }, () => {
     const { type, runs, repo, screen, logFile } = open(t);
     await type('launch "Fix the page"');
     await until(() => runs.length === 1);
-    assert.match(await type("status"), /Heron +working +claude +Fix the page/);
+    assert.match(await type("status"), /Heron +working +puppet +Fix the page/);
 
     runs[0]!.options.onEvent({ type: "tool", tool: "command", detail: "npm test" });
     assert.equal(screen.at(-1), "Heron | [command] npm test");
