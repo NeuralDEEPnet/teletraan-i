@@ -52,7 +52,8 @@ TypeScript on Node, because the official ways to run both tools work well from i
 - **The page can't reach the system.** It runs in Chromium's sandbox, loads only files from its own folder, and talks to the rest of the app through one short list of calls. It can't open a page on the web, and it draws text from agents as plain text or simple formatting, never as HTML.
 - **An approval needs a look and a press.** The end of the request must have been on screen, and presses right after it appears don't count. What can't be undone takes a second press.
 - **Agents can't press its keys.** Their sandbox can't reach the screen on Linux. On macOS that has not been tested yet.
-- **It contacts nobody by itself.** Chromium's own background traffic is turned off.
+- **It contacts nobody by itself.** Chromium's own background traffic is turned off. How much is left of a plan comes from the provider's own program.
+- **The voice only says our own sentences**, never what an agent wrote, and only uses voices that are on the computer.
 
 ## How the coordinator works
 

@@ -1,4 +1,5 @@
 import type { Agent, ControlRoom, Entry } from "./core.ts";
+import { timeOf } from "./plan.ts";
 import { keepChanges } from "./workspace.ts";
 
 export interface AutopilotOptions {
@@ -9,10 +10,6 @@ export interface AutopilotOptions {
   /** Called when it plans something, and when it no longer does. */
   onChange?: () => void;
 }
-
-/** The time, with the day when that is not today. */
-const timeOf = (at: number) =>
-  new Date(at).toLocaleString([], { hour: "2-digit", minute: "2-digit", ...(new Date(at).toDateString() === new Date().toDateString() ? {} : { weekday: "short" }) });
 
 /**
  * Goes on for the person: with the coordinator's first idea when it is finished, and with another tool when a plan

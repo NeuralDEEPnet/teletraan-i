@@ -173,6 +173,7 @@ for (const { provider, fake, executable, configure, looseHome } of cases) {
       const { state, detail } = await provider.check({ ...env, ...ready, ANTHROPIC_API_KEY: "test-only" });
       assert.equal(state, "ready");
       assert.match(detail!, /api.?key/i);
+      assert.deepEqual(await provider.limits!({ ...env, ...ready, ANTHROPIC_API_KEY: "test-only" }), [], "an API key has no plan");
     });
 
     const harmless: [name: string, action: Action][] = [

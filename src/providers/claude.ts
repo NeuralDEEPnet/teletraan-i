@@ -2,7 +2,7 @@ import type { ChildProcess } from "node:child_process";
 import { createSdkMcpServer, query, resolveSettings, tool, USAGE_LIMIT_ERROR_PREFIXES } from "@anthropic-ai/claude-agent-sdk";
 import { endTree, killTree, launch, outputOf } from "../process.ts";
 import { homeOf, pathOf, secretNames, toolFolders, agentEnv } from "../reach.ts";
-import { ask, type AgentRun, type HostTool, type Outcome, type Provider, type Readiness, type RunOptions, type UsedUp } from "../types.ts";
+import { ask, type AgentRun, type HostTool, type Limit, type Outcome, type Provider, type Readiness, type RunOptions, type UsedUp } from "../types.ts";
 import { commandFor, findExecutable } from "../which.ts";
 
 // Only these, so that an update to Claude Code can't quietly add a tool that reaches outside.
@@ -64,6 +64,37 @@ export const claude: Provider = {
       return { state: "ready", detail: subscriptionType ? `${subscriptionType} plan` : authMethod?.replace("api_key", "API key") };
     } catch (error) {
       return { state: "not installed", detail: (error as Error).message };
+    }
+  },
+
+  async limits(from): Promise<Limit[]> {
+    const env = ownEnv(from);
+    const abort = new AbortController();
+    const deadline = setTimeout(() => abort.abort(), 15_000);
+    let end!: () => void;
+    const ended = new Promise<void>((resolve) => (end = resolve));
+    // Nobody says anything in this session, so it never reaches a model.
+    async function* silence(): AsyncGenerator<never> {
+      await ended;
+    }
+    const session = query({
+      prompt: silence(),
+      options: {
+        cwd: homeOf(env), env, abortController: abort, pathToClaudeCodeExecutable: findExecutable("claude", pathOf(env)),
+        tools: [], settingSources: [], strictMcpConfig: true, persistSession: false, settingsDelivery: "initialize", settings: { disableClaudeAiConnectors: true },
+      },
+    });
+    try {
+      const { rate_limits: limits } = await session.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true });
+      return ([[300, limits?.five_hour], [10_080, limits?.seven_day]] as const).flatMap(([minutes, limit]) =>
+        typeof limit?.utilization === "number" ? { minutes, used: limit.utilization / 100, until: limit.resets_at ?? undefined } : []);
+    } catch {
+      // An older or newer Claude Code may not know this. Then there is just nothing to show.
+      return [];
+    } finally {
+      clearTimeout(deadline);
+      end();
+      session.close();
     }
   },
 

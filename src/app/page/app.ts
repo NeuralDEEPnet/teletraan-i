@@ -8,6 +8,7 @@ import { approve, panel, refuse, shownRequests } from "./panel.ts";
 import { drawPulses, firstLine, icon, iconFor, kick, lookOf, mark, styleOf, wordFor } from "./parts.ts";
 import { agents, begin, call, change, coordinator, isAnyReady, needy, plural, run, selected, toolName, ui, view } from "./state.ts";
 import { toolList } from "./tools.ts";
+import { tell, toggleVoice } from "./voice.ts";
 
 // The console: the hood on top, the agents, the main display and the panel in the middle, and the desk with the keys below.
 
@@ -24,6 +25,7 @@ const hood = () =>
       view.tools.filter(({ state }) => state !== "not installed").map(({ id, name, state }) =>
         h("span", { key: id, class: state.replaceAll(" ", "-") }, icon(state === "ready" ? "finished" : state === "looking" ? "working" : "needs you"), name)),
       view.tools.every(({ state }) => state === "not installed") && h("span", null, "No tools found")),
+    h("button", { class: "cap", "aria-pressed": view.speaks, title: "Says out loud when an agent needs you", onClick: () => void toggleVoice() }, "Voice"),
     h("button", { class: "cap", onClick: () => change({ dialog: "help" }) }, "Help"));
 
 async function openProject(path?: string): Promise<void> {
@@ -237,13 +239,13 @@ const launchForm = () =>
 const keySheet = [
   ["N", "Show the next agent that needs you"], ["A, R", "Approve or refuse. What can’t be undone takes a second press."], ["S", "Stop the open agent. Its files stay."], ["Shift S", "Stop every agent at once"],
   ["1 to 9", "Do one of the next steps on the list"], ["P", "Autopilot: Teletraan goes on with its own best idea, for 5 steps"],
-  ["T", "Write to the open agent"], ["H", "Back to Teletraan"], ["J, K", "Next or previous agent"], ["V", "Activity, changes or limits of the open agent"], ["L, G, C", "Launch, log, command line"], ["Esc", "Leave a text box, or close what is open"],
+  ["T", "Write to the open agent"], ["H", "Back to Teletraan"], ["J, K", "Next or previous agent"], ["V", "Activity, changes or limits of the open agent"], ["L, G, C", "Launch, log, command line"], ["M", "Turn the voice on or off. It says when an agent needs you."], ["Esc", "Leave a text box, or close what is open"],
 ] as const;
 const help = () => [
   h("h2", null, "Keys"),
   h("dl", null, keySheet.map(([keys, about]) => h("div", null, h("dt", null, keys), h("dd", null, about)))),
   h("h3", null, "The main display"),
-  h("p", null, "Teletraan I is in the middle. The closer an agent is to it, the more it needs you. Each part of the circle is one of your tools, and the rim shows whether that tool is ready. A dashed line is an agent that works for Teletraan. A dotted red line means that two agents changed the same file."),
+  h("p", null, "Teletraan I is in the middle. The closer an agent is to it, the more it needs you. Each part of the circle is one of your tools, and its rim shows how much is left of your plan with it, if the tool says. A dashed line is an agent that works for Teletraan. A dotted red line means that two agents changed the same file."),
   h("div", { class: "actions" }, h("button", { class: "go", onClick: shut }, "Close")),
 ];
 
@@ -278,11 +280,16 @@ const everything = () => [
   ui.dialog && dialog(),
 ];
 
+/** Whether the console is still powering up. That happens once per window. */
+let isWaking = true;
+let wakesUntil: number | undefined;
+
 function draw(): void {
+  if (view.desk) wakesUntil ??= window.setTimeout(() => change(void (isWaking = false)), 2200);
   // Lists that stand at their end stay there when something is added.
   const lists = () => [...document.querySelectorAll<HTMLElement>("[data-follow=true]")];
   const left = new Set(lists().filter(({ scrollHeight, scrollTop, clientHeight }) => scrollHeight - scrollTop - clientHeight > 40));
-  render(h("div", { class: "console" }, everything()), document.body);
+  render(h("div", { class: `console ${isWaking ? "waking" : ""}` }, everything()), document.body);
   for (const list of lists()) if (!left.has(list)) list.scrollTop = list.scrollHeight;
 }
 
@@ -296,7 +303,7 @@ const step = (by: number) => {
 const keys: Record<string, () => void> = {
   a: () => answer(approve), r: () => answer(refuse), s: stop, S: stopAll, n: showNext, j: () => step(1), k: () => step(-1),
   l: () => change({ dialog: "launch" }), g: () => toggle("log"), c: () => toggle("command"), h: () => change({ selected: undefined, tab: "activity" }),
-  t: () => document.querySelector<HTMLElement>("#message")?.focus(), "?": () => change({ dialog: "help" }), p: toggleAutopilot,
+  t: () => document.querySelector<HTMLElement>("#message")?.focus(), "?": () => change({ dialog: "help" }), p: toggleAutopilot, m: () => void toggleVoice(),
   v: () => change({ tab: ({ activity: "changes", changes: "limits", limits: "activity" } as const)[ui.tab] }),
 };
 
@@ -317,6 +324,7 @@ document.addEventListener("keydown", (event) => {
 /** Shows on the display what just happened. */
 function onEntry(entry: Entry): void {
   kick(entry.agent);
+  tell(entry);
   if (entry.type === "launched") requestAnimationFrame(() => spark(entry.agent, true));
   if (entry.type === "told") {
     const from = agents().find(({ name }) => name === entry.by);

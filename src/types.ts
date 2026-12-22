@@ -73,6 +73,16 @@ export interface Readiness {
   detail?: string;
 }
 
+/** One of the limits of the person's plan with a tool. */
+export interface Limit {
+  /** How long it counts before it starts again. */
+  minutes: number;
+  /** How much of it is used, from 0 to 1. */
+  used: number;
+  /** When it starts again, as an ISO time. */
+  until?: string;
+}
+
 export interface Provider {
   id: string;
   /** What people call it. */
@@ -82,6 +92,8 @@ export interface Provider {
   /** What to pass to that program to sign in. The sign-in itself never passes through Teletraan I. */
   signIn: string[];
   check(env?: NodeJS.ProcessEnv): Promise<Readiness>;
+  /** Asks the provider's program how much of the person's plan is used. That costs nothing. Empty when there is no plan with limits, or when it doesn't say. */
+  limits?(env?: NodeJS.ProcessEnv): Promise<Limit[]>;
   start(options: RunOptions): AgentRun;
 }
 

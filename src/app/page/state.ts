@@ -12,7 +12,7 @@ declare global {
 }
 
 /** The app as it is now. */
-export let view: View = { tools: [], recent: [] };
+export let view: View = { tools: [], recent: [], speaks: false };
 
 /** What every agent did, oldest first. */
 export const trails = new Map<string, Entry[]>();

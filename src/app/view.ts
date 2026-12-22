@@ -1,5 +1,6 @@
 import type { Agent, Entry, Pending, Standing } from "../core.ts";
 import type { Step } from "../next.ts";
+import type { Left } from "../plan.ts";
 import type { ApprovalRequest, Readiness } from "../types.ts";
 
 // What crosses over between the app and the page in its window. All of it is plain data, and what an agent wrote is cleaned first.
@@ -17,6 +18,8 @@ export interface ToolView {
   state: Readiness["state"] | "looking";
   /** What kind of account it uses, or what went wrong. */
   detail?: string;
+  /** What is left of the person's plan, if the tool says. */
+  left?: Left;
   /** Whether the provider's program waits for the person to sign in, in the browser. */
   signingIn?: boolean;
 }
@@ -65,6 +68,8 @@ export interface View extends ToolsView {
   desk?: DeskView;
   /** Paths of projects that were open before, newest first. */
   recent: string[];
+  /** Whether it says out loud when an agent needs the person. */
+  speaks: boolean;
 }
 
 /** What the page hears. */
@@ -100,6 +105,8 @@ export interface WindowCalls {
   start(): void;
   /** Opens a project. Without a path, the person chooses a folder. */
   openProject(path?: string): Promise<string>;
+  /** Turns the voice on or off, in every window and from now on. */
+  setVoice(speaks: boolean): void;
   /** Shows a page in the person's own browser: where to get a tool, or where to sign in to it. */
   openPage(about: "get" | "sign in", tool: string): void;
 }

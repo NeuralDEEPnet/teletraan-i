@@ -2,6 +2,7 @@ import { parseArgs, stripVTControlCharacters } from "node:util";
 import type { Autopilot } from "./autopilot.ts";
 import { isCutOff, type Agent, type ControlRoom, type Entry, type Pending } from "./core.ts";
 import { lastEntries } from "./log.ts";
+import { leftOf } from "./plan.ts";
 import { nextSteps, type Lead, type Situation, type Step } from "./next.ts";
 import { removeRecord, type EarlierRoom } from "./records.ts";
 import { branchOf, changesTo, changeSummary, keepChanges, mergeBranch, removeWorkspace, standing, type Workspace } from "./workspace.ts";
@@ -211,7 +212,13 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
   const commands: Record<string, (words: string[]) => string | Promise<string>> = {
     help: () => help,
     next: async () => describeSteps(await next()) || "Nothing. Teletraan is working on it.",
-    tools: async () => (await room.tools()).map(describeTool).join("\n"),
+    async tools() {
+      const rows = (await room.tools()).map(async (tool) => {
+        const left = tool.readiness.state === "ready" ? leftOf((await tool.provider.limits?.()) ?? []) : undefined;
+        return [describeTool(tool), ...(left ? [`${" ".repeat(8)}${clean(left.about)}`] : [])].join("\n");
+      });
+      return (await Promise.all(rows)).join("\n");
+    },
     login: () => "Signing in needs a terminal of its own. Open teletraan first, then type: /login",
 
     async use([id]) {

@@ -50,9 +50,10 @@ To remove everything, type `/clean` in each project, and then delete `~/.teletra
 
 Each project gets a window of its own.
 
-- **The main display** shows every agent. The closer one is to the middle, the more it needs you.
+- **The main display** shows every agent. The closer one is to the middle, the more it needs you. The rim shows how much is left of your plan with each tool.
 - **The panel on the right** shows what the open agent does, what it changed and what it may do. You can write to it there. At first, that is Teletraan I itself.
 - **The desk** below says what to do first, with a button for it. Everything has a key on your keyboard too: `1` to `9` do one of the next steps, `A` approves, `R` refuses, `P` turns on autopilot and `Shift S` stops everyone. Press `?` to see them all.
+- **Voice** says out loud when an agent needs you, is stuck or is finished, so that you can look away. It is off until you press it, and uses your computer's own voice.
 - **Merge** brings the result into your own branch. Nothing of yours changes before that.
 
 If you close the window while agents work, it asks first. After a crash no agent keeps running, and the app offers to carry on where you were.
@@ -123,7 +124,7 @@ Anything that starts with a slash is a command. The app has them too, under **Co
 | `/resume` | Carries on with what you did here last time, also after a crash |
 | `/clean` | Deletes old copies whose changes you kept |
 | `/log [words]` | Searches everything that happened |
-| `/tools` | Which tools are installed, and what each is signed in with |
+| `/tools` | Which tools are installed, what each is signed in with, and how much is left of your plan |
 | `/use <tool>` | Runs Teletraan I and new agents on this tool. What it is working on goes along. |
 | `/login [tool]` | Signs in, in each tool's own program |
 

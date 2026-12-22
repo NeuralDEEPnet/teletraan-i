@@ -60,6 +60,8 @@ h1 { font-size: 26px; line-height: 1.1; white-space: nowrap; }
 .tag h2 { font-size: 17px; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tag p { font-size: 14px; white-space: nowrap; }
 
+.cap[aria-pressed=true] { background: #fff; }
+
 /* ---------- Glass ---------- */
 .screen, .tile {
   border: 0; border-radius: 14px; corner-shape: bevel; color: var(--ink); box-shadow: var(--frame), inset 0 0 34px #04203c99;
@@ -293,6 +295,25 @@ dialog dt { font-weight: 700; }
 .start section > ul button { display: grid; width: 100%; padding: 9px 13px; text-align: left; border: 0; border-top: 1.5px solid #2c6fa5; background: none; }
 .start section > ul button:hover { background: #ffffff14; }
 .start small { color: var(--dim); overflow-wrap: anywhere; }
+
+/* ---------- Power on: metal doors open in front of the screens, and the keys light up one by one ---------- */
+.waking :is(.logins, .empty, .tile, .main, .panel, .lead) { position: relative; overflow: hidden; }
+.waking :is(.logins, .empty, .tile, .main, .panel, .lead)::before, .waking :is(.logins, .empty, .tile, .main, .panel, .lead)::after {
+  content: ""; position: absolute; z-index: 5; left: 0; right: 0; height: 50.5%; pointer-events: none;
+  background: linear-gradient(#ffc67a55, #8a350a44), var(--metal-tile), var(--metal); background-size: auto, 900px, auto;
+  animation: door-up .6s cubic-bezier(.75, 0, .2, 1) var(--at, .3s) both;
+}
+.waking :is(.logins, .empty, .tile, .main, .panel, .lead)::before { top: 0; border-bottom: 3px solid #dff3ff; }
+.waking :is(.logins, .empty, .tile, .main, .panel, .lead)::after { bottom: 0; border-top: 3px solid #dff3ff; animation-name: door-down; }
+.waking :is(.empty, .tile) { --at: .45s; }
+.waking .panel { --at: .6s; }
+.waking :is(.lead, .logins) { --at: .8s; }
+.waking .core { animation: rise .8s cubic-bezier(.2, 1.5, .4, 1) .8s both; }
+.waking .key { animation: light .6s ease-out calc(.7s + sibling-index() * .07s) both; }
+@keyframes door-up { to { transform: translateY(-102%); } }
+@keyframes door-down { to { transform: translateY(102%); } }
+@keyframes rise { from { transform: translate(-50%, -50%) scale(0); } }
+@keyframes light { from { filter: brightness(.6); } 45% { filter: brightness(1.2); } }
 
 @media (max-width: 1360px) {
   .how, .lead:has(.go) > div > span { display: none; }

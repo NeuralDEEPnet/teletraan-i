@@ -21,7 +21,7 @@ export function setup(t: TestContext, files: Record<string, string> = {}) {
   const base = join(homedir(), ".teletraan-test");
   mkdirSync(base, { recursive: true });
   const home = realpathSync.native(mkdtempSync(join(base, "home-")));
-  t.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+  t.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
   const repo = join(home, "code", "repo");
   mkdirSync(repo, { recursive: true });
   putFiles(repo, files);

@@ -25,20 +25,27 @@ interface Open {
 const windows = new Map<number, Open>();
 let toolbox: Toolbox;
 
-/** The projects that the person opened, newest first. The app keeps nothing else. Everything about the work is in the core's own files. */
-let recent: string[] = [];
+/** All that the app itself keeps. Everything about the work is in the core's own files. */
+const settings = {
+  /** The projects that the person opened, newest first. */
+  recent: [] as string[],
+  /** Whether it says out loud when an agent needs the person. */
+  speaks: false,
+};
 const settingsFile = () => join(app.getPath("userData"), "settings.json");
 function recall(): void {
   try {
-    recent = JSON.parse(readFileSync(settingsFile(), "utf8")).recent.filter(existsSync);
+    const { recent, speaks } = JSON.parse(readFileSync(settingsFile(), "utf8"));
+    Object.assign(settings, { recent: recent.filter(existsSync), speaks: speaks === true });
   } catch {
     // This is the first start.
   }
 }
-function remember(project: string): void {
-  recent = [...new Set([project, ...recent])].slice(0, 8);
-  writeFileSync(settingsFile(), JSON.stringify({ recent }, null, 2));
+function keep(change: Partial<typeof settings>): void {
+  Object.assign(settings, change);
+  writeFileSync(settingsFile(), JSON.stringify(settings, null, 2));
 }
+const remember = (project: string) => keep({ recent: [...new Set([project, ...settings.recent])].slice(0, 8) });
 
 /** Shows what is new, in all windows. */
 function sendAll(): void {
@@ -90,7 +97,7 @@ function openWindow(repo?: string): void {
       isSending = false;
       if (window.isDestroyed()) return;
       const news: News = {
-        view: { ...toolbox.view(), desk: open.desk?.view(), recent },
+        view: { ...toolbox.view(), desk: open.desk?.view(), ...settings },
         entries: isNewTrail ? open.desk?.trail ?? [] : fresh,
         isAll: isNewTrail,
       };
@@ -122,6 +129,7 @@ function openWindow(repo?: string): void {
       onEntry(entry) {
         fresh.push(entry);
         send();
+        if (entry.type === "finished") void toolbox.measure();
       },
       onCall(title, text) {
         if (window.isFocused()) return;
@@ -150,9 +158,13 @@ function openWindow(repo?: string): void {
       },
       async openProject(path) {
         // The page can only name a project that the person opened before.
-        if (path !== undefined) return recent.includes(path) ? useProject(path) : "";
+        if (path !== undefined) return settings.recent.includes(path) ? useProject(path) : "";
         const { filePaths } = await dialog.showOpenDialog(window, { title: "Open a project", buttonLabel: "Open", properties: ["openDirectory"] });
         return filePaths[0] ? useProject(filePaths[0]) : "";
+      },
+      setVoice(speaks) {
+        keep({ speaks: speaks === true });
+        sendAll();
       },
       openPage(about, tool) {
         const page = { get: providers.find(({ id }) => id === tool)?.website, "sign in": toolbox.signInPage(tool) }[about];
@@ -265,12 +277,14 @@ async function useShellPath(): Promise<void> {
 
 // Chromium would fetch updates and word lists from Google, and this app talks to nobody by itself.
 for (const service of ["disable-background-networking", "disable-component-update"]) app.commandLine.appendSwitch(service);
+// Without this, it doesn't look for voices on Linux.
+if (process.platform === "linux") app.commandLine.appendSwitch("enable-speech-dispatcher");
 
 let isQuitting = false;
 app.on("before-quit", () => (isQuitting = true));
 // Handled where each window closes, because a window first stops its agents.
 app.on("window-all-closed", () => {});
-app.on("activate", () => windows.size === 0 && openWindow(recent[0]));
+app.on("activate", () => windows.size === 0 && openWindow(settings.recent[0]));
 app.on("second-instance", (_event, _argv, _folder, data) => void openAgain((data as { folder?: string }).folder));
 
 /** For when the computer or a terminal ends the app. Then nobody is there to answer a question. */
@@ -301,7 +315,7 @@ else {
       sendAll();
       windows.forEach(({ desk }) => void desk?.refresh());
     });
-    openWindow(givenFolder() ?? recent[0]);
+    openWindow(givenFolder() ?? settings.recent[0]);
     await useShellPath();
     await toolbox.look();
   });

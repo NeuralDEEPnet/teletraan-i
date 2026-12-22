@@ -73,7 +73,7 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
     assert.equal(await page.locator("aside i").getByText("page").count(), 0, "a text stays a text");
     await page.getByRole("button", { name: "Approve once" }).click();
 
-    await page.getByText("Look over what it changed: 1 file.").waitFor();
+    await page.locator(".lead", { hasText: "Teletraan is finished" }).waitFor();
     await page.getByRole("tab", { name: "Changes" }).click();
     await page.getByText("Only in its own copy so far.").waitFor();
     await page.locator("summary", { hasText: "page.txt" }).click();
@@ -90,7 +90,7 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
   });
 
   test("what comes next is one key away, and autopilot shows what it is about to do", async (t) => {
-    const script: Script = (prompt) => (prompt.startsWith("Renew the page") ? { run: "echo new> page.txt" } : { use: "suggest_next", with: { ideas: ["Renew the page", "Add a title"] } });
+    const script: Script = (prompt) => (prompt.startsWith("Renew the page") ? { run: "echo new> page.txt", leave: "To renew it" } : { use: "suggest_next", with: { ideas: ["Renew the page", "Add a title"] } });
     const { start, repo } = await open(t, script);
     const { page } = await start(repo);
     const [steps, lead, text] = [page.locator(".next button"), page.locator(".lead"), () => readFileSync(join(repo, "page.txt"), "utf8")];
@@ -108,6 +108,7 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
     await lead.getByRole("button", { name: "Renew the page" }).waitFor();
 
     await pressFirst();
+    await page.getByRole("button", { name: "Approve once" }).click();
     await lead.getByRole("button", { name: "See what changed" }).waitFor();
     // Then the same key means something else at once. A second press that comes too fast must not merge.
     await pressTooEarly(page, "1", ".lead .go", "Merge it into");
