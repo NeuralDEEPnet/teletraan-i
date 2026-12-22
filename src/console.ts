@@ -6,7 +6,7 @@ import { lastEntries } from "./log.ts";
 import { askWhatIsLeft } from "./plan.ts";
 import { nextSteps, type Lead, type Situation, type Step } from "./next.ts";
 import { removeRecord, type EarlierRoom } from "./records.ts";
-import { nameOf, push, pushCommand, PushProblem, targetOf, unsentOf } from "./remote.ts";
+import { nameOf, push, pushCommand, PushProblem, targetOf, unsentOf, type Target } from "./remote.ts";
 import { adviceOn, beginProject, branchOf, changedFiles, changesTo, changeSummary, headOf, keepChanges, mergeBranch, problemWith, removeWorkspace, standing, type Workspace } from "./workspace.ts";
 
 export const help = `/next                      what you can do now. To do one of these, type its number
@@ -33,6 +33,7 @@ export const help = `/next                      what you can do now. To do one o
 /install [tool]            get a tool, with its maker's own installer
 /login [tool]              sign in, in each tool's own program
 /begin                     get this folder ready for agents, if Git doesn't keep it yet
+/help                      this list
 /quit                      stop every agent and leave`;
 
 /**
@@ -162,6 +163,8 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
   let chosen = tool;
   /** Whether the person merged something here. From then on, a push can be what comes next. */
   let hasMerged = false;
+  /** What a push would have sent, and where to, when the person looked at it. */
+  let seenPush: string | undefined;
   /** Agents whose changes the person has seen as they are now. */
   const seen = new Set<Agent>();
   const pendingFor = (agent: Agent) => room.pending.filter((pending) => pending.agent === agent);
@@ -235,15 +238,18 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
     const { broken, missing, hasWorkflows } = builds;
     return nextSteps({
       isNew, tools: missing === "signed out" && hasWorkflows ? [...tools, { ...github, state: missing, isExtra: true }] : tools, leads: await Promise.all(leads), lastTime: task && short(task, 60),
-      branch: await branchOf(repo).catch(() => undefined), pushesTo: await pushesTo().catch(() => undefined), broken: broken.length > 0 ? short(namesOf(broken), 60) : undefined,
+      branch: await branchOf(repo).catch(() => undefined), ...(await pushAhead().catch(() => undefined)), broken: broken.length > 0 ? short(namesOf(broken), 60) : undefined,
     });
   };
 
   /** Where the person's branch goes, if it holds merged work that is not there yet. */
-  const pushesTo = async (): Promise<string | undefined> => {
-    const target = hasMerged ? await targetOf(repo) : undefined;
-    return target && (await unsentOf(repo, target)).count > 0 ? nameOf(target) : undefined;
+  const pushAhead = async (): Promise<Pick<Situation, "pushesTo" | "hasSeenPush"> | undefined> => {
+    const target = hasMerged || seenPush ? await targetOf(repo) : undefined;
+    if (!target || (await unsentOf(repo, target)).count === 0) return undefined;
+    return { pushesTo: nameOf(target), hasSeenPush: seenPush === (await markOf(target)) };
   };
+  /** Changes with every commit, and with the place that a push goes to. */
+  const markOf = async ({ remote, name }: Target) => `${await headOf(repo)} ${remote} ${name}`;
 
   const say = async (text: string, title?: string): Promise<string> => {
     const isBusy = room.coordinator?.state === "working";
@@ -383,6 +389,7 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
         room.notice(room.coordinator, done);
         return "";
       }
+      seenPush = await markOf(target);
       const more = count > titles.length ? [`... and ${count - titles.length} more`] : [];
       return [
         `This pushes ${commits} to ${there}${target.place ? `, in ${clean(target.place.project)}` : ""}:`,
@@ -493,7 +500,8 @@ export const words = help.split("\n").flatMap((line) => line.match(/^\/(\w+)/)?.
 
 /** Reads a typed line. A command starts with a slash. Anything else is a message for the coordinator. */
 export function readLine(line: string): { command: string[] } | { message: string } {
-  const text = line.trim();
+  // Many programs end with this word, so people type it out of habit.
+  const text = line.trim().replace(/^\/?exit(?=$|\s+--yes$)/, "/quit");
   // The slash is easy to forget, and these can't be meant as a message.
   const isCommand = text.startsWith("/") || words.includes(text) || /^(approve|refuse)\s+#?\d+\b/.test(text);
   return isCommand ? { command: splitWords(text.replace(/^\//, "")) } : { message: text };

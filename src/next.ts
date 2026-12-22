@@ -28,6 +28,8 @@ export interface Situation {
   branch?: string;
   /** Where that branch goes, if it holds merged work that is not there yet. */
   pushesTo?: string;
+  /** Whether the person looked at what goes out, as it is now. */
+  hasSeenPush?: boolean;
   /** What failed on GitHub, in a few words, as long as nobody works on it. */
   broken?: string;
 }
@@ -38,14 +40,16 @@ const lookAround: Step = {
 };
 
 /** What the person can do next, the most useful first. Empty while there is nothing to do but wait. */
-export function nextSteps({ isNew, tools, leads, lastTime, branch = "your branch", pushesTo, broken }: Situation): Step[] {
+export function nextSteps({ isNew, tools, leads, lastTime, branch = "your branch", pushesTo, hasSeenPush, broken }: Situation): Step[] {
   if (isNew) return [{ title: "Get this folder ready for agents", does: { command: ["begin"] } }];
   const signIns = tools.filter(({ state }) => state === "signed out").map(({ id, name, isExtra }): Step => ({ title: `Sign in to ${name}${isExtra ? ", to see your builds" : ""}`, does: { command: ["login", id] } }));
   const ready = tools.filter(({ state }) => state === "ready");
   const installs = tools.filter(({ state, canInstall }) => state === "not installed" && canInstall).map(({ id, name }): Step => ({ title: `Install ${name}`, does: { command: ["install", id] } }));
   if (ready.length === 0) return [...signIns, ...installs];
+  // Going ahead takes a look at what goes out first.
+  const push: Step = hasSeenPush ? { title: `Yes, push it to ${pushesTo}`, does: { command: ["push", "--yes"] } } : { title: `Push ${branch} to ${pushesTo}`, does: { command: ["push"] } };
   const repairs: Step[] = broken ? [{ title: `Fix what failed: ${broken}`, does: { command: ["fix"] } }] : [];
-  if (leads.length === 0) return [...(lastTime ? [{ title: `Carry on with: ${lastTime}`, does: { command: ["resume"] } }] : []), ...repairs, lookAround, ...signIns];
+  if (leads.length === 0) return [...(hasSeenPush ? [push] : []), ...(lastTime ? [{ title: `Carry on with: ${lastTime}`, does: { command: ["resume"] } }] : []), ...repairs, lookAround, ...signIns];
 
   const open = leads.flatMap(({ name, provider, coordinates, usedUp, standing, changes }): Step[] => {
     const word = coordinates ? [] : [name.toLowerCase()];
@@ -62,7 +66,7 @@ export function nextSteps({ isNew, tools, leads, lastTime, branch = "your branch
   });
   const isLeadBusy = leads.some(({ coordinates, standing }) => coordinates && !["finished", "stopped", "stuck"].includes(standing));
   // Once everything is merged. Before that, a push would leave out what the person is about to merge.
-  const pushes: Step[] = pushesTo && open.length === 0 ? [{ title: `Push ${branch} to ${pushesTo}`, does: { command: ["push"] } }] : [];
+  const pushes = pushesTo && open.length === 0 ? [push] : [];
   const ideas = leads.flatMap(({ standing, ideas = [] }) => (standing === "finished" ? ideas : [])).map((idea): Step => ({ title: idea, does: { message: idea } }));
   const steps = isLeadBusy ? open : [...open, ...pushes, ...repairs, ...ideas];
   if (steps.length > 0) return steps.slice(0, 9);

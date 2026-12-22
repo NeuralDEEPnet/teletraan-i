@@ -214,8 +214,12 @@ describe("console", { concurrency: 4, timeout: 60_000 }, () => {
     const before = git(repo, "--git-dir", bare, "rev-parse", "main");
     assert.equal(await type("/push"), "This pushes 1 commit to main on GitHub, in someone/lantern:\n  | Fix what failed on GitHub: test (windows-latest)\nTo go ahead, type: /push --yes");
     assert.equal(git(repo, "--git-dir", bare, "rev-parse", "main"), before, "nothing went out yet");
+    assert.deepEqual(await list(), ["Yes, push it to GitHub /push --yes"]);
+    git(repo, "commit", "-q", "--allow-empty", "-m", "One more");
+    assert.deepEqual(await list(), ["Push main to GitHub /push"], "this is not what the person looked at");
+    assert.match(await type("/push"), /^This pushes 2 commits to main on GitHub[^]*\| One more\n/);
     assert.equal(await type("/push --yes"), "");
-    assert.equal(screen.at(-1), "Teletraan: Pushed 1 commit to main on GitHub.");
+    assert.equal(screen.at(-1), "Teletraan: Pushed 2 commits to main on GitHub.");
     assert.equal(git(repo, "--git-dir", bare, "rev-parse", "main"), git(repo, "rev-parse", "HEAD"));
     assert.equal(await type("/push"), "Your commits are all in main on GitHub already.");
     await until(() => builds.latest?.list.length === 0, "it to wait for the new builds");
@@ -227,6 +231,23 @@ describe("console", { concurrency: 4, timeout: 60_000 }, () => {
     await until(() => runs.length === 2);
     assert.match(runs[1]!.options.prompt, /^The build of main on GitHub failed\./);
     assert.equal(room.coordinator!.task, "Fix what failed on GitHub: test (windows-latest)", "after a merge, this is something new");
+  });
+
+  test("a push needs no agent, and the next number goes ahead with it", async (t) => {
+    const { type, list, home, repo } = open(t);
+    putOnGitHub(home, repo);
+    git(repo, "commit", "-q", "--allow-empty", "-m", "By hand");
+    const first = ["Look around, and suggest what to do"];
+    assert.deepEqual(await list(), first, "nobody asked for a push");
+    assert.match(await type("/push"), /^This pushes 1 commit to main on GitHub/);
+    assert.deepEqual(await list(), ["Yes, push it to GitHub /push --yes", ...first]);
+    assert.equal(await type("/push --yes"), "Pushed 1 commit to main on GitHub.");
+    assert.deepEqual(await list(), first);
+  });
+
+  test("a line is a command when it can't be anything else", () => {
+    for (const [line, ...command] of [["/quit", "quit"], ["exit", "quit"], ["/exit --yes", "quit", "--yes"], ["help", "help"], [" approve 2 ", "approve", "2"]]) assert.deepEqual(readLine(line!), { command });
+    for (const line of ["exit the full screen with Esc", "help me with the login page", "approve the plan"]) assert.deepEqual(readLine(line), { message: line });
   });
 
   test("plain words go to the coordinator, and only what matters is shown", async (t) => {
