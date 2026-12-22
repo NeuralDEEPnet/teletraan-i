@@ -3,9 +3,9 @@ import { lstatSync, mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { createSdkMcpServer, query, resolveSettings, tool, USAGE_LIMIT_ERROR_PREFIXES, type HookCallback, type PreToolUseHookInput } from "@anthropic-ai/claude-agent-sdk";
 import { contain, hasContainers, type Walls } from "../container.ts";
-import { trustNames } from "../gate.ts";
+import { plainlyForGo, trustNames } from "../gate.ts";
 import { endTree, killTree, launch, outputOf } from "../process.ts";
-import { commandEnv, homeOf, isInside, pathOf, realTarget, secretNames, storesIn, systemFolders, toolFolders, agentEnv } from "../reach.ts";
+import { commandEnv, homeOf, isInside, packagesAbove, pathOf, realTarget, secretNames, storesIn, systemFolders, toolFolders, agentEnv } from "../reach.ts";
 import { ask, type AgentRun, type HostTool, type Limit, type Outcome, type Provider, type Readiness, type RunOptions, type UsedUp } from "../types.ts";
 import { commandFor, findExecutable } from "../which.ts";
 
@@ -118,7 +118,6 @@ export const claude: Provider = {
 
   // It has no sandbox of its own on Windows.
   asksFirst: async () => isWindows && !(await hasContainers()),
-  canDownload: !isWindows,
 
   async limits(from): Promise<Limit[]> {
     const env = ownEnv(from);
@@ -156,20 +155,22 @@ export const claude: Provider = {
     const { packages, packages: { gate } = {} } = options;
     // The copy may be inside the home folder, and so may the repo it came from.
     const closed = [homeOf(env), ...otherDisks];
-    const opened = [options.cwd, ...options.readOnly, ...toolFolders(env), ...(packages ? [packages.folder] : []), ...(gate ? [gate.certificates, gate.yarn] : [])];
+    const opened = [options.cwd, ...options.readOnly, ...packagesAbove(options.cwd), ...toolFolders(env), ...(packages ? [packages.folder] : []), ...(gate ? [gate.certificates, gate.yarn] : [])];
     /** Whether commands can read this without asking. If so, its own tools for reading need not ask either. */
     const isOpen = (place: string) => {
       const isIn = (folders: string[]) => folders.map((folder) => realTarget(folder)).some((folder) => folder === place || isInside(folder, place));
       return isIn(opened) || (isIn([...systemFolders(env), "/tmp"]) && !isIn(closed));
     };
-    const forCommands = { ...(packages && storesIn(packages.folder, env)), ...(gate && trust(gate.certificates)) };
+    const forCommands = { ...env, ...(packages && storesIn(packages.folder, env)), ...(gate && trust(gate.certificates)) };
     // There are no packages where commands ask first, because they then run without a sandbox.
-    const walls: Walls | undefined = isWindows && packages ? {
+    const walls: Walls | undefined = isWindows && packages && gate ? {
       cwd: options.cwd,
       read: [...systemFolders(env), ...opened.filter((place) => place !== options.cwd && place !== packages.folder)],
       write: [options.cwd, packages.folder],
-      env: { ...commandEnv({ ...env, ...forCommands }), TEMP: packages.folder, TMP: packages.folder },
+      // Cargo would ask whether the certificate of the gate still counts.
+      env: { ...commandEnv(forCommands), ...plainlyForGo(forCommands), CARGO_HTTP_CHECK_REVOKE: "false", LOCALAPPDATA: packages.folder, TEMP: packages.folder, TMP: packages.folder },
       notes: packages.notes,
+      gate: gate.port,
     } : undefined;
     const abort = new AbortController();
     let child: ChildProcess | undefined;
@@ -196,7 +197,7 @@ export const claude: Provider = {
         abortController: abort,
         pathToClaudeCodeExecutable: options.executable ?? findExecutable("claude", pathOf(env)),
         // Without background work, the first result means that the agent and its subagents are finished.
-        env: { ...env, ...forCommands, ...(walls && { CLAUDE_CODE_USE_POWERSHELL_TOOL: "1" }), CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" },
+        env: { ...forCommands, ...(walls && { CLAUDE_CODE_USE_POWERSHELL_TOOL: "1" }), CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" },
         spawnClaudeCodeProcess: ({ command, args, cwd, env, signal }) => {
           const started = launch(command, args, cwd ?? options.cwd, env);
           signal.addEventListener("abort", () => killTree(started), { once: true });

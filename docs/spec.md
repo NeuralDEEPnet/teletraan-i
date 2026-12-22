@@ -16,7 +16,7 @@ This is what makes several agents at once useful: they don't stop for every smal
 | --- | --- |
 | Claude Code and Codex behind one plug-in contract | Works |
 | Several agents at once, with limits on how many and for how long | Works |
-| Public packages without a question, on macOS and Linux | Works |
+| Public packages without a question | Works, but not yet for Codex on Windows |
 | One approval queue for all agents and their subagents | Works |
 | A searchable log of everything | Works |
 | Master coordinator | Works |
@@ -34,9 +34,11 @@ The tests drive the real app, Claude Code 2.1.354 and Codex 0.179.0 against scri
 
 - **Core** (`src/core.ts`): agents, the approval queue, limits. It knows nothing about screens or providers.
 - **Coordinator** (`src/coordinator.ts`, `src/briefing.ts`): the tools and instructions that make one of the agents the coordinator.
-- **Providers** (`src/providers`): one plug-in per tool. Each one starts a run, reports events, asks for approval and stops. Each is under 250 lines.
+- **Providers** (`src/providers`): one plug-in per tool. Each one starts a run, reports events, asks for approval and stops.
 - **Copies** (`src/workspace.ts`): one Git worktree and branch per agent.
 - **Gate** (`src/gate.ts`): lets sandboxed commands download packages, and nothing else.
+- **Reach** (`src/reach.ts`): which folders and settings of the person's computer agents get to see.
+- **Containers** (`src/container.ts`, `src/tunnel.ts`): the sandbox for Claude Code's commands on Windows, and their way to the gate.
 - **Log** (`src/log.ts`): one JSON line per event.
 - **Records** (`src/records.ts`): one file per agent next to its copy, so that a later run can carry on with it.
 - **Builds** (`src/builds.ts`): what GitHub runs for the person's branch, and why something failed.
@@ -129,7 +131,11 @@ Codex brings a gate of its own, and we give it the same rules. It is switched on
 
 On macOS, some programs check certificates with the system, which doesn't know the gate. That concerns pip and the fonts in a Next.js build. Agents are told of another way for both.
 
-Other kinds of packages, such as Maven or NuGet, still ask, and so does every download on Windows. A container there that can reach the gate could also look up the names of servers, and a name can carry data out. Codex would even open everything on the computer that listens, such as a database or another proxy.
+On Windows, a container that may reach the gate can also look up the names of servers, and a name can carry data out. So the containers for Claude Code have no network at all, and the gate comes to them another way: through the standard input and output of the program that starts the container (`src/tunnel.ts`). Codex makes its containers itself, and with its own gate they would reach everything on the computer that listens, such as a database or another proxy. So its downloads ask there.
+
+Nothing in a container can make a junction, the link between folders that npm and pnpm use on Windows. If Windows is in Developer Mode, another kind of link works, and `src/links.cjs` has Node make that one. If not, an install that needs links has to ask.
+
+Other kinds of packages, such as Maven or NuGet, still ask.
 
 ## Safety rules
 
