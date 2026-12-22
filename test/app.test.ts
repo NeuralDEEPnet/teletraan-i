@@ -1,0 +1,161 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { readFileSync } from "node:fs";
+import { delimiter, join, resolve } from "node:path";
+import { describe, test, type TestContext } from "node:test";
+import { _electron, type ElectronApplication, type Page } from "playwright-core";
+import { fakeAnthropic, fakeOpenAI, type Script } from "./fake-models.ts";
+import { cleanEnv, git, putFiles, setup, until } from "./setup.ts";
+
+const isLinux = process.platform === "linux";
+const skip = isLinux && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY && "It needs a screen. Without one, run: xvfb-run npm test";
+
+/** Drives the real app, with the real Claude Code and Codex behind it. */
+describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
+  const open = async (t: TestContext, script: Script) => {
+    const apps: ElectronApplication[] = [];
+    t.after(() => Promise.all(apps.map((app) => app.close())));
+    const { home, repo } = setup(t, { "page.txt": "old\n" });
+    const [anthropic, openai] = [await fakeAnthropic(script), await fakeOpenAI(script)];
+    t.after(() => [anthropic, openai].forEach((model) => model.close()));
+    putFiles(home, {
+      ".codex/config.toml": `model = "gpt-6.1-sol"\nmodel_provider = "fake"\n[model_providers.fake]\nname = "Fake"\nbase_url = "${openai.url}/v1"\nwire_api = "responses"\n`,
+      ".codex/auth.json": JSON.stringify({ OPENAI_API_KEY: "test-only" }),
+      ".gitconfig": "[user]\nname = Test\nemail = test@example.com\n",
+    });
+    const screen = Object.fromEntries(["DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR"].map((name) => [name, process.env[name]]));
+    const env = {
+      ...cleanEnv(home), ...(isLinux ? screen : {}), PATH: [resolve("node_modules/.bin"), process.env.PATH].join(delimiter),
+      ANTHROPIC_BASE_URL: anthropic.url, ANTHROPIC_API_KEY: "test-only", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+    };
+    const start = async (...args: string[]) => {
+      // Chromium has no sandbox for root.
+      const asRoot = process.getuid?.() === 0 ? ["--no-sandbox"] : [];
+      const app = await _electron.launch({ args: [...asRoot, `--user-data-dir=${join(home, "app")}`, ".", ...args], env: JSON.parse(JSON.stringify(env)) });
+      apps.push(app);
+      await answer(app, 0);
+      return { app, page: await app.firstWindow() };
+    };
+    return { start, home, repo, anthropic, openai };
+  };
+  /** Presses this button when the app asks something in a window of the system, which a test can't reach. */
+  const answer = (app: ElectronApplication, button: number) =>
+    app.evaluate(({ dialog }, response) => void (dialog.showMessageBox = async () => ({ response, checkboxChecked: false })), button);
+  const say = async (page: Page, text: string) => {
+    await page.locator("#message").fill(text);
+    await page.locator("#message").press("Enter");
+  };
+
+  test("a job from the goal to the merge", async (t) => {
+    const { start, repo } = await open(t, { run: "echo new> page.txt", leave: "I <b>need</b> this" });
+    const { app, page } = await start(repo);
+    await page.getByRole("heading", { name: "What do you want done?" }).waitFor();
+    assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.getTitle()), "repo - Teletraan I");
+    await say(page, "Renew the <i>page</i>");
+    await page.getByText("I <b>need</b> this").waitFor();
+    assert.equal(await page.locator("aside i").getByText("page").count(), 0, "a text stays a text");
+    await page.getByRole("button", { name: "Approve once" }).click();
+
+    await page.getByText("Look over what it changed: 1 file.").waitFor();
+    await page.getByRole("tab", { name: "Changes" }).click();
+    await page.getByText("Only in its own copy so far.").waitFor();
+    await page.locator("summary", { hasText: "page.txt" }).click();
+    await page.locator(".diff .added", { hasText: "new" }).waitFor();
+    assert.equal(readFileSync(join(repo, "page.txt"), "utf8"), "old\n");
+    await page.getByRole("button", { name: "Merge into my branch" }).click();
+    await page.getByText("Merged into your branch.").waitFor();
+    assert.match(readFileSync(join(repo, "page.txt"), "utf8"), /new/);
+    assert.equal(git(repo, "status", "--porcelain"), "");
+
+    await page.keyboard.press("g");
+    await page.locator("#search").fill("approved echo");
+    await page.locator(".drawer p", { hasText: "Teletraan's request was approved: echo new> page.txt" }).waitFor();
+  });
+
+  test("what looks hard to undo takes two presses, and a no takes a reason along", async (t) => {
+    const { start, repo, openai } = await open(t, { run: "git push origin HEAD:preview", leave: "To show it" });
+    const { page } = await start(repo);
+    const launch = async (task: string) => {
+      await page.getByRole("button", { name: "Launch" }).click();
+      await page.getByLabel("What should it do?").fill(task);
+      await page.getByLabel("Which tool?").selectOption("codex");
+      await page.locator("dialog").getByRole("button", { name: "Launch" }).click();
+      await page.getByText("goes public").waitFor();
+    };
+    const pressed = page.getByRole("button", { name: "Press again to approve" });
+    await page.getByText("What do you want done?").first().waitFor();
+    await launch("Show the page");
+    await page.keyboard.press("a");
+    assert.equal(await pressed.count(), 0, "nobody can have read it that fast");
+    await page.getByRole("button", { name: "Approve once" }).click();
+    await pressed.waitFor();
+    assert.equal(await page.locator(".event", { hasText: "Approved" }).count(), 0);
+    await page.waitForTimeout(600);
+    await page.keyboard.press("a");
+    await page.locator(".ask").waitFor({ state: "detached" });
+
+    await launch("Show it again");
+    await page.locator("#why").fill("Not before Monday");
+    await page.getByRole("button", { name: "Refuse", exact: true }).first().click();
+    await page.locator(".ask").waitFor({ state: "detached" });
+    await until(() => openai.requests.some((request) => request.includes("Not before Monday")), "the agent to read why");
+  });
+
+  test("the page can only reach the app", async (t) => {
+    const { start, repo } = await open(t, "hang");
+    const { app, page } = await start(repo);
+    await page.getByText("What do you want done?").first().waitFor();
+    const reached = await page.evaluate(async () => {
+      const attempt = async (what: () => unknown) => {
+        try {
+          return String(await what());
+        } catch {
+          return "refused";
+        }
+      };
+      const names = globalThis as unknown as Record<string, any>;
+      return {
+        node: [typeof names.require, typeof names.process],
+        bridge: Object.keys(names.teletraan),
+        network: await attempt(() => fetch("https://example.com")),
+        files: await attempt(() => fetch("file:///etc/hosts")),
+        otherCode: await attempt(() => import("/../main.ts" as string)),
+        markup: await attempt(() => (document.body.innerHTML = "<b>hi</b>")),
+        // In its own turn, because the test's own code is allowed to do this.
+        textAsCode: await new Promise((done) => setTimeout(() => done(attempt(() => (0, eval)("1 + 1"))))),
+        otherCall: await attempt(() => names.teletraan.call("constructor")),
+        window: String(window.open("https://example.com")),
+      };
+    });
+    assert.deepEqual(reached, {
+      node: ["undefined", "undefined"], bridge: ["call", "listen"], network: "refused", files: "refused", otherCode: "refused",
+      markup: "refused", textAsCode: "refused", otherCall: "refused", window: "null",
+    });
+    await page.evaluate(() => void (location.href = "https://example.com"));
+    await page.waitForTimeout(300);
+    assert.deepEqual(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map(({ webContents }) => webContents.getURL())), ["teletraan://app/"]);
+  });
+
+  test("closing it asks while an agent works, and the next start offers to carry on", async (t) => {
+    const { start, repo } = await open(t, "hang");
+    const { app, page } = await start(repo);
+    await page.getByText("What do you want done?").first().waitFor();
+    await say(page, "Renew the page");
+    await page.locator(".tile", { hasText: "Working" }).waitFor();
+    const close = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.close());
+    await answer(app, 1);
+    await close();
+    await page.waitForTimeout(300);
+    assert.equal(await page.locator(".tile", { hasText: "Working" }).count(), 1);
+    await answer(app, 0);
+    const ended = once(app.process(), "exit");
+    await close();
+    assert.deepEqual(await ended, [0, null]);
+
+    const { page: again } = await start();
+    await again.getByText("Last time here").waitFor();
+    await again.getByRole("button", { name: "Carry on" }).click();
+    await again.locator(".tile", { hasText: "Stopped" }).waitFor();
+    assert.equal(await again.locator(".note").count(), 0);
+  });
+});

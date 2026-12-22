@@ -32,5 +32,8 @@ jobs:
           sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict
           printf 'abi <abi/4.0>,\nprofile bwrap /usr/bin/bwrap flags=(unconfined) { userns, }\n' | sudo tee /etc/apparmor.d/bwrap
           sudo apparmor_parser -r /etc/apparmor.d/bwrap
-      - run: npm test
-        timeout-minutes: 5
+          npx install-electron
+          sudo chown root node_modules/electron/dist/chrome-sandbox
+          sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
+      - run: ${{ runner.os == 'Linux' && 'xvfb-run -a npm test' || 'npm test' }}
+        timeout-minutes: 8

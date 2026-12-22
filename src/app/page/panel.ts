@@ -226,13 +226,19 @@ function fill(text: string): void {
   box.focus();
 }
 
+/** Picks up what the last run here left. The screen shows what that is, so only a problem is left to say. */
+async function carryOn(): Promise<void> {
+  const text = await call("run", ["resume"]);
+  if (agents().length === 0) change({ note: text });
+}
+
 function welcome(): ComponentChild {
   const isReady = isAnyReady();
   const { lastTime } = view.desk!;
   return h("div", { class: "scroll welcome" },
     h("h2", null, isReady ? "What do you want done?" : "First, sign in once"),
     h("p", null, isReady ? "Say it in your own words. Teletraan I plans the work, runs the agents, checks what they did, and asks you before anything leaves their copies." : "Teletraan I runs on the coding tools you already have. Each one signs in with its own program, in your browser. Teletraan I never sees a password."),
-    lastTime && h("section", { class: "card" }, h("h3", null, "Last time here"), h("p", null, lastTime), h("div", { class: "actions" }, h("button", { class: "go", onClick: () => void run("resume") }, "Carry on"))),
+    lastTime && h("section", { class: "card" }, h("h3", null, "Last time here"), h("p", null, lastTime), h("div", { class: "actions" }, h("button", { class: "go", onClick: () => void carryOn() }, "Carry on"))),
     !isReady && toolList(),
     isReady && h("div", { class: "examples" }, h("h3", null, "For example"), examples.map((text) => h("button", { onClick: () => fill(text) }, text))));
 }
