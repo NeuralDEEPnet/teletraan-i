@@ -1,4 +1,5 @@
 import type { ChildProcess } from "node:child_process";
+import { lstatSync, mkdirSync } from "node:fs";
 import { createSdkMcpServer, query, resolveSettings, tool, USAGE_LIMIT_ERROR_PREFIXES } from "@anthropic-ai/claude-agent-sdk";
 import { trustNames } from "../gate.ts";
 import { endTree, killTree, launch, outputOf } from "../process.ts";
@@ -46,6 +47,19 @@ const hostServer = (tools: HostTool[]) =>
 
 // Its sandbox on Linux puts empty files in the way of ones that could run programs later.
 const aboutSandbox = "- Git can list files that you didn't make, such as .bashrc and .vscode. They belong to your sandbox and are not really there, so ignore them.";
+
+/** pnpm 12 insists on a lock in this folder. It has to be there before the sandbox starts, and to be no link to another place. */
+function pnpmLocks(): string[] {
+  const user = process.getuid!();
+  const folder = `/tmp/pnpm-store-operation-locks-${user}`;
+  try {
+    mkdirSync(folder, { mode: 0o700 });
+  } catch {
+    // It is there already.
+  }
+  const found = lstatSync(folder, { throwIfNoEntry: false });
+  return found?.isDirectory() && found.uid === user ? [folder] : [];
+}
 
 /** Has programs accept what comes through the gate. Node only looks for a proxy if it is told to. */
 const trust = (file: string) => ({ NODE_USE_ENV_PROXY: "1", ...Object.fromEntries(trustNames.map((name) => [name, file])) });
@@ -160,7 +174,7 @@ export const claude: Provider = {
               // The copy may be inside the home folder, and so may the repo it came from.
               denyRead: [homeOf(env), ...otherDisks],
               allowRead: [options.cwd, ...options.readOnly, ...toolFolders(env), ...(packages ? [packages.folder, packages.certificates, packages.yarn] : [])],
-              allowWrite: packages && [packages.folder],
+              allowWrite: packages && [packages.folder, ...pnpmLocks()],
               denyWrite: options.readOnly,
             },
             network: packages && { httpProxyPort: packages.port, socksProxyPort: packages.port },
