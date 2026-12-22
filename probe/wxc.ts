@@ -44,7 +44,7 @@ const config = (commandLine: string, more: any = {}) => {
     process: { commandLine, cwd: work, env: Object.entries(own).flatMap(([n, v]) => (v === undefined ? [] : [`${n}=${v}`])) },
     filesystem: { readonlyPaths: [...folders, workspace.commonDir, packages.gate!.certificates], readwritePaths: [work, packages.folder], ...filesystem },
     network: { egress: { default: "deny" }, ingress: { default: "deny", hostLoopback: "deny" } },
-    ui: { disable: true }, telemetry: { enabled: false },
+    ui: { disable: false, clipboard: "none", injection: false }, processContainer: { ui: { isolation: "container", desktopSystemControl: false, ime: false } }, telemetry: { enabled: false },
     ...rest,
   }));
   return file;
@@ -56,7 +56,7 @@ const run = (what: string, commandLine: string, more?: any, lines?: number) => {
   show(what, Date.now() - t, r.status, `${r.stdout}${r.stderr}${r.error ?? ""}`, lines); return r;
 };
 const ps = (command: string, shell = "powershell.exe") => `${shell} -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${Buffer.from(command, "utf16le").toString("base64")}`;
-const withGate = { runtimeConfig: { networkProxy: `http://127.0.0.1:${gate.port}` } };
+const withGate = { network: { egress: { default: "deny" }, ingress: { default: "allow", hostLoopback: "deny" } }, runtimeConfig: { networkProxy: `http://127.0.0.1:${gate.port}` } };
 
 { const r = spawnSync(wxc, ["--probe"], { encoding: "utf8" }); show("probe", 0, r.status, r.stdout + r.stderr, 60); }
 for (const n of [1, 2, 3]) run(`hello ${n}`, "cmd.exe /d /c echo hello");
@@ -78,7 +78,7 @@ run("who am I", ps("whoami; whoami /groups | Select-String 'Mandatory'; $env:TEM
 { // Stops with its program.
   const child = spawn(wxc, [config("node slow.js")], { cwd: work, stdio: "ignore" }); const t = Date.now();
   while (!existsSync(join(work, "alive.txt")) && Date.now() - t < 20_000) await sleep(100);
-  child.kill(); await sleep(1500); const last = readFileSync(join(work, "alive.txt"), "utf8"); await sleep(1500);
+  child.kill(); await sleep(1500); if (!existsSync(join(work, "alive.txt"))) { console.log("# killed: it never started"); process.exit(); } const last = readFileSync(join(work, "alive.txt"), "utf8"); await sleep(1500);
   console.log("# killed the container's program: its command", readFileSync(join(work, "alive.txt"), "utf8") === last ? "stopped too" : "STILL RUNS");
 }
 run("leaves something running", ps("Start-Process node -ArgumentList 'slow.js' -WindowStyle Hidden; Start-Sleep 2; 'left'"));
