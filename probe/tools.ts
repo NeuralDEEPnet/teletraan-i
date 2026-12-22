@@ -14,5 +14,5 @@ const events: any[] = []; const t = Date.now();
 const run = (which === "claude" ? claude : codex).start({ prompt: "Go", cwd, readOnly: [], packages: await placeForPackages({ path: cwd } as any, await openGate()), executable: which === "codex" ? join(import.meta.dirname, "../node_modules/.bin/codex") : findExecutable("claude"), approve: async (r: any) => (asked.push(r.detail.slice(0, 200)), { allow: false }), onEvent: (e: any) => events.push(e), env } as any);
 const outcome = await Promise.race([run.done, new Promise((r) => setTimeout(() => r("TIMEOUT"), Number(process.env.MOST ?? 280_000)))]);
 console.log(`== ${which}`, outcome, Date.now() - t, "ms | asked:", JSON.stringify(asked).slice(0, 600));
-for (const n of [...picked.map(([n]) => n), "env"]) console.log(`-- ${n}\n${(existsSync(`${cwd}/${n}.out`) ? readFileSync(`${cwd}/${n}.out`, "utf8") : "no output").trim().slice(-900)}`);
+for (const n of [...picked.map(([n]) => n), "env"]) console.log(`-- ${n}\n${(existsSync(`${cwd}/${n}.out`) ? readFileSync(`${cwd}/${n}.out`, "utf8") : "no output").trim().replace(/^([^]{700})[^]+([^]{500})$/, "$1\n  [...]\n$2")}`);
 if (outcome !== "completed") console.log(JSON.stringify(events).slice(-900)); process.exit();

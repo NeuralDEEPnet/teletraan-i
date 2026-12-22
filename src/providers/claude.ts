@@ -159,7 +159,7 @@ export const claude: Provider = {
             filesystem: {
               // The copy may be inside the home folder, and so may the repo it came from.
               denyRead: [homeOf(env), ...otherDisks],
-              allowRead: [options.cwd, ...options.readOnly, ...toolFolders(env), ...(packages ? [packages.certificates, packages.yarn] : [])],
+              allowRead: [options.cwd, ...options.readOnly, ...toolFolders(env), ...(packages ? [packages.folder, packages.certificates, packages.yarn] : [])],
               allowWrite: packages && [packages.folder],
               denyWrite: options.readOnly,
             },

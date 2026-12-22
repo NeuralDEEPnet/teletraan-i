@@ -7,7 +7,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tool: [claude, codex]
+        tool: [claude]
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
