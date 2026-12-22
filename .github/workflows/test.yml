@@ -20,12 +20,12 @@ jobs:
           plutil -p "$APP/Contents/Info.plist" | head -60
           codesign -dv "$APP" 2>&1; codesign --verify --strict "$APP" 2>&1 && echo "seal is fine"
           spctl -a -vv "$APP" 2>&1 || true
-          du -sh "$APP" ~/.teletraan/program/node_modules/electron/dist; df -h / | tail -1
+          df -k / | tail -1; (time node ~/.teletraan/program/src/app/add-to-apps.ts) 2>&1; df -k / | tail -1
       - run: |
           mkdir -p shots ~/code/lantern && cd ~/code/lantern && git init -q -b main && echo hi > a.txt && git add -A && git -c user.name=Me -c user.email=me@example.com commit -qm start && cd -
           echo 'export ANTHROPIC_API_KEY=t; echo hello from the profile' >> ~/.zprofile; echo 'export ANTHROPIC_API_KEY=t' >> ~/.bash_profile
           echo "SHELL is $SHELL"; dscl . -read "/Users/$USER" UserShell
-          env -i HOME="$HOME" USER="$USER" PATH=/usr/bin:/bin:/usr/sbin:/sbin open -a "Teletraan I" && sleep 8
+          env -i HOME="$HOME" USER="$USER" PATH=/usr/bin:/bin:/usr/sbin:/sbin open -a "Teletraan I" || open "$HOME/Applications/Teletraan I.app"; sleep 8
           screencapture -x shots/1-start.png; pgrep -fl "Teletraan I.app/Contents/MacOS" ; lsappinfo info -only name,bundleid "Teletraan I"
           open -a "Teletraan I" ~/code/lantern && sleep 5
           screencapture -x shots/2-dropped.png

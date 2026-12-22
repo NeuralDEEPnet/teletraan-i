@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { constants } from "node:fs";
 import { cp, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -37,6 +37,8 @@ async function forMac(): Promise<string> {
   execFileSync("codesign", ["--force", "--sign", "-", made], { stdio: "ignore" });
   await rm(macApp, { recursive: true, force: true });
   await rename(made, macApp);
+  // So that the Mac knows it at once, and not only when it looks through that folder.
+  spawnSync("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister", ["-f", macApp]);
   return "Open it with Spotlight: press Cmd and Space, and type its name. It is in the Applications folder of your home folder.";
 }
 
