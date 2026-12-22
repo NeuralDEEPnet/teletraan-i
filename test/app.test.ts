@@ -84,8 +84,19 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
     };
     const pressed = page.getByRole("button", { name: "Press again to approve" });
     await page.getByText("What do you want done?").first().waitFor();
+    // As if the person was pressing the key already when the request appeared.
+    await page.evaluate(() =>
+      new MutationObserver((_, watcher) => {
+        if (!document.querySelector(".ask")) return;
+        watcher.disconnect();
+        const end = performance.now() + 400;
+        const press = () => {
+          document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
+          if (performance.now() < end) requestAnimationFrame(press);
+        };
+        press();
+      }).observe(document.body, { childList: true, subtree: true }));
     await launch("Show the page");
-    await page.keyboard.press("a");
     assert.equal(await pressed.count(), 0, "nobody can have read it that fast");
     await page.getByRole("button", { name: "Approve once" }).click();
     await pressed.waitFor();
