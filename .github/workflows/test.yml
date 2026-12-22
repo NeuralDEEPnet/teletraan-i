@@ -38,9 +38,8 @@ jobs:
           cat "$HOME/Library/Application Support/Teletraan I/settings.json"
       - run: node probe/notify.ts
         if: always()
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: mac, path: shots }
+      - if: always()
+        run: for f in shots/*.png; do sips -s format jpeg -s formatOptions 55 --resampleWidth 1500 "$f" --out "${f%.png}.jpg" > /dev/null; done; ls -la shots; bash probe/show.sh shots/*.jpg
   windows:
     runs-on: windows-latest
     timeout-minutes: 8
@@ -75,6 +74,15 @@ jobs:
           Get-ChildItem $start | Select-Object Name | Out-String
       - run: node probe/notify.ts
         if: always()
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: windows, path: shots }
+      - if: always()
+        shell: powershell
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          Get-ChildItem shots -Filter *.png | ForEach-Object {
+            $p = [System.Drawing.Image]::FromFile($_.FullName); $c = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object MimeType -eq "image/jpeg"
+            $o = New-Object System.Drawing.Imaging.EncoderParameters 1; $o.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality, [long]60)
+            $p.Save(($_.FullName -replace "png$", "jpg"), $c, $o)
+          }
+      - if: always()
+        shell: bash
+        run: ls -la shots; bash probe/show.sh shots/*.jpg
