@@ -61,11 +61,13 @@ export function openRoom({ repo, tool, onEvent, onPlan, onBuilds, onBuildsEnd, r
     },
   });
   const builds = new BuildWatch(repo, {
-    onChange: onBuilds,
+    onChange() {
+      onBuilds?.();
+      autopilot.look();
+    },
     onEnd(ended) {
       if (room.coordinator) room.notice(room.coordinator, outcomeOf(ended));
       onBuildsEnd?.(ended);
-      autopilot.look();
     },
   });
   const autopilot = new Autopilot(room, {

@@ -1,9 +1,10 @@
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { pathOf } from "./reach.ts";
-import { targetOf, type Place } from "./remote.ts";
+import { isGitHub, targetOf, type Place } from "./remote.ts";
 import type { Readiness } from "./types.ts";
 import { commandFor } from "./which.ts";
 import { commonDirOf, git } from "./workspace.ts";
@@ -275,9 +276,6 @@ export class BuildReader {
   }
 }
 
-/** A company can have a GitHub of its own. */
-const isGitHub = ({ host }: Place, env = process.env) => host === "github.com" || host.endsWith(".ghe.com") || host === env.GH_HOST;
-
 /** For something that is not there, or that this account can't see. */
 function orNothing(error: Error): undefined {
   if (!/HTTP 404/.test(error.message)) throw error;
@@ -364,7 +362,7 @@ export function outcomeOf({ branch, state, list }: Builds): string {
 }
 
 export interface WatchOptions {
-  /** Called when something is different. */
+  /** Called when something is different, and after each look while something runs. */
   onChange?: () => void;
   /** Called once when builds that were seen running are over, and as soon as the first of them fails. */
   onEnd?: (builds: Builds) => void;
@@ -398,15 +396,12 @@ export class BuildWatch {
   latest?: Builds;
   /** What keeps the person from seeing their builds, if their project is on GitHub. */
   missing?: Exclude<Readiness["state"], "ready">;
+  /** Whether the project has something for GitHub to run. Then it is worth telling the person what is missing. */
+  hasWorkflows = false;
 
   constructor(repo: string, options: WatchOptions = {}) {
     this.#repo = repo;
     this.#options = options;
-  }
-
-  /** How the person's program for GitHub stands. Undefined if their project is not on GitHub. */
-  get gitHub(): Readiness["state"] | undefined {
-    return this.#place && (this.missing ?? "ready");
   }
 
   /** The page on GitHub that shows all of it. */
@@ -444,6 +439,7 @@ export class BuildWatch {
   async #look(): Promise<void> {
     clearTimeout(this.#clock);
     this.lookedAt = Date.now();
+    this.hasWorkflows = existsSync(join(this.#repo, ".github", "workflows"));
     const before = JSON.stringify([this.latest, this.missing]);
     try {
       const target = await targetOf(this.#repo);
@@ -451,9 +447,9 @@ export class BuildWatch {
       if (place?.project !== this.#place?.project) [this.#place, this.#reader, this.latest] = [place, place && new BuildReader(place, this.#options.env), undefined];
       const branch = target?.name ?? "";
       const found = await this.#reader?.read(branch);
-      // Right after a push, there is nothing to see yet.
-      const { commit } = this.#awaited ?? {};
-      const latest: Builds | undefined = found ?? (place && commit ? { project: place.project, branch, commit, title: "", state: "running", list: [] } : undefined);
+      // Right after a push, there is nothing to see yet, or only what ran for the commit before.
+      const { commit = found?.commit } = this.#awaited ?? {};
+      const latest: Builds | undefined = found?.commit === commit ? found : place && commit ? { project: place.project, branch, commit, title: "", state: "running", list: [] } : undefined;
       if (latest) latest.title ||= (await git(["-C", this.#repo, "log", "-1", "--format=%s", latest.commit]).catch(() => "")).trim();
       [this.latest, this.missing] = [latest, undefined];
     } catch (error) {
@@ -462,7 +458,7 @@ export class BuildWatch {
     }
     if (this.#isClosed) return;
     this.#goOn();
-    if (JSON.stringify([this.latest, this.missing]) !== before) this.#options.onChange?.();
+    if (this.isRunning || JSON.stringify([this.latest, this.missing]) !== before) this.#options.onChange?.();
   }
 
   /** Tells when builds are over, and looks again later while there is something to wait for. */

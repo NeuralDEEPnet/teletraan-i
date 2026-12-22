@@ -4,6 +4,7 @@ import { stripTypeScriptTypes } from "node:module";
 import { extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, powerSaveBlocker, protocol, session, shell, type IpcMainInvokeEvent } from "electron";
+import { github } from "../builds.ts";
 import type { Entry } from "../core.ts";
 import { outputOf } from "../process.ts";
 import { providers } from "../room.ts";
@@ -180,7 +181,7 @@ function openWindow(repo?: string): void {
         sendAll();
       },
       openPage(about, tool) {
-        const page = { get: providers.find(({ id }) => id === tool)?.website, "sign in": toolbox.signInPage(tool) }[about];
+        const page = { get: [...providers, github].find(({ id }) => id === tool)?.website, "sign in": toolbox.signInPage(tool ?? ""), builds: open.desk?.buildsPage() }[about];
         if (page?.startsWith("https://")) void shell.openExternal(page);
       },
     },
@@ -219,6 +220,7 @@ function openWindow(repo?: string): void {
   window.on("focus", () => {
     window.flashFrame(false);
     if (toolbox.view().tools.some(({ state }) => state !== "ready")) void toolbox.look();
+    open.desk?.lookAgain();
   });
   // The title is the project, and not what the page calls itself.
   window.on("page-title-updated", (event) => event.preventDefault());

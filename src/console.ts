@@ -229,12 +229,12 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
     });
     const task = agents.length === 0 ? await lastTime().catch(() => undefined) : undefined;
     // Not awaited, because GitHub can take a while. Without a sign-in, this only looks whether there is one now.
-    if (Date.now() - builds.lookedAt > (builds.missing ? 2000 : 60_000)) void builds.look();
+    if (builds.missing || Date.now() - builds.lookedAt > 60_000) void builds.look();
     tools ??= (await room.tools()).map(({ provider: { id, name, installer }, readiness: { state } }) => ({ id, name, state, canInstall: installer !== undefined }));
     const isNew = agents.length === 0 && (await problemWith(repo)) !== undefined;
-    const { broken, missing } = builds;
+    const { broken, missing, hasWorkflows } = builds;
     return nextSteps({
-      isNew, tools: missing === "signed out" ? [...tools, { ...github, state: missing, isExtra: true }] : tools, leads: await Promise.all(leads), lastTime: task && short(task, 60),
+      isNew, tools: missing === "signed out" && hasWorkflows ? [...tools, { ...github, state: missing, isExtra: true }] : tools, leads: await Promise.all(leads), lastTime: task && short(task, 60),
       branch: await branchOf(repo).catch(() => undefined), pushesTo: await pushesTo().catch(() => undefined), broken: broken.length > 0 ? short(namesOf(broken), 60) : undefined,
     });
   };
@@ -245,9 +245,9 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
     return target && (await unsentOf(repo, target)).count > 0 ? nameOf(target) : undefined;
   };
 
-  const say = async (text: string): Promise<string> => {
+  const say = async (text: string, title?: string): Promise<string> => {
     const isBusy = room.coordinator?.state === "working";
-    const { name } = room.direct(text, { provider: room.coordinator?.provider ?? (await pickTool()), repo });
+    const { name } = room.direct(text, { provider: room.coordinator?.provider ?? (await pickTool()), repo }, title);
     return isBusy ? `${name} reads this when it finishes what it is doing.` : "";
   };
 
@@ -387,7 +387,7 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
       return [
         `This pushes ${commits} to ${there}${target.place ? `, in ${clean(target.place.project)}` : ""}:`,
         quote([...titles, ...more].join("\n")),
-        ...(workflows.length > 0 ? [`They change what GitHub runs with the keys of your project: ${clean(list(workflows))}`] : []),
+        ...(workflows.length > 0 ? [`This changes what GitHub runs with the keys of your project: ${clean(list(workflows))}`] : []),
         "To go ahead, type: /push --yes",
       ].join("\n");
     },
@@ -399,8 +399,10 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
 
     async fix() {
       await builds.look();
-      if (builds.latest?.state !== "failed") return describeBuilds(builds);
-      return (await say(clean(await builds.askToFix()))) || `Teletraan looks into it. ${clean(outcomeOf(builds.latest))}`;
+      const { latest } = builds;
+      if (latest?.state !== "failed") return describeBuilds(builds);
+      const title = `Fix what failed on GitHub: ${namesOf(latest.list.filter(({ state }) => state === "failed"))}`;
+      return (await say(clean(await builds.askToFix()), clean(title))) || `Teletraan looks into it. ${clean(outcomeOf(latest))}`;
     },
 
     async resume() {

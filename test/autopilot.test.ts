@@ -71,6 +71,35 @@ describe("autopilot", { concurrency: 4, timeout: 60_000 }, () => {
     assert.deepEqual(notices(), ["Autopilot is off. Teletraan has no next step of its own."]);
   });
 
+  test("a build that failed comes before its own ideas, and it waits for one that runs", async (t) => {
+    let [isBroken, isRunning] = [false, true];
+    const { room, autopilot, say, run, runs, notices } = open(t, {
+      urgent: () => (isBroken ? { title: "Fix what failed: test", order: async () => ((isBroken = false), "The build failed. Its log is there.") } : undefined),
+      isAwaiting: () => isRunning,
+    });
+    autopilot.start(5);
+    const lead = say("Renew the page");
+    (await run(1)).finish();
+    await until(() => lead.state === "completed");
+    await sleep(100);
+    assert.deepEqual([autopilot.isOn, runs.length], [true, 1], "the build still runs");
+
+    [isBroken, isRunning] = [true, false];
+    autopilot.look();
+    const second = await run(2);
+    assert.match(second.options.prompt, /^The build failed\. Its log is there\.\n\nThe person turned on autopilot/);
+    assert.equal(lead.task, "Fix what failed: test");
+    await second.suggest("Add a title");
+    isBroken = true;
+    second.finish();
+    const third = await run(3);
+    assert.match(third.options.prompt, /^The build failed\./);
+    third.finish();
+    await until(() => !autopilot.isOn);
+    assert.deepEqual(notices(), ["Autopilot is off. Teletraan has no next step of its own."]);
+    assert.equal(room.pending.length, 0);
+  });
+
   test("a request that nobody answers is refused after a while, and the work goes on", async (t) => {
     const { room, autopilot, say, run } = open(t, { patience: 0.002 });
     say("Renew the page");

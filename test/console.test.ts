@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { describe, test, type TestContext } from "node:test";
 import { Autopilot } from "../src/autopilot.ts";
 import { BuildWatch } from "../src/builds.ts";
@@ -9,12 +9,13 @@ import { ControlRoom, type Entry } from "../src/core.ts";
 import { openLog } from "../src/log.ts";
 import { nextSteps, type Situation } from "../src/next.ts";
 import type { Provider } from "../src/types.ts";
+import { FakeGitHub, putOnGitHub } from "./fake-github.ts";
 import { git, puppet, putFiles, setup, until } from "./setup.ts";
 
 describe("console", { concurrency: 4, timeout: 60_000 }, () => {
   const open = (t: TestContext, more: Partial<Provider>[] = []) => {
     // Cleanup runs in the order it is asked for, and the agents must stop before their folder goes.
-    t.after(() => room.stopAll());
+    t.after(() => (builds.close(), room.stopAll()));
     const { repo, worktrees, home } = setup(t, { "page.txt": "old\n" });
     const { provider, runs } = puppet();
     const logFile = join(home, ".teletraan", "audit.jsonl");
@@ -28,12 +29,14 @@ describe("console", { concurrency: 4, timeout: 60_000 }, () => {
     const providers = [provider, ...more.map((changes) => ({ ...provider, ...changes }))];
     const room = new ControlRoom({ providers, record, attended: true, worktrees });
     const autopilot = new Autopilot(room, { pause: 0 });
-    const desk = createConsole(room, { repo, logFile, autopilot, builds: new BuildWatch(repo), earlier: async () => [] });
+    const builds = new BuildWatch(repo, { pause: 50, env: { ...process.env, PATH: [join(home, "github"), process.env.PATH].join(delimiter) } });
+    const desk = createConsole(room, { repo, logFile, autopilot, builds, earlier: async () => [] });
     const type = (line: string) => {
       const typed = readLine(line);
       return "message" in typed ? desk.say(typed.message) : desk.run(typed.command);
     };
-    return { type, desk, room, runs, repo, screen, logFile, autopilot };
+    const list = async () => (await desk.next()).map(({ title, does }) => ("command" in does ? `${title} /${does.command.join(" ")}` : title));
+    return { type, desk, list, room, runs, home, repo, screen, logFile, autopilot, builds };
   };
 
   test("a job from start to finish", async (t) => {
@@ -147,8 +150,7 @@ describe("console", { concurrency: 4, timeout: 60_000 }, () => {
   });
 
   test("it always says what comes next, and the ideas come from the coordinator", async (t) => {
-    const { type, desk, room, runs } = open(t, [{ id: "second", name: "Second" }]);
-    const list = async () => (await desk.next()).map(({ title, does }) => ("command" in does ? `${title} /${does.command.join(" ")}` : title));
+    const { type, desk, list, room, runs } = open(t, [{ id: "second", name: "Second" }]);
     assert.deepEqual(await list(), ["Look around, and suggest what to do"]);
     await type("Renew the page");
     await until(() => runs.length === 1);
@@ -183,6 +185,48 @@ describe("console", { concurrency: 4, timeout: 60_000 }, () => {
     assert.deepEqual(list({ tools: tools("not installed", "not installed") }), ["Install One", "Install Two"]);
     assert.deepEqual(list({ tools: tools("not installed", "signed out") }), ["Sign in to Two", "Install One"]);
     assert.deepEqual(list({ tools: tools("not installed", "ready") }), ["Look around, and suggest what to do"]);
+    const extra: Situation["tools"][number] = { id: "github", name: "GitHub", state: "signed out", isExtra: true };
+    assert.deepEqual(list({ tools: [...tools("not installed", "ready"), extra] }), ["Look around, and suggest what to do", "Sign in to GitHub, to see your builds"]);
+  });
+
+  test("a merge can be pushed after a look at what goes out, and what fails on GitHub can be fixed from here", async (t) => {
+    const { type, list, room, runs, home, repo, screen, builds } = open(t);
+    const github = new FakeGitHub(home);
+    const bare = putOnGitHub(home, repo);
+    const failing = [{ jobs: [{ name: "test (windows-latest)", ends: "failure", log: "not ok 1 - it adds" }, { name: "lint", ends: "success" }] }] as const;
+    const show = () => github.show("main", git(repo, "rev-parse", "HEAD"), failing.map(({ jobs }) => ({ jobs: [...jobs] })));
+    show();
+    assert.match(await type("/builds"), /^The build of main failed: test \(windows-latest\), at "Run npm test"\.\n {2}\w{7} Change the lantern\n {2}failed +test \(windows-latest\) +at "Run npm test"\n {2}passed +lint +40 s$/);
+    assert.deepEqual(await list(), ["Fix what failed: test (windows-latest) /fix", "Look around, and suggest what to do"]);
+
+    // The order holds a path of this computer, which doesn't belong into a commit.
+    assert.match(await type("/fix"), /^Teletraan looks into it\. The build of main failed/);
+    await until(() => runs.length === 1);
+    assert.match(runs[0]!.options.prompt, /^Fix what failed on GitHub: test \(windows-latest\)\n\nThe build of main on GitHub failed\.[^]*builds.\d+\.log, and that step begins at line 1\./);
+    assert.deepEqual(await list(), [], "it is on it");
+    putFiles(runs[0]!.options.cwd, { "page.txt": "new\n" });
+    runs[0]!.finish();
+    await until(() => room.coordinator!.state === "completed");
+    await type("/merge");
+    assert.equal(git(repo, "log", "-1", "--format=%B"), "Fix what failed on GitHub: test (windows-latest)");
+
+    assert.deepEqual(await list(), ["Push main to GitHub /push"]);
+    const before = git(repo, "--git-dir", bare, "rev-parse", "main");
+    assert.equal(await type("/push"), "This pushes 1 commit to main on GitHub, in someone/lantern:\n  | Fix what failed on GitHub: test (windows-latest)\nTo go ahead, type: /push --yes");
+    assert.equal(git(repo, "--git-dir", bare, "rev-parse", "main"), before, "nothing went out yet");
+    assert.equal(await type("/push --yes"), "");
+    assert.equal(screen.at(-1), "Teletraan: Pushed 1 commit to main on GitHub.");
+    assert.equal(git(repo, "--git-dir", bare, "rev-parse", "main"), git(repo, "rev-parse", "HEAD"));
+    assert.equal(await type("/push"), "Your commits are all in main on GitHub already.");
+    await until(() => builds.latest?.list.length === 0, "it to wait for the new builds");
+    assert.deepEqual(await list(), ["Look around, and suggest what to do"]);
+
+    show();
+    await until(() => builds.broken.length > 0, "the new failure");
+    await type("/fix");
+    await until(() => runs.length === 2);
+    assert.match(runs[1]!.options.prompt, /^The build of main on GitHub failed\./);
+    assert.equal(room.coordinator!.task, "Fix what failed on GitHub: test (windows-latest)", "after a merge, this is something new");
   });
 
   test("plain words go to the coordinator, and only what matters is shown", async (t) => {

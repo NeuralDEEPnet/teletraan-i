@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
+import { commandFor } from "./which.ts";
 import { branchOf, git } from "./workspace.ts";
 
 /** Where the person's branch goes when they push it. */
@@ -33,6 +34,9 @@ export function placeOf(address: string): Place | undefined {
   // GitHub also takes SSH on this name, for networks that close the usual port.
   return host && project.includes("/") ? { host: host.toLowerCase().replace(/^(ssh|www)\.(?=github\.com$)/, ""), project } : undefined;
 }
+
+/** A company can have a GitHub of its own. */
+export const isGitHub = ({ host }: Place, env = process.env): boolean => host === "github.com" || host.endsWith(".ghe.com") || host === env.GH_HOST;
 
 const websites: Record<string, string> = { "github.com": "GitHub", "gitlab.com": "GitLab", "bitbucket.org": "Bitbucket", "codeberg.org": "Codeberg" };
 /** What a person calls the place that a branch goes to. */
@@ -106,9 +110,24 @@ async function runApart([program, ...args]: string[], env: NodeJS.ProcessEnv): P
   return { ok: code === 0, text: text.trim() };
 }
 
+/** Lets GitHub's own program sign Git in, for this one command. The login goes from one to the other, and not through here. */
+function withGitHubSignIn([program, ...args]: string[]): string[] | undefined {
+  try {
+    const helper = commandFor("gh").map((word) => `'${word.replaceAll("\\", "/").replaceAll("'", "'\\''")}'`);
+    return [program!, "-c", "credential.helper=", "-c", `credential.helper=!${helper.join(" ")} auth git-credential`, ...args];
+  } catch {
+    return undefined;
+  }
+}
+
 /** Sends the person's branch out, as if they had typed "git push": with their own sign-in and their own hooks. */
 export async function push(repo: string, target: Target): Promise<void> {
-  const { ok, text } = await runApart(pushCommand(repo, target), { ...process.env, GIT_TERMINAL_PROMPT: "0" });
+  const command = pushCommand(repo, target);
+  const send = (command: string[]) => runApart(command, { ...process.env, GIT_TERMINAL_PROMPT: "0" });
+  let { ok, text } = await send(command);
+  // Git often has no login of its own where the person signed in to GitHub's program only.
+  const other = /could not read (Username|Password)|Authentication failed/.test(text) && target.place && isGitHub(target.place) ? withGitHubSignIn(command) : undefined;
+  if (!ok && other) ({ ok, text } = await send(other));
   if (ok) return;
   if (/could not read (Username|Password)|Authentication failed|Permission denied \(|Host key verification failed/.test(text)) {
     throw new PushProblem(`Git could not sign in to ${nameOf(target)} from here. Push once from a terminal, where it can ask you: git push`, true);

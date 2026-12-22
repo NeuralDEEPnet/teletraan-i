@@ -20,11 +20,11 @@ export const trailOf = (agent: string) => trails.get(agent) ?? [];
 
 /** What the person is looking at. */
 export const ui = {
-  /** The agent that is open. Without one, this is the coordinator. */
+  /** The agent that is open, or "builds". Without one, this is the coordinator. */
   selected: undefined as string | undefined,
   tab: "activity" as "activity" | "changes" | "limits",
   drawer: undefined as "log" | "command" | undefined,
-  dialog: undefined as "launch" | "tools" | "help" | undefined,
+  dialog: undefined as "launch" | "tools" | "help" | "push" | undefined,
   /** The last answer from the app that the person should read. */
   note: "",
   /** The request that got a first press, where it takes two. */
@@ -72,10 +72,12 @@ export async function run(...words: string[]): Promise<void> {
 }
 
 /** Starts drawing, and draws again each time something happens. */
-export function begin(render: () => void, onEntry: (entry: Entry) => void): void {
+export function begin(render: () => void, onEntry: (entry: Entry) => void, onView: (before: View) => void): void {
   draw = render;
   window.teletraan.listen((news) => {
+    const before = view;
     view = news.view;
+    onView(before);
     if (news.isAll) trails.clear();
     for (const entry of news.entries) {
       trails.set(entry.agent, [...trailOf(entry.agent), entry]);
@@ -88,8 +90,8 @@ export function begin(render: () => void, onEntry: (entry: Entry) => void): void
 
 export const agents = (): AgentView[] => view.desk?.agents ?? [];
 export const coordinator = () => agents().find((agent) => agent.coordinates);
-/** The agent whose panel is open. */
-export const selected = () => agents().find((agent) => agent.id === ui.selected) ?? coordinator();
+/** The agent whose panel is open. None while the builds are. */
+export const selected = () => (ui.selected === "builds" && view.desk?.builds ? undefined : agents().find((agent) => agent.id === ui.selected) ?? coordinator());
 export const requestsOf = (agent: AgentView | undefined): RequestView[] => view.desk?.requests.filter((request) => request.agent === agent?.id) ?? [];
 /** Whether there is a tool that agents can run on. */
 export const isAnyReady = () => view.tools.some(({ state }) => state === "ready");

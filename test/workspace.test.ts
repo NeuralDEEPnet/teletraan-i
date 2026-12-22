@@ -82,11 +82,16 @@ describe("an agent's copy", { concurrency: 4, timeout: 60_000 }, () => {
     ]);
   });
 
-  test("changes that bring in packages are pointed out", () => {
+  test("changes that bring in packages, or that others run, are pointed out", () => {
     assert.equal(adviceOn(["src/a.ts", "docs/requirements.md", "go.modest"]), undefined);
     assert.match(adviceOn(["a.ts", "package.json", "package-lock.json"])!, /^Look at package\.json and package-lock\.json before you merge\./);
     assert.match(adviceOn(["api/pyproject.toml"])!, /^Look at api\/pyproject\.toml before/);
     assert.match(adviceOn(["a/go.mod", "b/go.mod", "c/go.mod", "d/go.mod"])!, /^Look at a\/go\.mod, b\/go\.mod, and 2 more like that before/);
+    const [packages, workflows, hooks, ...more] = adviceOn([".github/workflows/ci.yml", ".husky/pre-push", "package.json", ".github/notes.md"])!.split("\n");
+    assert.match(packages!, /^Look at package\.json before/);
+    assert.match(workflows!, /^Look at \.github\/workflows\/ci\.yml before/);
+    assert.match(hooks!, /^Look at \.husky\/pre-push before/);
+    assert.deepEqual(more, []);
   });
 
   test("its packages have a place of their own, which goes when it goes", async (t) => {
