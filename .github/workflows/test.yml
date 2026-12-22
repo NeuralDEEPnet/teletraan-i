@@ -6,7 +6,7 @@ jobs:
   tests:
     runs-on: macos-latest
     timeout-minutes: 6
-    strategy: { fail-fast: false, matrix: { round: [1, 2, 3, 4, 5, 6, 7, 8] } }
+    strategy: { fail-fast: false, matrix: { round: [1, 2, 3, 4, 5, 6, 7, 8, 9] } }
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
@@ -14,7 +14,7 @@ jobs:
         with: { node-version: 22 }
       - run: npm ci && npx install-electron && npm install --global @anthropic-ai/claude-code@2.1.354
       - run: |
-          mkdir -p shots; began=$SECONDS
+          set +e; mkdir -p shots; began=$SECONDS
           DEBUG=pw:api,pw:browser npm test > tap.log 2> err.log & pid=$!
           while kill -0 $pid 2>/dev/null; do
             sleep 1; if [ $((SECONDS - began)) -eq 118 ]; then screencapture -x -t jpg shots/late.jpg; ps -axo pid,ppid,etime,command | grep -vE "/System/|/usr/libexec|/usr/sbin|/Library/Apple" | tail -n 60 | cut -c1-220 > ps.log; fi

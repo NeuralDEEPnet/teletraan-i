@@ -9,7 +9,7 @@ import { clean, describeBuilds, describeSteps, help, readLine, words } from "./c
 import { isBusy } from "./core.ts";
 import type { Step } from "./next.ts";
 import { openApp } from "./open-app.ts";
-import { canMakeSandbox, openRoom, providers, sandboxStep } from "./room.ts";
+import { aboutAsking, asksFirst, canMakeSandbox, openRoom, providers, sandboxStep } from "./room.ts";
 import { commandFor, installWith, lookInNewPlaces } from "./which.ts";
 import { holdsHome, problemWith } from "./workspace.ts";
 
@@ -280,6 +280,7 @@ terminal?.on("line", (line) => {
 
 if (terminal) {
   void canMakeSandbox().then((can) => can || print(`This computer doesn't let agents make their sandbox yet. Set that up once, in another terminal:\n  ${sandboxStep}`));
+  if (asksFirst) print(aboutAsking);
   print(`Teletraan I works on copies of ${repo}. Say what you want done, or type /help.`);
 }
 const problem = command[0] === "begin" ? undefined : await problemWith(repo);

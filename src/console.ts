@@ -7,6 +7,7 @@ import { askWhatIsLeft } from "./plan.ts";
 import { nextSteps, type Lead, type Situation, type Step } from "./next.ts";
 import { removeRecord, type EarlierRoom } from "./records.ts";
 import { nameOf, push, pushCommand, PushProblem, targetOf, unsentOf, type Target } from "./remote.ts";
+import { asksFirst } from "./room.ts";
 import { adviceOn, beginProject, branchOf, changedFiles, changesTo, changeSummary, headOf, holdsHome, keepChanges, mergeBranch, problemWith, removeWorkspace, standing, type Workspace } from "./workspace.ts";
 
 export const help = `/next                      what you can do now. To do one of these, type its number
@@ -57,7 +58,7 @@ const short = (text: string, length = 100) => {
 /** A request in full. Nothing is shortened, because the person decides on what they see here. */
 function describeRequest(name: string, { number, request, risks }: Pick<Pending, "number" | "request" | "risks">): string {
   return [
-    `#${number} ${name} asks for ${request.action === "command" ? "a command outside its limits" : `a ${clean(request.action)}`}`,
+    `#${number} ${name} asks for ${request.action === "command" ? `a command${asksFirst ? "" : " outside its limits"}` : `a ${clean(request.action)}`}`,
     quote(request.detail),
     ...(request.reason ? [quote(`It says: ${request.reason}`, "  ")] : []),
     ...(risks.length > 0 ? [`  Careful: this ${risks.join(" and ")}.`] : []),
