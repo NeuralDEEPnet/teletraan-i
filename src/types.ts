@@ -69,6 +69,8 @@ export interface Readiness {
 
 export interface Provider {
   id: string;
+  /** What people call it. */
+  name: string;
   /** Where the person gets the provider's own program. */
   website: string;
   /** What to pass to that program to sign in. The sign-in itself never passes through Teletraan I. */

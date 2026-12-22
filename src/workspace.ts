@@ -29,7 +29,7 @@ const noPrograms = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/nul
 
 /** Gives an agent its own git worktree and branch, outside the user's checkout. It starts from another agent's snapshot if one is given. */
 export async function createWorkspace(repo: string, id: string, root: string, snapshot?: string): Promise<Workspace> {
-  const top = (await git(["-C", repo, "rev-parse", "--show-toplevel"])).trim();
+  const top = await topOf(repo);
   const branch = `teletraan/${id}`;
   const path = join(root, basename(top), id);
   await mkdir(dirname(path), { recursive: true });
@@ -67,6 +67,15 @@ export const changedFiles = async (workspace: Workspace) => (await diff(workspac
 export const changeSummary = (workspace: Workspace) => diff(workspace, "--stat");
 export const changesTo = (workspace: Workspace, file: string) => diff(workspace, "--", `:(top,literal)${file}`);
 
+/** How many lines changed in each file. Git doesn't count them in a file that isn't text. */
+export async function changeCounts(workspace: Workspace): Promise<{ file: string; added?: number; removed?: number }[]> {
+  const rows = (await diff(workspace, "--numstat", "-z", "--no-renames")).split("\0").filter(Boolean);
+  return rows.map((row) => {
+    const [, added, removed, file] = row.match(/^(\S+)\t(\S+)\t([^]*)$/)!;
+    return added === "-" ? { file: file! } : { file: file!, added: Number(added), removed: Number(removed) };
+  });
+}
+
 /** Saves the copy as it is now in a commit on no branch, so that other agents can read it or start from it. */
 export const takeSnapshot = (workspace: Workspace): Promise<string> =>
   withEverything(workspace, async (env) => {
@@ -77,6 +86,9 @@ export const takeSnapshot = (workspace: Workspace): Promise<string> =>
     const author = { GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email };
     return (await safeGit(workspace, ["commit-tree", tree, "-p", head, "-m", "Work in progress"], author)).trim();
   });
+
+/** The top folder of the repo that this folder is in. */
+export const topOf = async (folder: string) => resolve((await git(["-C", folder, "rev-parse", "--show-toplevel"])).trim());
 
 /** Where Git keeps the data of the repo that this folder is in. The same for the repo and all copies of it. */
 export const commonDirOf = async (repo: string) => resolve((await git(["-C", repo, "rev-parse", "--path-format=absolute", "--git-common-dir"])).trim());
@@ -112,6 +124,23 @@ export async function removeWorkspace(workspace: Workspace, keepBranch: boolean)
   const { commonDir, path, branch } = workspace;
   await git(["--git-dir", commonDir, ...noPrograms, "worktree", "remove", "--force", path]);
   if (!keepBranch) await git(["--git-dir", commonDir, "branch", "--quiet", "-D", branch]);
+}
+
+/** Brings an agent's branch into the branch that the person is on. If that doesn't work, everything stays as it was. */
+export async function mergeBranch(repo: string, { branch }: Workspace): Promise<void> {
+  const inRepo = (...args: string[]) => git(["-C", repo, ...noPrograms, ...args]);
+  const isMerging = () => inRepo("rev-parse", "--quiet", "--verify", "MERGE_HEAD").then(() => true, () => false);
+  if (await isMerging()) throw new Error("You are in the middle of a merge already. Finish that one first.");
+  try {
+    // The changes can hold hooks, and those must not run before the person had a chance to look.
+    await inRepo("merge", "--quiet", "--no-edit", branch);
+  } catch (error) {
+    if (!(await isMerging())) throw error;
+    const clash = (await inRepo("diff", "--name-only", "--diff-filter=U", "-z")).split("\0").filter(Boolean);
+    await inRepo("merge", "--abort");
+    if (clash.length === 0) throw error;
+    throw new Error(`Nothing was merged, because your branch now has other changes in the same place: ${clash.join(", ")}.`);
+  }
 }
 
 /** Commits the agent's changes to its branch. Returns false when there is nothing to commit. */

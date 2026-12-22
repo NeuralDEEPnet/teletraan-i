@@ -1,0 +1,268 @@
+import { readFileSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { stripTypeScriptTypes } from "node:module";
+import { extname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, powerSaveBlocker, protocol, shell, type IpcMainInvokeEvent } from "electron";
+import type { Entry } from "../core.ts";
+import { outputOf } from "../process.ts";
+import { providers, sandboxHelp } from "../room.ts";
+import { topOf } from "../workspace.ts";
+import { openDesk, type Desk } from "./desk.ts";
+import { openToolbox, type Toolbox } from "./toolbox.ts";
+import type { News, WindowCalls } from "./view.ts";
+
+const address = "teletraan://app/";
+const inPage = (name: string) => fileURLToPath(new URL(`page/${name}`, import.meta.url));
+
+interface Open {
+  window: BrowserWindow;
+  desk?: Desk;
+  calls: WindowCalls;
+  /** Tells the page what is different. */
+  send(): void;
+}
+const windows = new Map<number, Open>();
+let toolbox: Toolbox;
+
+// What the app remembers by itself. Everything about the work is in the core's own files.
+const settingsFile = () => join(app.getPath("userData"), "settings.json");
+function recent(): string[] {
+  try {
+    return JSON.parse(readFileSync(settingsFile(), "utf8")).recent;
+  } catch {
+    return [];
+  }
+}
+const remember = (repo: string) => writeFileSync(settingsFile(), JSON.stringify({ recent: [...new Set([repo, ...recent()])].slice(0, 8) }, null, 2));
+
+/** Shows what is new, in all windows. */
+function sendAll(): void {
+  windows.forEach(({ send }) => send());
+}
+
+let awake: number | undefined;
+/** Keeps the computer from falling asleep while agents work, and shows on the app's icon how many requests wait. */
+function onWork(): void {
+  const desks = [...windows.values()].flatMap(({ desk }) => desk ?? []);
+  const isWorking = desks.some((desk) => desk.busy() > 0);
+  if (isWorking && awake === undefined) awake = powerSaveBlocker.start("prevent-app-suspension");
+  if (!isWorking && awake !== undefined) awake = void powerSaveBlocker.stop(awake);
+  app.setBadgeCount(desks.reduce((count, desk) => count + desk.view().requests.length, 0));
+}
+
+function openWindow(repo?: string): void {
+  const window = new BrowserWindow({
+    width: 1480, height: 920, minWidth: 1120, minHeight: 700, title: "Teletraan I", backgroundColor: "#cc6c1c", autoHideMenuBar: true,
+    titleBarStyle: "hidden", titleBarOverlay: { color: "#00000000", symbolColor: "#2b1003", height: 62 }, trafficLightPosition: { x: 18, y: 24 },
+    webPreferences: { preload: inPage("../preload.cjs"), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false },
+  });
+  const id = window.webContents.id;
+  let fresh: Entry[] = [];
+  let [isSending, isNewTrail, isLeaving] = [false, false, false];
+
+  /** Sends what is new, together with anything else that happens in the same moment. */
+  const send = () => {
+    if (isSending) return;
+    isSending = true;
+    setImmediate(() => {
+      isSending = false;
+      if (window.isDestroyed()) return;
+      const news: News = {
+        view: { ...toolbox.view(), desk: open.desk?.view(), recent: recent() },
+        entries: isNewTrail ? open.desk?.trail ?? [] : fresh,
+        isAll: isNewTrail,
+      };
+      window.webContents.send("news", news);
+      fresh = [];
+      isNewTrail = false;
+      onWork();
+    });
+  };
+
+  const useProject = async (path: string): Promise<string> => {
+    const top = await topOf(path).catch(() => undefined);
+    if (!top) return "That folder is not a Git repository. Teletraan I needs one to work on.";
+    remember(top);
+    // Agents in this window stay with their own project.
+    if (open.desk && open.desk.view().agents.length > 0) {
+      openWindow(top);
+      return "";
+    }
+    await open.desk?.close();
+    window.setTitle(`${top.split(/[\\/]/).at(-1)} - Teletraan I`);
+    open.desk = openDesk(top, {
+      onEntry(entry) {
+        fresh.push(entry);
+        send();
+      },
+      onCall(title, text) {
+        if (window.isFocused()) return;
+        const call = new Notification({ title, body: text.slice(0, 200) });
+        call.on("click", () => (window.show(), window.focus()));
+        call.show();
+        window.flashFrame(true);
+      },
+      onChange(isNew = false) {
+        isNewTrail ||= isNew;
+        send();
+      },
+    });
+    isNewTrail = true;
+    send();
+    return "";
+  };
+
+  const open: Open = {
+    window,
+    send,
+    calls: {
+      start() {
+        isNewTrail = true;
+        send();
+      },
+      async openProject(path) {
+        // The page can only name a project that the person opened before.
+        if (path !== undefined) return recent().includes(path) ? useProject(path) : "";
+        const { filePaths } = await dialog.showOpenDialog(window, { title: "Open a project", buttonLabel: "Open", properties: ["openDirectory"] });
+        return filePaths[0] ? useProject(filePaths[0]) : "";
+      },
+      openPage(about, tool = "") {
+        const page = { get: providers.find(({ id }) => id === tool)?.website, "sign in": toolbox.signInPage(tool), sandbox: sandboxHelp }[about];
+        if (page?.startsWith("https://")) void shell.openExternal(page);
+      },
+    },
+  };
+  windows.set(id, open);
+
+  async function leave(): Promise<void> {
+    const busy = open.desk?.busy() ?? 0;
+    if (busy > 0) {
+      const { response } = await dialog.showMessageBox(window, {
+        type: "question",
+        message: busy === 1 ? "An agent is still busy." : `${busy} agents are still busy.`,
+        detail: "If you close this window, they stop. Their files stay as they are, and you can carry on next time.",
+        buttons: ["Stop and close", "Keep working"],
+        defaultId: 1,
+        cancelId: 1,
+      });
+      if (response !== 0) return void (isQuitting = false);
+    }
+    isLeaving = true;
+    window.hide();
+    await open.desk?.close();
+    window.destroy();
+  }
+
+  window.on("close", (event) => {
+    if (isLeaving) return;
+    event.preventDefault();
+    void leave();
+  });
+  window.on("closed", () => {
+    windows.delete(id);
+    onWork();
+    if (windows.size === 0 && (isQuitting || process.platform !== "darwin")) app.quit();
+  });
+  window.on("focus", () => {
+    window.flashFrame(false);
+    if (toolbox.view().tools.some(({ state }) => state !== "ready")) void toolbox.look();
+  });
+  // Nothing that an agent wrote can lead this window somewhere else.
+  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  window.webContents.on("will-navigate", (event) => event.preventDefault());
+  window.webContents.on("render-process-gone", () => isLeaving || window.webContents.reload());
+
+  window.on("page-title-updated", (event) => event.preventDefault());
+
+  void window.loadURL(address);
+  if (repo) void useProject(repo).then((problem) => void (problem && dialog.showMessageBox(window, { type: "info", message: problem, detail: repo })));
+}
+
+const types: Record<string, string> = { ".html": "text/html", ".css": "text/css", ".ts": "text/javascript", ".woff2": "font/woff2" };
+// The page can load its own files and nothing else, and can't turn text into markup or code.
+const rules = [
+  "default-src 'none'", "script-src 'self'", "style-src 'self'", "font-src 'self'", "img-src data:",
+  "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'", "require-trusted-types-for 'script'", "trusted-types 'none'",
+].join("; ");
+
+/** The browser can't read TypeScript, so the page gets its code without the types. Node calls this an experiment, which nobody needs to read. */
+function withoutTypes(code: string): string {
+  const { emitWarning } = process;
+  process.emitWarning = () => {};
+  try {
+    return stripTypeScriptTypes(code);
+  } finally {
+    process.emitWarning = emitWarning;
+  }
+}
+
+/** Hands the page its own files, and nothing else. */
+async function serve({ url }: Request): Promise<Response> {
+  const name = new URL(url).pathname.slice(1) || "index.html";
+  if (name !== "preact.mjs" && !/^(fonts\/)?[\w-]+\.(html|css|ts|woff2)$/.test(name)) return new Response(null, { status: 404 });
+  const file = name === "preact.mjs" ? fileURLToPath(import.meta.resolve("preact")) : inPage(name);
+  const content = await readFile(file).catch(() => undefined);
+  if (!content) return new Response(null, { status: 404 });
+  const body = name.endsWith(".ts") ? withoutTypes(String(content)).replaceAll('from "preact"', 'from "/preact.mjs"') : new Uint8Array(content);
+  return new Response(body, { headers: { "content-type": types[extname(name)] ?? "text/javascript", "content-security-policy": rules } });
+}
+
+/** Does what the page asks for. An error comes back as text for the person. */
+async function onCall(event: IpcMainInvokeEvent, name: string, args: unknown[]): Promise<{ value?: unknown; problem?: string }> {
+  const open = windows.get(event.sender.id);
+  if (!open || event.senderFrame?.parent !== null || !event.senderFrame.url.startsWith(address)) throw new Error("Only the app's own page can ask for something");
+  const calls: Record<string, (...args: any[]) => unknown> = { ...open.calls, ...toolbox.calls, ...open.desk?.calls };
+  if (!Object.hasOwn(calls, name)) throw new Error(`There is no call ${name}`);
+  try {
+    return { value: await calls[name]!(...args) };
+  } catch (error) {
+    return { problem: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/** The project named when the app was started, if any. */
+function projectIn(argv: string[], folder: string): string | undefined {
+  // When run from source, the first word is the app's own folder.
+  const [given] = argv.slice(1).filter((word) => !word.startsWith("-")).slice(app.isPackaged ? 0 : 1);
+  return given && resolve(folder, given);
+}
+
+/** An app that was started from the desktop doesn't know where the person's shell finds its programs. */
+async function useShellPath(): Promise<void> {
+  if (!app.isPackaged || process.platform === "win32" || !process.env.SHELL) return;
+  const mark = "teletraan-path";
+  const { text } = await outputOf([process.env.SHELL, "-ilc", `printf %s "${mark}$PATH${mark}"`], process.env);
+  process.env.PATH = text.split(mark)[1] || process.env.PATH;
+}
+
+let isQuitting = false;
+app.on("before-quit", () => (isQuitting = true));
+// Handled where each window closes, because a window first stops its agents.
+app.on("window-all-closed", () => {});
+app.on("activate", () => windows.size === 0 && openWindow());
+app.on("second-instance", (_, argv, folder, project) => openWindow((project as { path?: string }).path ?? projectIn(argv, folder)));
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+  process.on(signal, () => void Promise.all([...windows.values()].map(({ desk }) => desk?.close())).then(() => app.exit()));
+}
+
+protocol.registerSchemesAsPrivileged([{ scheme: "teletraan", privileges: { standard: true, secure: true } }]);
+
+if (!app.requestSingleInstanceLock({ path: projectIn(process.argv, process.cwd()) })) app.exit();
+else {
+  // Not awaited: the app gets ready only after this file has run.
+  void app.whenReady().then(async () => {
+    protocol.handle("teletraan", serve);
+    ipcMain.handle("call", onCall);
+    Menu.setApplicationMenu(Menu.buildFromTemplate([
+      ...(process.platform === "darwin" ? [{ role: "appMenu" as const }] : []),
+      { label: "File", submenu: [{ label: "New window", accelerator: "CmdOrCtrl+N", click: () => openWindow() }, { role: "close" }] },
+      { role: "editMenu" }, { role: "viewMenu" }, { role: "windowMenu" },
+    ]));
+    toolbox = openToolbox(sendAll);
+    openWindow(projectIn(process.argv, process.cwd()) ?? recent()[0]);
+    await useShellPath();
+    await toolbox.look();
+  });
+  app.on("will-quit", () => toolbox?.close());
+}

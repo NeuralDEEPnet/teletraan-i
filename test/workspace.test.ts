@@ -2,13 +2,17 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test, type TestContext } from "node:test";
-import { changedFiles, changesTo, changeSummary, createWorkspace, keepChanges } from "../src/workspace.ts";
+import { changeCounts, changedFiles, changesTo, changeSummary, createWorkspace, keepChanges, mergeBranch } from "../src/workspace.ts";
 import { git, putFiles, setup } from "./setup.ts";
 
 describe("an agent's copy", { concurrency: 4, timeout: 60_000 }, () => {
   const open = async (t: TestContext, files: Record<string, string>) => {
     const place = setup(t, files);
     return { ...place, workspace: await createWorkspace(place.repo, "heron-1", place.worktrees) };
+  };
+  const commitAll = (repo: string) => {
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "my own work");
   };
 
   test("many can be made at the same moment", async (t) => {
@@ -39,6 +43,50 @@ describe("an agent's copy", { concurrency: 4, timeout: 60_000 }, () => {
     const { workspace } = await open(t, { "a.txt": "old\n" });
     putFiles(workspace.path, { "a.txt": "new\n" });
     assert.deepEqual(await changedFiles(workspace), ["a.txt"]);
+  });
+
+  test("the lines that changed are counted for each file", async (t) => {
+    const { workspace } = await open(t, { "a.txt": "one\ntwo\nthree\n", "gone.txt": "x\n" });
+    putFiles(workspace.path, { "a.txt": "one\n2\nthree\nfour\n", "sub/new file.txt": "new\n", "picture.png": "\0\0\0" });
+    rmSync(join(workspace.path, "gone.txt"));
+    assert.deepEqual(await changeCounts(workspace), [
+      { file: "a.txt", added: 2, removed: 1 },
+      { file: "gone.txt", added: 0, removed: 1 },
+      { file: "picture.png" },
+      { file: "sub/new file.txt", added: 1, removed: 0 },
+    ]);
+  });
+
+  test("a merge brings its branch into the person's, next to what they did meanwhile", async (t) => {
+    const { repo, workspace } = await open(t, { "a.txt": "old\n", "b.txt": "old\n" });
+    putFiles(workspace.path, { "a.txt": "new\n" });
+    await keepChanges(workspace, "Improve things");
+    putFiles(repo, { "own.txt": "mine\n" });
+    commitAll(repo);
+    putFiles(repo, { "b.txt": "not committed\n" });
+    await mergeBranch(repo, workspace);
+    assert.equal(readFileSync(join(repo, "a.txt"), "utf8").trim(), "new");
+    assert.equal(git(repo, "status", "--porcelain"), "M b.txt", "what they did not commit is still there");
+  });
+
+  test("a merge that doesn't fit changes nothing", async (t) => {
+    const { repo, workspace } = await open(t, { "a.txt": "old\n" });
+    putFiles(workspace.path, { "a.txt": "new\n" });
+    await keepChanges(workspace, "Improve things");
+    putFiles(repo, { "a.txt": "not committed\n" });
+    await assert.rejects(mergeBranch(repo, workspace), /would be overwritten/);
+    assert.equal(readFileSync(join(repo, "a.txt"), "utf8"), "not committed\n");
+
+    putFiles(repo, { "a.txt": "mine\n" });
+    commitAll(repo);
+    const head = git(repo, "rev-parse", "HEAD");
+    await assert.rejects(mergeBranch(repo, workspace), /^Error: Nothing was merged, because your branch now has other changes in the same place: a\.txt\.$/);
+    assert.deepEqual([git(repo, "rev-parse", "HEAD"), git(repo, "status", "--porcelain")], [head, ""]);
+
+    assert.throws(() => git(repo, "merge", "-q", workspace.branch));
+    const status = git(repo, "status", "--porcelain");
+    await assert.rejects(mergeBranch(repo, workspace), /in the middle of a merge/);
+    assert.equal(git(repo, "status", "--porcelain"), status, "the merge they are working on is still there");
   });
 
   test("a program that an agent plants for Git to run is never run", async (t) => {

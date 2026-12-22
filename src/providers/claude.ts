@@ -39,6 +39,7 @@ const ownEnv = (env = process.env) => agentEnv(env, /^(ANTHROPIC|CLAUDE)_/);
 /** Drives the user's own, unmodified Claude Code. Sign-in stays inside Claude Code. */
 export const claude: Provider = {
   id: "claude",
+  name: "Claude Code",
   website: "https://code.claude.com/docs/en/setup",
   signIn: ["auth", "login"],
 
@@ -48,7 +49,7 @@ export const claude: Provider = {
       const { text } = await outputOf([...commandFor("claude", pathOf(env)), "auth", "status", "--json"], env);
       const { loggedIn, subscriptionType, authMethod } = JSON.parse(text);
       if (!loggedIn) return { state: "signed out" };
-      return { state: "ready", detail: subscriptionType ? `${subscriptionType} plan` : authMethod };
+      return { state: "ready", detail: subscriptionType ? `${subscriptionType} plan` : authMethod?.replace("api_key", "API key") };
     } catch (error) {
       return { state: "not installed", detail: (error as Error).message };
     }

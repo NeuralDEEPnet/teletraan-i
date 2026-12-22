@@ -100,6 +100,7 @@ function open(executable: string, cwd: string, env: NodeJS.ProcessEnv, handlers?
 /** Drives the user's own Codex through `codex app-server`. Sign-in stays inside Codex. */
 export const codex: Provider = {
   id: "codex",
+  name: "Codex",
   website: "https://learn.chatgpt.com/docs",
   signIn: ["login"],
 

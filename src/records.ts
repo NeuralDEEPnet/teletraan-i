@@ -52,14 +52,16 @@ function readEntry(file: string): Partial<Entry> | undefined {
 
 const doorOf = (folder: string, room: string) => (process.platform === "win32" ? `\\\\.\\pipe\\teletraan-${room}` : join(folder, `${room}.sock`));
 
-/** Shows other programs that this room is in use. The system takes that back however this program ends. */
-export function markOpen(folder: string, room: string): void {
+/** Shows other programs that this room is in use, until the returned function is called or this program ends in any way. */
+export function markOpen(folder: string, room: string): () => void {
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   const server = createServer((socket) => socket.destroy()).listen(doorOf(folder, room));
   // Without it, all that is lost is this protection.
   server.on("error", () => {});
   server.unref();
-  process.once("exit", () => server.close());
+  const close = () => void server.close();
+  process.once("exit", close);
+  return close;
 }
 
 export const isOpen = (folder: string, room: string): Promise<boolean> =>

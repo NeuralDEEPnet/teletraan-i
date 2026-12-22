@@ -81,8 +81,7 @@ describe("work from an earlier run", { concurrency: 4, timeout: 60_000 }, () => 
     assert.ok(!existsSync(join(second.options.cwd, "own.txt")), "not while its own work is not merged");
     second.finish();
     await until(() => room.coordinator!.state === "completed");
-    const [, merge] = (await type("/keep")).match(/git merge (\S+)/)!;
-    git(repo, "merge", "-q", "--no-edit", merge!);
+    assert.match(await type("/merge"), /^Merged /);
 
     await type("Now the footer");
     const third = await run(3);

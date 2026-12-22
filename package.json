@@ -1,16 +1,22 @@
 {
   "name": "teletraan-i",
+  "productName": "Teletraan I",
   "version": "0.0.1",
   "private": true,
   "description": "A control room for coding agents.",
   "license": "Apache-2.0",
   "type": "module",
   "engines": { "node": ">=22.18" },
+  "main": "src/app/main.ts",
   "bin": { "teletraan": "src/cli.ts" },
   "scripts": {
-    "typecheck": "tsc --noEmit",
+    "app": "electron .",
+    "typecheck": "tsc && tsc -p src/app/page",
     "test": "node --test --test-timeout=180000 test/*.test.ts"
   },
-  "dependencies": { "@anthropic-ai/claude-agent-sdk": "0.3.354" },
-  "devDependencies": { "@openai/codex": "0.179.0", "@types/node": "^22", "typescript": "^5.9" }
+  "dependencies": { "@anthropic-ai/claude-agent-sdk": "0.3.354", "preact": "^11.3.0", "zod": "^4.6.7" },
+  "devDependencies": {
+    "@openai/codex": "0.179.0", "@types/node": "^22", "electron": "45.8.2", "playwright-core": "1.66.1", "typescript": "^5.9"
+  },
+  "overrides": { "electron": { "@types/node": "$@types/node" } }
 }

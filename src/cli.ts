@@ -1,20 +1,12 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
 import { clearLine, createInterface, cursorTo } from "node:readline";
 import { parseArgs, styleText } from "node:util";
-import { createConsole, help, readLine } from "./console.ts";
-import { ControlRoom, type Agent, type Entry } from "./core.ts";
-import { openLog } from "./log.ts";
-import { claude } from "./providers/claude.ts";
-import { codex } from "./providers/codex.ts";
-import { outputOf } from "./process.ts";
-import { isOpen, markOpen, readRecords, saveRecord, type EarlierRoom } from "./records.ts";
-import type { Provider } from "./types.ts";
+import { help, readLine } from "./console.ts";
+import { isBusy } from "./core.ts";
+import { canMakeSandbox, openRoom, providers, sandboxHelp } from "./room.ts";
 import { commandFor } from "./which.ts";
-import { commonDirOf } from "./workspace.ts";
 
 const usage = `Usage: teletraan [options] ["what you want done" | command]
 
@@ -63,10 +55,6 @@ if (command[0] === "help") {
   console.log(usage);
   process.exit(0);
 }
-const folder = join(homedir(), ".teletraan");
-const [logFile, worktrees] = [join(folder, "audit.jsonl"), join(folder, "worktrees")];
-/** Tells this run apart from earlier ones, and from others that are open now. */
-const roomId = randomUUID();
 /** These print something and are finished, also in a terminal. */
 const lookupOnly = ["log", "tools", "clean"].includes(command[0]!);
 // Only a person at a real terminal can approve anything.
@@ -86,37 +74,24 @@ function print(text: string): void {
   terminal?.prompt(true);
 }
 
-const isBusy = (agent: Agent) => agent.state === "waiting" || agent.state === "working";
 const exitWhenIdle = () => {
   if (terminal || room.agents.some(isBusy)) return;
   process.exit(lookupOnly || (room.agents.length > 0 && room.agents.every((agent) => agent.state === "completed")) ? 0 : 1);
 };
 
-const providers: Provider[] = [claude, codex];
-const write = openLog(logFile);
-const room = new ControlRoom({
-  providers,
+const { room, console: desk } = openRoom({
+  repo,
+  tool,
   attended: terminal !== undefined,
   maxAgents,
   maxMinutes,
-  worktrees,
-  save: (saved) => saveRecord(roomId, saved),
-  record(entry: Entry) {
-    write(entry);
+  onEvent(entry) {
     const text = desk.headline(entry);
     if (text !== "") print(entry.type === "asked" ? styleText("yellow", text) : text);
     // The coordinator hears about its agents just after this.
     if (entry.type === "finished") setImmediate(exitWhenIdle);
   },
 });
-/** What earlier runs left behind here. Leaves out this one, and those that are still open in another window. */
-async function earlier(): Promise<EarlierRoom[]> {
-  const rooms = readRecords(worktrees, await commonDirOf(repo));
-  const inUse = await Promise.all(rooms.map(({ id }) => id === roomId || isOpen(folder, id)));
-  return rooms.filter((_, index) => !inUse[index]);
-}
-const desk = createConsole(room, { repo, tool, logFile, earlier });
-if (!lookupOnly) markOpen(folder, roomId);
 
 /**
  * Signs in to one tool, or to each one that needs it. This hands the terminal to the provider's own program,
@@ -132,7 +107,7 @@ async function login(name: string | undefined): Promise<string> {
   try {
     for (const { provider, readiness } of wanted) {
       if (readiness.state === "not installed") continue;
-      console.log(`\nSigning in to ${provider.id}. This is its own program. Teletraan I doesn't see what you type here.\n`);
+      console.log(`\nSigning in to ${provider.name}. This is its own program. Teletraan I doesn't see what you type here.\n`);
       const [program, ...args] = commandFor(provider.id);
       await new Promise((done) => spawn(program, [...args, ...provider.signIn], { stdio: "inherit" }).on("close", done).on("error", done));
     }
@@ -172,15 +147,8 @@ terminal?.on("line", async (line) => {
   print(await act(typed.command));
 });
 
-/** Linux needs two packages, and Ubuntu a setting as well, before a program can make a sandbox. */
-async function canMakeSandbox(): Promise<boolean> {
-  if (process.platform !== "linux") return true;
-  const tries = [["bwrap", "--unshare-all", "--ro-bind", "/", "/", "true"], ["socat", "-V"]].map((command) => outputOf(command, process.env));
-  return (await Promise.all(tries)).every(({ ok }) => ok);
-}
-
 if (terminal) {
-  void canMakeSandbox().then((can) => can || print("This computer doesn't let agents make their sandbox yet. The step that is missing: https://github.com/NeuralDEEPnet/teletraan-i#start"));
+  void canMakeSandbox().then((can) => can || print(`This computer doesn't let agents make their sandbox yet. The step that is missing: ${sandboxHelp}`));
   print(`Teletraan I works on copies of ${repo}.\nSay what you want done, or type /help.`);
   void desk.welcome().then(print, () => print(`${repo} is not a Git repository. Teletraan I needs one to work on.`));
 }
