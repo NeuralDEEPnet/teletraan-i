@@ -1,7 +1,7 @@
 import { realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
-import { homeOf, isInside, pathOf, secretNames, showPath, toolFolders, withoutSecrets } from "../reach.ts";
+import { homeOf, isInside, pathOf, secretNames, showPath, toolFolders, agentEnv } from "../reach.ts";
 import { connect, type Handlers, type Request } from "../rpc.ts";
 import { ask, type AgentRun, type ApprovalRequest, type Outcome, type Provider, type Readiness, type RunOptions } from "../types.ts";
 import { commandFor, findExecutable } from "../which.ts";
@@ -70,7 +70,7 @@ function describe(params: any, fileChanges: Map<string, string>): string | undef
 // A hook could approve for the user. Apps and plugins reach outside the copy, and Codex starts fetching plugins right away.
 const switchedOff = ["hooks", "apps", "plugins"].flatMap((feature) => ["--disable", feature]);
 
-const ownEnv = (env = process.env) => withoutSecrets(env, /^(OPENAI|CODEX)_/);
+const ownEnv = (env = process.env) => agentEnv(env, /^(OPENAI|CODEX)_/);
 
 /** Starts `codex app-server`. The account tells how the person is signed in, and is undefined if they aren't. */
 function open(executable: string, cwd: string, env: NodeJS.ProcessEnv, handlers?: Handlers) {

@@ -1,7 +1,7 @@
 import type { ChildProcess } from "node:child_process";
 import { createSdkMcpServer, query, tool } from "@anthropic-ai/claude-agent-sdk";
 import { endTree, killTree, launch, outputOf } from "../process.ts";
-import { homeOf, pathOf, secretNames, toolFolders, withoutSecrets } from "../reach.ts";
+import { homeOf, pathOf, secretNames, toolFolders, agentEnv } from "../reach.ts";
 import { ask, type AgentRun, type HostTool, type Outcome, type Provider, type Readiness, type RunOptions } from "../types.ts";
 import { commandFor, findExecutable } from "../which.ts";
 
@@ -31,7 +31,7 @@ const hostServer = (tools: HostTool[]) =>
       tool(name, description, input, async (given) => ({ content: [{ type: "text", text: await run(given) }] }))),
   });
 
-const ownEnv = (env = process.env) => withoutSecrets(env, /^(ANTHROPIC|CLAUDE)_/);
+const ownEnv = (env = process.env) => agentEnv(env, /^(ANTHROPIC|CLAUDE)_/);
 
 /** Drives the user's own, unmodified Claude Code. Sign-in stays inside Claude Code. */
 export const claude: Provider = {

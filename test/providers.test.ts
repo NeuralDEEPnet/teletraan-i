@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { cpSync, existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { describe, test, type TestContext } from "node:test";
@@ -113,6 +115,8 @@ for (const { provider, fake, executable, configure, looseHome } of cases) {
     approve?: Approver;
     answer?: Answer;
     files?: Record<string, string>;
+    /** Puts more in the home folder. */
+    fill?: (home: string) => void;
     loose?: boolean;
     env?: NodeJS.ProcessEnv;
   }
@@ -120,6 +124,7 @@ for (const { provider, fake, executable, configure, looseHome } of cases) {
   const begin = async (t: TestContext, plan: Action | ((place: { home: string; copy: string }) => Action), setting: Setting = {}) => {
     const { repo, home, worktrees } = setup(t, { ...repoFiles, ...setting.files });
     putFiles(home, { ...homeFiles, ...(setting.loose ? looseHome(home, repo) : {}) });
+    setting.fill?.(home);
     const workspace = await createWorkspace(repo, provider.id, worktrees);
     const inCopy = (name: string) => join(workspace.path, name);
     const model = await fake(typeof plan === "function" ? plan({ home, copy: workspace.path }) : plan);
@@ -196,6 +201,26 @@ for (const { provider, fake, executable, configure, looseHome } of cases) {
         assert.deepEqual(JSON.parse(readFileSync(inCopy("found.json"), "utf8")), {
           key: "failed", document: "failed", gitCredentials: "failed", tool: "a tool", git: "start", variables: [], network: "failed",
         });
+      });
+    }
+
+    if (contained) {
+      check("it can install packages from the person's cache without asking", async (t) => {
+        const source = setup(t, { "package.json": JSON.stringify({ name: "lantern-oil", version: "1.0.0" }) });
+        const npm = (...args: string[]) => execFileSync("npm", args, { cwd: source.repo, stdio: "pipe" });
+        npm("pack");
+        npm("cache", "add", "lantern-oil-1.0.0.tgz", "--cache", join(source.home, ".npm"));
+        const integrity = `sha512-${createHash("sha512").update(readFileSync(join(source.repo, "lantern-oil-1.0.0.tgz"))).digest("base64")}`;
+        const dependencies = { "lantern-oil": "1.0.0" };
+        const oil = { version: "1.0.0", resolved: "https://registry.npmjs.org/lantern-oil/-/lantern-oil-1.0.0.tgz", integrity };
+        const files = {
+          "package.json": JSON.stringify({ name: "lantern", version: "1.0.0", dependencies }),
+          "package-lock.json": JSON.stringify({ name: "lantern", version: "1.0.0", lockfileVersion: 3, packages: { "": { name: "lantern", version: "1.0.0", dependencies }, "node_modules/lantern-oil": oil } }),
+        };
+        const { run, asked, inCopy, story } = await begin(t, { run: "npm ci --offline" }, { files, fill: (home) => cpSync(join(source.home, ".npm"), join(home, ".npm"), { recursive: true }) });
+        await run.done;
+        assert.ok(existsSync(inCopy("node_modules/lantern-oil/package.json")), story());
+        assert.deepEqual(asked, []);
       });
     }
 

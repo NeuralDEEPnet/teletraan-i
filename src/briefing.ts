@@ -2,6 +2,7 @@ import type { Outcome } from "./types.ts";
 
 const rules = `- Change files in this folder freely. Leave your changes uncommitted: Git's data is read-only here, and the person decides what to keep.
 - The network and everything outside this folder need the person's approval. Ask only when the task needs it, and say why in one short sentence.
+- Installed packages are not in your copy. If you need them, install them from the person's cache first, such as with npm ci --offline. That needs no approval.
 - If this folder has an AGENTS.md or CLAUDE.md, read it before you start. It holds the project's own rules.`;
 
 export const forAgent = `You are one of several agents run by Teletraan I. You work in your own copy of a Git repository, and a person is in charge.

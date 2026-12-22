@@ -13,7 +13,9 @@ const known = [
   ".gitconfig", ".config/git/config", ".config/git/ignore", ".config/git/attributes",
   ".asdf", ".local/share/mise", ".proto", ".local/bin", ".local/lib",
   ".nvm", ".fnm", ".local/share/fnm", ".volta", ".bun", ".deno", ".local/share/pnpm", "Library/pnpm",
+  ".npm/_cacache", "AppData/Local/npm-cache/_cacache", ".yarn/berry/cache", ".cache/yarn", "Library/Caches/Yarn",
   ".cache/node", ".cache/ms-playwright", "Library/Caches/ms-playwright", ".cache/puppeteer", ".cache/electron", "Library/Caches/electron",
+  ".cache/pip", "Library/Caches/pip", "AppData/Local/pip/cache", ".cache/uv", "AppData/Local/uv/cache",
   ".pyenv", ".local/share/uv", ".local/share/pipx", ".local/share/virtualenvs", "Library/Python", "miniconda3", "anaconda3", "miniforge3",
   ".rustup", ".cargo/bin", ".cargo/config.toml", ".cargo/registry", ".cargo/git",
   "go", ".cache/go-build", "Library/Caches/go-build",
@@ -63,9 +65,17 @@ export function toolFolders(env: NodeJS.ProcessEnv): string[] {
 const isSecret = (name: string, value = "") =>
   /KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL/i.test(name) || /:\/\/[^/\s@]*:[^/\s@]+@/.test(value);
 
+// Each of these would go online for something the task doesn't need, and the person would have to answer for it.
+const quiet = {
+  NO_UPDATE_NOTIFIER: "1", npm_config_update_notifier: "false", npm_config_audit: "false", npm_config_fund: "false",
+  npm_config_prefer_offline: "true", PIP_DISABLE_PIP_VERSION_CHECK: "1",
+};
+
 /** The environment for a provider's tool, without the keys of other services. */
-export const withoutSecrets = (env: NodeJS.ProcessEnv, own: RegExp): NodeJS.ProcessEnv =>
-  Object.fromEntries(Object.entries(env).filter(([name, value]) => own.test(name) || /_PROXY$/i.test(name) || !isSecret(name, value)));
+export const agentEnv = (env: NodeJS.ProcessEnv, own: RegExp): NodeJS.ProcessEnv => ({
+  ...Object.fromEntries(Object.entries(env).filter(([name, value]) => own.test(name) || /_PROXY$/i.test(name) || !isSecret(name, value))),
+  ...quiet,
+});
 
 /** What a tool needs for itself, but the commands it runs must not see. */
 export const secretNames = (env: NodeJS.ProcessEnv): string[] => Object.keys(env).filter((name) => isSecret(name, env[name]));
