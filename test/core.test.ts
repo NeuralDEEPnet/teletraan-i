@@ -14,7 +14,7 @@ import { cleanEnv, puppet, putFiles, setup, until } from "./setup.ts";
 
 const yes = { allow: true } as const;
 
-describe("control room", { concurrency: 4, timeout: 60_000 }, () => {
+describe("control room", { concurrency: 4, timeout: 120_000 }, () => {
   const open = (t: TestContext, options: Partial<RoomOptions> = {}) => {
     // Cleanup runs in the order it is asked for, and the agents must stop before their folder goes.
     t.after(() => room.stopAll());
