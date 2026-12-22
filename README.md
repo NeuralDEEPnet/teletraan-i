@@ -158,7 +158,7 @@ Four agents work at once, and the rest wait in line. Each may work for an hour o
 
 A copy starts from your last commit, so commit first if an agent should see your latest changes. Once you have merged what Teletraan I made, its next job starts from your newest commit.
 
-On macOS and Linux, agents download public packages by themselves. That works for npm, pnpm, Yarn, Bun, pip, uv, Cargo, Go and Ruby. They ask for private ones that are not in your cache yet, and for other kinds, such as Maven or NuGet.
+Agents download public packages by themselves. That works for npm, pnpm, Yarn, Bun, pip, uv, Cargo, Go and Ruby. They ask for private ones that are not in your cache yet, and for other kinds, such as Maven or NuGet. On Windows, Codex asks before every download.
 
 ## What an agent can do
 
@@ -182,7 +182,7 @@ On macOS and Linux, agents download public packages by themselves. That works fo
 ### Limits to know about
 
 - The walls around an agent are the sandboxes of Claude Code and Codex, and the containers of Windows 11. They stop mistakes and most attacks, but their makers don't promise that they stop everything.
-- On Windows, agents need Windows 11 from version 24H2 on, with all of its updates, to work on their own. They still ask there before they download packages. On an older Windows, they ask before every command, and autopilot gets little done without you. In [WSL](https://learn.microsoft.com/windows/wsl/), they work as on Linux.
+- On Windows, agents need Windows 11 from version 24H2 on, with all of its updates, to work on their own. On an older Windows, they ask before every command, and autopilot gets little done without you. In [WSL](https://learn.microsoft.com/windows/wsl/), they work as on Linux.
 - What an agent reads goes to its provider's model, as in the provider's own app.
 - A package can hold harmful code. In an agent's copy the sandbox holds it, but not once you install it yourself. When a job changes your packages, what GitHub runs, or a Git hook, `/changes` and the app tell you where to look before you merge.
 - Treat an agent's copy like a download: look at its changes before you run them or open the folder in an editor.

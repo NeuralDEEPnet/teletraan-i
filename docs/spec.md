@@ -129,7 +129,9 @@ Codex brings a gate of its own, and we give it the same rules. It is switched on
 
 On macOS, some programs check certificates with the system, which doesn't know the gate. That concerns pip and the fonts in a Next.js build. Agents are told of another way for both.
 
-Other kinds of packages, such as Maven or NuGet, still ask, and so does every download on Windows. A container there that can reach the gate could also look up the names of servers, and a name can carry data out. Codex would even open everything on the computer that listens, such as a database or another proxy.
+On Windows, a container that may reach the gate can also look up the names of servers, and a name can carry data out. So the containers for Claude Code have no network at all, and the gate comes to them another way: through the standard input and output of the program that starts the container (`src/tunnel.ts`). Codex makes its containers itself, and with its own gate they would reach everything on the computer that listens, such as a database or another proxy. So its downloads ask there.
+
+Other kinds of packages, such as Maven or NuGet, still ask.
 
 ## Safety rules
 

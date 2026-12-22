@@ -131,12 +131,16 @@ export const storesIn = (folder: string, env: NodeJS.ProcessEnv): NodeJS.Process
 
 const isProxy = (name: string) => /^(https?|all|no)_proxy$/i.test(name);
 
+/** Some version managers only put a link on the PATH, which a container of Windows doesn't follow. */
+const withoutLinks = (path: string) => path.split(delimiter).map((folder) => (isAbsolute(folder) ? realTarget(folder) : folder)).join(delimiter);
+
 /**
  * The environment for a provider's tool, without the keys of other services. Settings for a proxy that only one
  * program reads, such as npm, are left out too: they would lead it past the proxy of the sandbox.
  */
 export const agentEnv = (env: NodeJS.ProcessEnv, own: RegExp): NodeJS.ProcessEnv => ({
-  ...Object.fromEntries(Object.entries(env).filter(([name, value]) => own.test(name) || isProxy(name) || !(isSecret(name, value) || /proxy$/i.test(name)))),
+  ...Object.fromEntries(Object.entries(env).filter(([name, value]) => own.test(name) || isProxy(name) || !(isSecret(name, value) || /proxy$/i.test(name)))
+    .map(([name, value]) => [name, process.platform === "win32" && /^path$/i.test(name) && value ? withoutLinks(value) : value])),
   ...quiet,
 });
 
