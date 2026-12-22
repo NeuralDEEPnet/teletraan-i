@@ -240,8 +240,8 @@ export async function catchUp(workspace: Workspace, repo: string): Promise<News>
     const isWhole = now.parts.includes(".");
     Object.assign(workspace, { left: now.left, parts: isWhole ? ["."] : workspace.parts!.filter((part) => part !== "."), outgrown: isWhole ? undefined : now.tooBig ? true : workspace.outgrown });
   }
-  const its = (await mergesIn(workspace.commonDir)).filter(({ branch }) => branch === workspace.branch);
-  const back = await forAll(its.filter(({ undone }) => undone), 4, async (merge) => ((await holds(head, merge.undone!)) ? [] : [merge]));
+  const its = await itsMerges(workspace, repo);
+  const back = await forAll(its, 4, async (merge) => (!merge.undone || (await holds(head, merge.undone)) ? [] : [merge]));
   return { moved: !isSame, takenBack: back.flat(), hasMore: its.some(({ undone }) => !undone) };
 }
 
@@ -272,14 +272,14 @@ export async function takeIn(workspace: Workspace, repo: string, parts: string[]
 export async function standing(workspace: Workspace, repo: string): Promise<"only here" | "on its branch" | "elsewhere" | "merged" | "taken back" | "no changes"> {
   if (!(await isClean(workspace))) return "only here";
   const head = await lastCommit(workspace);
-  const isBack = takenBackOf(workspace, await mergesIn(workspace.commonDir)).length > 0;
+  const isBack = takenBackOf(await itsMerges(workspace, repo)).length > 0;
   if (head === workspace.base) return isBack ? "taken back" : "no changes";
   const branches = (await safeGit(workspace, ["for-each-ref", "--format=%(refname)", "--contains", head, "refs/heads", "refs/remotes"])).split(/\r?\n/).filter(Boolean);
   // Nobody looks for a branch where there is no repo.
   if (workspace.parts) return !branches.includes(own) ? "only here" : isBack ? "taken back" : "merged";
   if (await succeeds(git(["-C", repo, ...noPrograms, "merge-base", "--is-ancestor", head, "HEAD"]))) return isBack ? "taken back" : "merged";
-  // Another agent can have started from it, and its branch can go at any time.
-  return branches.some((name) => !name.startsWith("refs/heads/teletraan/")) ? "elsewhere" : "on its branch";
+  // Another agent can have started from it, and its branch can go at any time. The person can have pushed this branch as it is, too.
+  return branches.some((name) => !/^refs\/(heads|remotes\/[^/]+)\/teletraan\//.test(name)) ? "elsewhere" : "on its branch";
 }
 
 /** Deletes a copy. Its branch goes too, unless that holds work that is nowhere else. */
@@ -350,10 +350,10 @@ interface Merge {
   after: string;
   /** When it was, in milliseconds. */
   at?: number;
-  /** What took it back, if something did. */
-  undone?: string;
-  /** Something newer of the same agent came in after it was taken back, so it doesn't come back in. */
-  isReplaced?: boolean;
+  /** What took it back, if something did. In a repo, that can be on one branch and not on another. */
+  undone?: string[];
+  /** What came in after that from the same agent. Where the person has one of these, this one doesn't come back in. */
+  replacedBy?: string[];
   /** Who could read what this took away, for when it comes back. */
   rights?: Rights;
 }
@@ -365,16 +365,27 @@ async function noteMerges(commonDir: string, change: (merges: Merge[]) => Merge[
   const merges = change(await mergesIn(commonDir));
   const branches = new Set((await git(["--git-dir", commonDir, "for-each-ref", "--format=%(refname)", "refs/heads/teletraan"])).split(/\r?\n/));
   // What the person took back can come back in for as long as the agent's branch is there.
-  const canComeBack = ({ undone, isReplaced, branch }: Merge) => undone && !isReplaced && branches.has(`refs/heads/${branch}`);
+  const canComeBack = ({ undone, replacedBy, branch }: Merge) => undone && !replacedBy && branches.has(`refs/heads/${branch}`);
   await mkdir(dirname(mergesFile(commonDir)), { recursive: true });
   await writeFile(mergesFile(commonDir), JSON.stringify(merges.filter((merge, index) => index >= merges.length - 20 || canComeBack(merge)), null, 2));
 }
 
+/** A merge that is part of what the person has now, what took it back there, if something did, and whether something newer came after that. */
+type Present = Omit<Merge, "undone" | "replacedBy"> & { undone?: string; isReplaced: boolean };
+/** Those of these merges that the branch has that the person is on, oldest first. They can have merged others elsewhere. */
+async function presentIn(project: Project, merges: Merge[]): Promise<Present[]> {
+  // Where there is no repo, there is only one line of versions.
+  const isIn = async (commit: string) => project.store !== undefined || (await succeeds(gitIn(project, ["merge-base", "--is-ancestor", commit, "HEAD"])));
+  const those = async (commits: string[]) => (await forAll(commits, 1, async (commit) => ((await isIn(commit)) ? [commit] : []))).flat();
+  const found = await forAll(merges, 4, async ({ undone = [], replacedBy = [], ...merge }): Promise<Present[]> =>
+    (await isIn(merge.after)) ? [{ ...merge, undone: (await those(undone)).at(-1), isReplaced: (await those(replacedBy)).length > 0 }] : []);
+  return found.flat();
+}
+const itsMerges = async (workspace: Workspace, repo: string): Promise<Present[]> =>
+  presentIn(await projectOf(workspace, repo), (await mergesIn(workspace.commonDir)).filter(({ branch }) => branch === workspace.branch));
+
 /** The work of an agent that the person took back and that nothing newer of it came after, oldest first. */
-const takenBackOf = ({ branch }: Workspace, merges: Merge[]): Merge[] => {
-  const its = merges.filter((merge) => merge.branch === branch);
-  return its.slice(its.findLastIndex(({ undone }) => !undone) + 1).filter(({ isReplaced }) => !isReplaced);
-};
+const takenBackOf = (its: Present[]): Present[] => its.slice(its.findLastIndex(({ undone }) => !undone) + 1).filter(({ isReplaced }) => !isReplaced);
 
 /** Brings a commit into what the person has. Returns nothing if that already held all of it. */
 async function bring({ top, store }: Project, commit: string, known?: Rights): Promise<Pick<Merge, "before" | "after" | "rights"> | undefined> {
@@ -412,29 +423,35 @@ export const mergeBranch = (repo: string, workspace: Workspace, title = workspac
   inTurnAt(repo, async () => {
     const { branch, commonDir } = workspace;
     const project = await projectOf(workspace, repo);
-    const back = (await standing(workspace, repo)) === "taken back" ? takenBackOf(workspace, await mergesIn(commonDir)) : [];
-    for (const [index, { undone, ...was }] of back.entries()) {
+    const its = await itsMerges(workspace, repo);
+    const back = (await standing(workspace, repo)) === "taken back" ? takenBackOf(its) : [];
+    for (const [index, { undone, isReplaced, ...was }] of back.entries()) {
       const again = await turn(project, undone!, was.after, was.title).then((commit) => bring(project, commit)).catch((error: Error) => {
         const isIn = back.slice(0, index).map(({ title }) => title);
         throw isIn.length > 0 ? new Error(`This is back in: ${isIn.join(", ")}\nThis is not: ${was.title}\n${error.message}`) : error;
       });
-      await noteMerges(commonDir, (merges) => merges.map((merge) => (merge.after === was.after ? { ...was, ...again, at: Date.now() } : merge)));
+      const next = { ...was, ...again, at: Date.now() };
+      // In a repo, another branch can still have it from the first time.
+      const first = (merge: Merge) => (project.store || !again ? [] : [{ ...merge, replacedBy: [...(merge.replacedBy ?? []), next.after] }]);
+      await noteMerges(commonDir, (merges) => merges.flatMap((merge) => (merge.after === was.after ? [...first(merge), next] : [merge])));
     }
     if (back.length > 0) return true;
     const merge = await bring(project, `refs/heads/${branch}`);
-    const replaced = (other: Merge) => (other.branch === branch && other.undone ? { ...other, isReplaced: true } : other);
+    const out = new Set(its.filter(({ undone }) => undone).map(({ after }) => after));
+    const replaced = (other: Merge) => (merge && out.has(other.after) ? { ...other, replacedBy: [...(other.replacedBy ?? []), merge.after] } : other);
     if (merge) await noteMerges(commonDir, (merges) => [...merges.map(replaced), { branch, title, ...merge, at: Date.now() }]);
     return merge !== undefined;
   });
 
 /** The last merge here that is still in place, and where it is noted. */
-async function lastIn(repo: string): Promise<{ merge: Merge; project: Project; commonDir: string } | undefined> {
+async function lastIn(repo: string): Promise<{ merge: Present; project: Project; commonDir: string } | undefined> {
   const now = await commonDirOf(repo);
   const found = await Promise.all((await commonDirsOf(repo)).map(async (commonDir) => {
     const project = commonDir === now && (await isRepo(repo)) ? { top: await topOf(repo) } : { top: resolve(repo), store: commonDir };
-    for (const merge of (await mergesIn(commonDir)).filter(({ undone }) => !undone).reverse().sort((one, other) => (other.at ?? 0) - (one.at ?? 0))) {
-      // The person can have merged something into another branch after that.
-      if (await succeeds(gitIn(project, ["merge-base", "--is-ancestor", merge.after, "HEAD"]))) return [{ merge, project, commonDir }];
+    // Two can come in at the same moment. Then the order of the list counts.
+    for (const noted of (await mergesIn(commonDir)).reverse().sort((one, other) => (other.at ?? 0) - (one.at ?? 0))) {
+      const [merge] = await presentIn(project, [noted]);
+      if (merge && !merge.undone) return [{ merge, project, commonDir }];
     }
     return [];
   }));
@@ -451,7 +468,7 @@ export const undoMerge = (repo: string, branch?: string): Promise<string> =>
     const { merge, project, commonDir } = last;
     const undone = await turn(project, merge.after, merge.before, `Undo: ${merge.title}`);
     await bring(project, undone, merge.rights);
-    await noteMerges(commonDir, (merges) => merges.map((other) => (other.after === merge.after ? { ...other, undone } : other)));
+    await noteMerges(commonDir, (merges) => merges.map((other) => (other.after === merge.after ? { ...other, undone: [...(other.undone ?? []), undone] } : other)));
     return merge.title;
   });
 

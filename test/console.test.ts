@@ -8,6 +8,7 @@ import { createConsole, describeSteps, readLine } from "../src/console.ts";
 import { ControlRoom, type Entry } from "../src/core.ts";
 import { openLog } from "../src/log.ts";
 import { nextSteps, type Situation } from "../src/next.ts";
+import { allDone } from "../src/store.ts";
 import type { Provider } from "../src/types.ts";
 import { FakeGitHub, putOnGitHub } from "./fake-github.ts";
 import { git, puppet, putFiles, setup, until } from "./setup.ts";
@@ -291,6 +292,19 @@ describe("console", { concurrency: 4, timeout: 120_000 }, () => {
     await until(() => runs.length === 2);
     assert.match(runs[1]!.options.prompt, /^The build of main on GitHub failed\./);
     assert.equal(room.coordinator!.task, "Fix what failed on GitHub: test (windows-latest)", "after a merge, this is something new");
+  });
+
+  test("a merge goes on to its end before the program closes", async (t) => {
+    const { type, room, runs, repo } = open(t);
+    await type('/launch "Fix the page"');
+    await until(() => runs.length === 1);
+    putFiles(runs[0]!.options.cwd, { "page.txt": "new\n" });
+    runs[0]!.finish();
+    await until(() => room.agents[0]!.state === "completed");
+    const merging = type("/merge heron");
+    await allDone();
+    assert.equal(readFileSync(join(repo, "page.txt"), "utf8").trim(), "new");
+    assert.match(await merging, /^Merged /);
   });
 
   test("a push needs no agent, and the next number goes ahead with it", async (t) => {

@@ -155,6 +155,31 @@ describe("an agent's copy", { concurrency: 4, timeout: 120_000 }, () => {
     assert.deepEqual([text("a.txt"), text("b.txt")], ["a", "b"]);
   });
 
+  test("work that was taken back on one branch is still on another, and can be taken back there too", async (t) => {
+    const { repo, workspace } = await open(t, { "a.txt": "a\n" });
+    const now = async () => [readFileSync(join(repo, "a.txt"), "utf8").trim(), await standing(workspace, repo), (await lastMerge(repo))?.title];
+    putFiles(workspace.path, { "a.txt": "new\n" });
+    await keepChanges(workspace, "Work");
+    git(repo, "update-ref", `refs/remotes/origin/${workspace.branch}`, workspace.branch);
+    assert.deepEqual(await now(), ["a", "on its branch", undefined], "it was only pushed, so that others can look at it");
+    await mergeBranch(repo, workspace, "Work");
+    git(repo, "checkout", "-q", "-b", "try");
+    await undoMerge(repo);
+    assert.deepEqual(await now(), ["a", "taken back", undefined]);
+    git(repo, "checkout", "-q", "main");
+    assert.deepEqual(await now(), ["new", "merged", "Work"]);
+    git(repo, "checkout", "-q", "try");
+    await mergeBranch(repo, workspace, "Work");
+    assert.deepEqual(await now(), ["new", "merged", "Work"]);
+    git(repo, "checkout", "-q", "main");
+    await undoMerge(repo);
+    assert.deepEqual(await now(), ["a", "taken back", undefined]);
+    git(repo, "checkout", "-q", "try");
+    assert.deepEqual(await now(), ["new", "merged", "Work"]);
+    await undoMerge(repo);
+    assert.deepEqual(await now(), ["a", "taken back", undefined]);
+  });
+
   test("a file with the longest name that Windows takes in a project also fits in a copy", async (t) => {
     const { repo, worktrees } = setup(t);
     const folder = "a-long-name-".repeat(8);

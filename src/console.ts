@@ -8,6 +8,7 @@ import { nextSteps, type Lead, type Situation, type Step } from "./next.ts";
 import { removeRecord, type EarlierRoom } from "./records.ts";
 import { nameOf, push, pushCommand, PushProblem, targetOf, unsentOf, type Target } from "./remote.ts";
 import { problemWith, projectAt } from "./folder.ts";
+import { inOnePiece } from "./store.ts";
 import type { Answer } from "./types.ts";
 import { adviceFor, branchOf, changedFiles, changesTo, changeSummary, headOf, isRepo, keepChanges, lastMerge, mergeBranch, removeWorkspace, standing, undoMerge, type Workspace } from "./workspace.ts";
 
@@ -489,10 +490,14 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
     }
   };
 
+  /** These write into the person's files or delete copies, in a few steps each. */
+  const wholes = ["merge", "undo", "keep", "clean"];
+
   return {
     async run([command = "", ...words]) {
       if (!Object.hasOwn(commands, command)) return `There is no command called ${command}. Type /help to see them all.`;
-      return orReason(() => commands[command]!(words));
+      const work = () => orReason(() => commands[command]!(words));
+      return wholes.includes(command) ? inOnePiece(work) : work();
     },
 
     say: (text) => orReason(() => say(text)),

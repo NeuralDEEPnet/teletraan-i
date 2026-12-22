@@ -56,11 +56,20 @@ export function inTurn<T>(place: string, act: () => Promise<T>): Promise<T> {
   queues.set(place, turn.catch(() => {}));
   return turn;
 }
-/** Waits until nothing is in line any more. Before that, this program must not end: a merge would stop halfway. */
+const underway = new Set<Promise<unknown>>();
+/** Has this program stay open until all of something is done, such as every step of a merge. */
+export function inOnePiece<T>(act: () => Promise<T>): Promise<T> {
+  const work = act();
+  const ended = work.then(() => {}, () => {}).finally(() => underway.delete(ended));
+  underway.add(ended);
+  return work;
+}
+/** Waits until nothing is in line or underway any more. Before that, this program must not end: a merge would stop halfway. */
 export async function allDone(): Promise<void> {
-  const last = [...queues.values()];
+  const all = () => [...queues.values(), ...underway];
+  const last = new Set(all());
   await Promise.all(last);
-  if ([...queues.values()].some((turn, index) => turn !== last[index])) await allDone();
+  if (all().some((work) => !last.has(work))) await allDone();
 }
 
 /** Renews the time of a file for as long as something goes on. When it stands still, this program is gone. */
