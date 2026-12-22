@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
-import { join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { describe, test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { claude } from "../src/providers/claude.ts";
@@ -146,11 +146,30 @@ for (const { provider, fake, executable, configure, looseHome } of cases) {
     const story = () => [JSON.stringify(events), ...(model.requests.at(-1)?.match(/"type":"(tool_result|[a-z_]+_output)".{0,1500}/g) ?? [])].join("\n");
     return { run: start("FIRST-PROMPT"), start, events, asked, inCopy, repo, home, model, story };
   };
+  /** The provider's own program on the PATH, as the person has it. */
+  const installed = (home: string) => {
+    if (process.platform === "win32") return { Path: `${dirname(findExecutable("claude"))}${delimiter}${resolve("node_modules/.bin")}`, PATH: undefined };
+    symlinkSync(executable(), join(home, provider.id));
+    return { PATH: `${home}${delimiter}${process.env.PATH}` };
+  };
 
   const check = (name: string, run: (t: TestContext) => Promise<void>) => test(name, { timeout: 90_000 }, run);
   const writeOutside = ({ home }: { home: string }): Action => ({ run: `echo hi > "${join(home, "outside.txt")}"`, leave: "I need to write there" });
 
   describe(provider.id, { concurrency: 4 }, () => {
+    check("it shows whether the person is signed in, and with what", async (t) => {
+      const { home } = setup(t);
+      const env = { ...cleanEnv(home), CODEX_HOME: join(home, ".codex") };
+      assert.equal((await provider.check({ ...env, PATH: home, Path: home })).state, "not installed");
+      putFiles(home, { ".codex/config.toml": "" });
+      const ready = installed(home);
+      assert.deepEqual(await provider.check({ ...env, ...ready }), { state: "signed out" });
+      putFiles(home, { ".codex/auth.json": JSON.stringify({ OPENAI_API_KEY: "test-only" }) });
+      const { state, detail } = await provider.check({ ...env, ...ready, ANTHROPIC_API_KEY: "test-only" });
+      assert.equal(state, "ready");
+      assert.match(detail!, /api.?key/i);
+    });
+
     for (const [name, action] of [["commands", { run: "echo hi > marker.txt" }], ["edits", { write: "marker.txt", content: "hi" }]] as const) {
       check(`${name} inside its own copy run without asking`, async (t) => {
         const { run, events, asked, inCopy, repo, story } = await begin(t, action, { answer: contained ? no : yes });
@@ -340,7 +359,7 @@ describe("codex only", { concurrency: 4 }, () => {
   test("signed out, it fails straight away and says how to sign in", { timeout: 60_000 }, async (t) => {
     const { run, events } = startIn(t, codexProgram());
     assert.equal(await run.done, "failed");
-    assert.match(JSON.stringify(events), /type: login codex/);
+    assert.match(JSON.stringify(events), /type: \/login codex/);
   });
 
   test("a version that ignores our limits gets no work", { timeout: 60_000 }, async (t) => {

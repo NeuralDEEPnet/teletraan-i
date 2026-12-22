@@ -1,6 +1,6 @@
 # Teletraan I
 
-A control room for coding agents. Run Claude Code and Codex side by side on your own repos, let each one work freely inside its own copy, and approve anything that would leave that copy yourself.
+A control room for coding agents. Say what you want done, and Teletraan I plans it, runs Claude Code and Codex agents side by side, checks their work and brings it together for you to review. Every agent works freely inside its own copy of your repo, and anything that would leave that copy asks you first.
 
 **Status: early, but it does real work.** Today it is a command line for Windows, macOS and Linux. A desktop app is next.
 
@@ -22,7 +22,9 @@ cd /path/to/your/repo
 teletraan
 ```
 
-It shows which tools are ready. Type `login claude` or `login codex` once for each one that isn't signed in yet. The sign-in happens in the provider's own program, and Teletraan I never sees or stores it.
+It shows which tools are ready. If one isn't signed in yet, type `/login` once, and it takes you through each sign-in. That happens in the provider's own program, with your own subscription or API key. Teletraan I never sees or stores it.
+
+One tool is enough. With both, Teletraan I can have one check what the other wrote, and carry on with the other when one reaches its usage limit.
 
 <details>
 <summary>One more step on Linux</summary>
@@ -47,44 +49,47 @@ sudo apparmor_parser -r /etc/apparmor.d/bwrap
 ## A job from start to finish
 
 ```text
-> launch "The invoice total is wrong when a discount is over 100. Fix it and add a test"
-> launch --tool codex "Bring the README up to date with the current commands"
-Heron is working in ~/.teletraan/worktrees/shop/heron-1f0c52aa
-Swift is working in ~/.teletraan/worktrees/shop/swift-93be07d1
+> The invoice total is wrong when a discount is over 100. Fix it, and bring the README up to date
+Teletraan | I'll have one agent fix the total and add a test, and another update the README.
+Teletraan starts Heron (claude): Fix the invoice total for discounts over 100 in src/invoice.ts ...
+Teletraan starts Swift (codex): Bring README.md up to date with the commands in src/cli.ts ...
+Teletraan waits for Heron and Swift.
 
 #1 Heron asks for a command outside its limits
   | npm ci
   It says: I need the packages to run the tests
-  approve 1   or   refuse 1 <why>
-> approve 1
-...
-Heron | A discount over 100 made the total negative. It now stops at zero, and three new tests cover it.
-Heron is finished.
+  /approve 1   or   /refuse 1 <why>
+> /approve 1
 
-> changes heron
- src/invoice.ts       |  4 ++--
- test/invoice.test.ts | 21 +++++++++++++++++++++
-> tell heron Also cover a discount of exactly 100
-> keep heron
-Kept on branch teletraan/heron-1f0c52aa. To bring it into your own: git merge teletraan/heron-1f0c52aa
+Swift is finished. It changed 1 file.
+Heron is finished. It changed 2 files.
+Teletraan | Both are in. A discount over 100 made the total negative, and it now stops at zero. I ran
+Teletraan | the tests on the result, and all 48 pass. The README now covers all nine commands.
+Teletraan is finished. It changed 3 files. To see them: /changes   To keep them: /keep
+> /keep
+Kept on branch teletraan/teletraan-1f0c52aa. To bring it into your own: git merge teletraan/teletraan-1f0c52aa
 ```
+
+You can write to Teletraan I at any time, also while it works. Anything that starts with a slash is a command:
 
 | Command | What it does |
 | --- | --- |
-| `tools` | Which tools are installed and signed in |
-| `login <tool>` | Signs in to a tool, in its own program |
-| `launch <task>` | Starts an agent in its own copy of the repo. `--tool codex` picks the tool. |
-| `status` | Every agent, what needs you, and files that two agents both changed |
-| `show <name>` | One agent, and what it did last |
-| `approve <number>` | Allows one request, once. If it looks hard to undo, it asks again. |
-| `refuse <number> [why]` | Says no. The agent is told why. |
-| `tell <name> <message>` | Sends an agent another message |
-| `stop <name>` or `stop all` | Stops now, and keeps the files |
-| `changes <name> [file]` | What an agent changed |
-| `keep <name>` | Commits an agent's changes to its own branch |
-| `log [words]` | Searches everything that happened |
+| `/approve <number>` | Allows one request, once. If it looks hard to undo, it asks again. |
+| `/refuse <number> [why]` | Says no. The agent is told why. |
+| `/status` | Every agent, and what needs you |
+| `/changes [name] [file]` | What Teletraan I changed, or another agent |
+| `/keep [name]` | Commits those changes to their own branch, for you to merge |
+| `/show [name]` | One agent, and what it did last |
+| `/tell <name> <message>` | Writes to one of the agents yourself |
+| `/stop <name>` or `/stop all` | Stops now, and keeps the files. Stopping Teletraan also stops its agents. |
+| `/launch <task>` | Starts one agent yourself, without the coordinator. `--tool codex` picks the tool. |
+| `/log [words]` | Searches everything that happened |
+| `/tools` | Which tools are installed, and what each is signed in with |
+| `/login [tool]` | Signs in, in each tool's own program |
 
-Four agents work at once, and the rest wait in line. Each may work for an hour on one message, not counting the time it waits for you. Change this with `teletraan --agents 6 --minutes 90`.
+You can also give a goal or a command straight away, such as `teletraan "Fix the failing tests"` or `teletraan log npm`.
+
+Four agents work at once, and the rest wait in line. Each may work for an hour on one message, not counting the time it waits for you. Change this with `teletraan --agents 6 --minutes 90`. After 20 tasks and messages to its agents, Teletraan I stops handing out work until you write again, so it can't use up your plan by going in circles.
 
 An agent's copy starts from your last commit, so commit first if it should see your latest changes. When you are finished with a copy, remove it with `git worktree remove <path>`.
 
@@ -100,6 +105,7 @@ An agent's copy starts from your last commit, so commit first if it should see y
 
 - **You see exactly what would run**, on which agent's behalf, and the agent's own reason. An approval covers that one request.
 - **An approved command runs with your own rights.** It is not limited any more, and it can run scripts that the agent wrote.
+- **Only you can approve.** Teletraan I runs under the same limits as its agents, and it can't answer a request for them.
 - **No answer means no.** Without a person at a real terminal, every request is refused.
 - **Your own settings don't loosen this.** Your Claude Code settings, hooks, skills, plugins and MCP servers are not loaded, and neither are the repo's. For Codex, your model and sign-in settings count, but your approval, sandbox, hook and MCP settings don't.
 - **Everything is logged** in `~/.teletraan/audit.jsonl`, on your computer only. The log holds commands and answers in full, which can include secrets, so treat it as private.

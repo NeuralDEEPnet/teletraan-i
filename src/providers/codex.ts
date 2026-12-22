@@ -1,13 +1,10 @@
 import { realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { createInterface } from "node:readline";
 import { z } from "zod";
-import { endTree, launch, outputOf } from "../process.ts";
 import { homeOf, isInside, pathOf, secretNames, showPath, toolFolders, withoutSecrets } from "../reach.ts";
+import { connect, type Handlers, type Request } from "../rpc.ts";
 import { ask, type AgentRun, type ApprovalRequest, type Outcome, type Provider, type Readiness, type RunOptions } from "../types.ts";
 import { commandFor, findExecutable } from "../which.ts";
-
-type Message = { id?: number | string; method?: string; params?: any; result?: any; error?: { code?: number; message: string } };
 
 const system = (env: NodeJS.ProcessEnv): string[] => process.platform === "win32" ? [env.SystemRoot, env.ProgramFiles, env["ProgramFiles(x86)"], env.ProgramData].filter((path) => path !== undefined) : [
   "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/etc", "/opt", "/nix", "/snap", "/var/lib",
@@ -75,6 +72,23 @@ const switchedOff = ["hooks", "apps", "plugins"].flatMap((feature) => ["--disabl
 
 const ownEnv = (env = process.env) => withoutSecrets(env, /^(OPENAI|CODEX)_/);
 
+/** Starts `codex app-server`. The account tells how the person is signed in, and is undefined if they aren't. */
+function open(executable: string, cwd: string, env: NodeJS.ProcessEnv, handlers?: Handlers) {
+  const server = connect([...commandFor(executable), "app-server", ...switchedOff], cwd, env, handlers);
+  const signedIn = async (): Promise<string | undefined> => {
+    await server.call("initialize", {
+      clientInfo: { name: "teletraan_i", title: "Teletraan I", version: "0.0.1" },
+      // Named permission profiles need this.
+      capabilities: { experimentalApi: true },
+    });
+    server.notify("initialized");
+    const { account, requiresOpenaiAuth } = await server.call("account/read", { refreshToken: false });
+    if (!account) return requiresOpenaiAuth ? undefined : "another model service";
+    return account.type === "chatgpt" ? `${account.planType} plan` : "API key";
+  };
+  return { ...server, signedIn };
+}
+
 /** Drives the user's own Codex through `codex app-server`. Sign-in stays inside Codex. */
 export const codex: Provider = {
   id: "codex",
@@ -84,8 +98,11 @@ export const codex: Provider = {
   async check(from): Promise<Readiness> {
     const env = ownEnv(from);
     try {
-      const { ok, text } = await outputOf([...commandFor("codex", pathOf(env)), "login", "status"], env);
-      return ok ? { state: "ready", detail: text.replace(/^Logged in using /i, "") } : { state: "signed out" };
+      const server = open(findExecutable("codex", pathOf(env)), homeOf(env), env);
+      const deadline = setTimeout(() => void server.close(), 20_000);
+      const detail = await server.signedIn().finally(() => server.close());
+      clearTimeout(deadline);
+      return detail ? { state: "ready", detail } : { state: "signed out" };
     } catch (error) {
       return { state: "not installed", detail: (error as Error).message };
     }
@@ -93,41 +110,21 @@ export const codex: Provider = {
 
   start(options: RunOptions): AgentRun {
     const env = ownEnv(options.env);
+    const executable = options.executable ?? findExecutable("codex", pathOf(env));
     const abort = new AbortController();
     const fileChanges = new Map<string, string>();
-    const pending = new Map<number, { resolve: (value: any) => void; reject: (error: Error) => void }>();
-    let nextId = 1;
     let threadId: string | undefined;
     let turnId: string | undefined;
     let stopping = false;
     let settled = false;
-    let stderr = "";
     let settle!: (outcome: Outcome) => void;
     const done = new Promise<Outcome>((resolve) => (settle = resolve));
-
-    const executable = options.executable ?? findExecutable("codex", pathOf(env));
-    const [program, ...args] = commandFor(executable);
-    const child = launch(program, [...args, "app-server", ...switchedOff], options.cwd, env);
-
-    const send = (message: Message) => {
-      if (child.stdin.writable) child.stdin.write(JSON.stringify(message) + "\n");
-    };
-    const call = (method: string, params: unknown): Promise<any> => {
-      const id = nextId++;
-      return new Promise((resolve, reject) => {
-        pending.set(id, { resolve, reject });
-        send({ id, method, params });
-      });
-    };
 
     const finish = async (outcome: Outcome, message?: string) => {
       if (settled) return;
       settled = true;
       abort.abort();
-      for (const { reject } of pending.values()) reject(new Error("Codex closed"));
-      pending.clear();
-      child.stdin.end();
-      await endTree(child);
+      await server.close();
       const result = stopping ? "stopped" : outcome;
       options.onEvent({ type: "finished", outcome: result, message: stopping ? undefined : message });
       settle(result);
@@ -141,14 +138,14 @@ export const codex: Provider = {
       return tool.run(input.data).then((text) => ({ success: true, text }), (error: Error) => ({ success: false, text: error.message }));
     };
 
-    const handleRequest = async ({ id, method, params }: Message) => {
+    const onRequest = async ({ method, params }: Request) => {
       if (method === "item/tool/call") {
         const { success, text } = await runHostTool(params);
-        return send({ id, result: { success, contentItems: [{ type: "inputText", text }] } });
+        return { success, contentItems: [{ type: "inputText", text }] };
       }
       if (method !== "item/commandExecution/requestApproval" && method !== "item/fileChange/requestApproval") {
         // Anything we do not understand is refused, never waved through.
-        return send({ id, error: { code: -32601, message: `Unsupported request: ${method}` } });
+        throw new Error(`Unsupported request: ${method}`);
       }
       const detail = describe(params, fileChanges);
       const request: ApprovalRequest = {
@@ -160,14 +157,15 @@ export const codex: Provider = {
       // Nobody can approve what they cannot see.
       const approve = detail ? options.approve : async () => ({ allow: false as const });
       const answer = await ask({ ...options, approve }, request, abort.signal);
-      send({ id, result: { decision: answer.allow ? "accept" : "decline" } });
       if (!answer.allow && answer.reason) {
         const input = [{ type: "text", text: `The person said no: ${answer.reason}` }];
-        call("turn/steer", { threadId: params.threadId, expectedTurnId: params.turnId, input }).catch(() => {});
+        // Sent once Codex has the answer itself.
+        setImmediate(() => server.call("turn/steer", { threadId: params.threadId, expectedTurnId: params.turnId, input }).catch(() => {}));
       }
+      return { decision: answer.allow ? "accept" : "decline" };
     };
 
-    const handleNotification = ({ method, params }: Message) => {
+    const onNotification = (method: string, params: any) => {
       // Subagents run in threads of their own. Their commands are shown, but only the main thread ends the run.
       const isMain = params?.threadId === threadId;
       const item = params?.item;
@@ -189,39 +187,14 @@ export const codex: Provider = {
       }
     };
 
-    createInterface({ input: child.stdout }).on("line", (line) => {
-      let message: Message;
-      try {
-        message = JSON.parse(line);
-      } catch {
-        return;
-      }
-      if (message.method && message.id !== undefined) void handleRequest(message);
-      else if (message.method) handleNotification(message);
-      else if (typeof message.id === "number") {
-        const waiting = pending.get(message.id);
-        pending.delete(message.id);
-        if (message.error) waiting?.reject(new Error(message.error.message));
-        else waiting?.resolve(message.result);
-      }
-    });
-    child.stderr.on("data", (chunk) => (stderr = (stderr + chunk).slice(-2000)));
-    child.stdin.on("error", () => {});
-    child.on("error", (error) => void finish("failed", error.message));
-    child.on("exit", () => void finish("failed", stderr.trim() || "Codex exited early"));
+    const server = open(executable, options.cwd, env, { onRequest, onNotification });
+    void server.ended.then((reason) => finish("failed", reason));
 
     void (async () => {
-      await call("initialize", {
-        clientInfo: { name: "teletraan_i", title: "Teletraan I", version: "0.0.1" },
-        // Named permission profiles need this.
-        capabilities: { experimentalApi: true },
-      });
-      send({ method: "initialized" });
-      const { account, requiresOpenaiAuth } = await call("account/read", { refreshToken: false });
-      if (requiresOpenaiAuth && !account) return finish("failed", "Codex is not signed in. To sign in, type: login codex");
+      if (!(await server.signedIn())) return finish("failed", "Codex is not signed in. To sign in, type: /login codex");
       // Without a folder, this leaves out the repo's own settings, which we don't load either.
-      const { config } = await call("config/read", { includeLayers: false });
-      const started = await call(options.resume ? "thread/resume" : "thread/start", {
+      const { config } = await server.call("config/read", { includeLayers: false });
+      const started = await server.call(options.resume ? "thread/resume" : "thread/start", {
         threadId: options.resume,
         cwd: options.cwd,
         model: options.model,
@@ -238,7 +211,7 @@ export const codex: Provider = {
       }
       const sessionId: string = (threadId = started.thread.id);
       if (stopping) return finish("stopped");
-      const { turn } = await call("turn/start", { threadId, input: [{ type: "text", text: options.prompt }] });
+      const { turn } = await server.call("turn/start", { threadId, input: [{ type: "text", text: options.prompt }] });
       turnId = turn.id;
       // Only now has Codex saved something that can be resumed.
       options.onEvent({ type: "started", sessionId });
@@ -249,7 +222,7 @@ export const codex: Provider = {
       async stop() {
         stopping = true;
         const deadline = setTimeout(() => void finish("stopped"), 3000);
-        if (threadId && turnId) await call("turn/interrupt", { threadId, turnId }).catch(() => finish("stopped"));
+        if (threadId && turnId) await server.call("turn/interrupt", { threadId, turnId }).catch(() => finish("stopped"));
         else void finish("stopped");
         await done;
         clearTimeout(deadline);

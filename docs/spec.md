@@ -18,22 +18,34 @@ This is what makes several agents at once useful: they don't stop for every smal
 | Several agents at once, with limits on how many and for how long | Works |
 | One approval queue for all agents and their subagents | Works |
 | A searchable log of everything | Works |
+| Master coordinator | Works |
 | Command line | Works |
-| Master coordinator | Next |
 | Plug-ins for other agents | Next |
-| Desktop app, build status, installers | After that |
+| Desktop app, build status, installers | Next |
 
 The tests drive the real Claude Code 2.1.354 and Codex 0.179.0 programs against scripted stand-ins for their models, on Windows, macOS and Linux. Real accounts, real models and long sessions can't be tested that way.
 
 ## Shape
 
 - **Core** (`src/core.ts`): agents, the approval queue, limits. It knows nothing about screens or providers.
+- **Coordinator** (`src/coordinator.ts`, `src/briefing.ts`): the tools and instructions that make one of the agents the coordinator.
 - **Providers** (`src/providers`): one plug-in per tool. Each one starts a run, reports events, asks for approval and stops. Each is under 250 lines.
 - **Copies** (`src/workspace.ts`): one Git worktree and branch per agent.
 - **Log** (`src/log.ts`): one JSON line per event.
 - **Console** (`src/console.ts`) and **command line** (`src/cli.ts`): thin layers over the core. The desktop app will be another one, so all of them show the same state.
 
 TypeScript on Node, because the official ways to run both tools work well from it, and Electron can use the same core unchanged.
+
+## How the coordinator works
+
+It is an agent like the others, on Claude Code or Codex, with its own copy of the repo and the same limits. It gets three tools more: start an agent, send one a message, stop one.
+
+- **It never waits.** After handing out work it ends its turn, which costs nothing. The core wakes it with a report when an agent is finished or stuck, and when the person writes.
+- **An agent starts from the coordinator's copy** as it is at that moment, so later work builds on earlier work.
+- **A report names two commits**: the agent's copy as it began, and as it is now. The coordinator reads and takes over the difference with plain Git inside its own sandbox. The core never writes into a copy, so a planted link can't lead it astray.
+- **The result is one branch.** What the coordinator's copy holds at the end is what the person reviews, keeps and merges.
+- **It can't run away.** It has a limit on how much work it hands out before the person writes again. When the person stops it, its agents stop too, and nothing wakes it but the person.
+- **It has no say over approvals.** It can't answer requests, and it reaches only the agents it started.
 
 ## How an agent is contained
 
@@ -70,7 +82,7 @@ Git data is read-only, because a worktree shares it with the user's own checkout
 
 ## Next
 
-1. **Master coordinator.** It splits a goal into tasks, starts agents, follows them, sends work back, and brings the result together in one branch for you to review. It works through the same core as everyone else, and it can't approve anything.
+1. **Pick up where you left off.** Closing the terminal stops the agents. Their copies and sessions stay, and Teletraan I should offer to carry on with them.
 2. **Plug-ins.** One plug-in for the [Agent Client Protocol](https://agentclientprotocol.com) opens the door to dozens of agents, and to your own. Those agents bring no sandbox of their own, so Teletraan I has to supply one.
 3. **The control room.** An orange metal console with glowing blue screens, all in original art. Status is never shown by color alone. Every agent and what needs you on one screen, with builds on the three systems.
 

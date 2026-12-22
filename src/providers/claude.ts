@@ -17,9 +17,9 @@ const actions: Record<string, string> = {
 const otherDisks = ["/mnt", "/media", "/Volumes"];
 
 /** Shows every option in full, so that nothing in a request goes unseen. The agent's own description is shown apart. */
-function describe({ command, description, dangerouslyDisableSandbox, ...rest }: Record<string, unknown>): string {
+function describe({ command, file_path, description, dangerouslyDisableSandbox, ...rest }: Record<string, unknown>): string {
   const options = Object.entries(rest).map(([name, value]) => `${name}: ${typeof value === "string" ? value : JSON.stringify(value)}`);
-  return [...(typeof command === "string" ? [command] : []), ...options].join("\n");
+  return [...[command, file_path].filter((text) => typeof text === "string"), ...options].join("\n");
 }
 
 const hostPrefix = "mcp__teletraan__";
@@ -153,7 +153,7 @@ export const claude: Provider = {
             const ok = item.subtype === "success" && !item.is_error;
             outcome = ok ? "completed" : "failed";
             if (!ok) message = item.subtype === "success" ? item.result : item.errors.join("\n").replace(/ Set sandbox\.failIfUnavailable=false.*/, "");
-            if (message?.startsWith("Not logged in")) message = "Claude Code is not signed in. To sign in, type: login claude";
+            if (message?.startsWith("Not logged in")) message = "Claude Code is not signed in. To sign in, type: /login claude";
             break;
           }
         }
