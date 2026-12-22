@@ -47,9 +47,10 @@ export function launch(program: string, args: string[], cwd: string, env: NodeJS
 }
 
 /** Runs a short command and returns what it printed, also when it fails. */
-export const outputOf = ([program, ...args]: string[], env: NodeJS.ProcessEnv): Promise<{ ok: boolean; text: string }> =>
+export const outputOf = ([program, ...args]: string[], env: NodeJS.ProcessEnv, cwd?: string): Promise<{ ok: boolean; text: string }> =>
   new Promise((resolve) => {
-    execFile(program!, args, { env, timeout: 20_000, windowsHide: true }, (error, stdout, stderr) => resolve({ ok: !error, text: (stdout || stderr).trim() }));
+    const child = execFile(program!, args, { env, cwd, timeout: 20_000, windowsHide: true }, (error, stdout, stderr) => resolve({ ok: !error, text: (stdout || stderr).trim() }));
+    child.stdin?.on("error", () => {}).end();
   });
 
 const running = (child: ChildProcess) => child.pid !== undefined && child.exitCode === null && child.signalCode === null;

@@ -18,8 +18,11 @@ export interface UsedUp {
 
 export type Outcome = "completed" | "stopped" | "failed";
 
-/** The agent is told the reason for a no. */
-export type Answer = { allow: true } | { allow: false; reason?: string };
+/**
+ * The agent is told the reason for a no. A yes can count every time that the same command comes up. A command that
+ * Teletraan I itself wrote needs no person.
+ */
+export type Answer = { allow: true; as?: "every time" | "our own" } | { allow: false; reason?: string };
 
 export interface ApprovalRequest {
   /** "command", "file change", or the name of another tool. */
@@ -64,7 +67,7 @@ export interface RunOptions {
   /** Paths outside the copy that its commands may read, but never change. */
   readOnly: string[];
   tools?: HostTool[];
-  /** Not on Windows. Commands ask first there, and then run without a sandbox. */
+  /** Not on Windows. Its sandbox can't open the gate without opening everything else on this computer that listens. */
   packages?: Packages;
   approve: Approver;
   onEvent: (event: AgentEvent) => void;
@@ -108,6 +111,8 @@ export interface Provider {
   /** What to pass to that program to sign in. The sign-in itself never passes through Teletraan I. */
   signIn: string[];
   check(env?: NodeJS.ProcessEnv): Promise<Readiness>;
+  /** Whether each command asks first, because the tool can't hold commands in a sandbox on this computer. If it doesn't say, it can. */
+  asksFirst?(env?: NodeJS.ProcessEnv): Promise<boolean>;
   /** Asks the provider's program how much of the person's plan is used. That costs nothing. Fails or gives nothing when it doesn't say. */
   limits?(env?: NodeJS.ProcessEnv): Promise<Limit[]>;
   start(options: RunOptions): AgentRun;

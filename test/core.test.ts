@@ -77,6 +77,40 @@ describe("control room", { concurrency: 4, timeout: 60_000 }, () => {
     assert.deepEqual(room.pending[0]!.risks, ["mixes letters that look alike"]);
   });
 
+  test("a yes can count every time that the same command comes up", async (t) => {
+    const { room, launch, running, repo } = open(t);
+    launch("one");
+    launch("two");
+    const [one, two] = [await running("one"), await running("two")];
+    const everyTime = { allow: true, as: "every time" } as const;
+    const first = one.ask("npm start");
+    assert.deepEqual([room.pending[0]!.canRepeat, room.pending[0]!.isRepeat], [true, undefined]);
+    room.answer(1, yes);
+    assert.deepEqual(await first, yes);
+
+    const asked = [one.ask("npm start"), two.ask("npm start")];
+    assert.ok(room.pending.every(({ isRepeat }) => isRepeat));
+    room.answer(2, everyTime);
+    assert.deepEqual(await Promise.all(asked), [everyTime, everyTime], "it also answers who asks the same right now");
+    assert.deepEqual(await two.ask("npm start", "Once more"), everyTime);
+    assert.deepEqual(room.everyTime, ["npm start"]);
+
+    void one.ask("npm start -- --host");
+    void one.ask("npm start", undefined, join(one.options.cwd, "server"));
+    void one.ask("npm start", undefined, repo);
+    assert.equal(room.pending.length, 3, "another command or another place is not the same");
+    const push = two.ask("git push");
+    assert.equal(room.pending[3]!.canRepeat, false);
+    room.answer(room.pending[3]!.number, everyTime, true);
+    assert.deepEqual(await push, yes);
+    void two.ask("git push");
+    assert.ok(!room.pending[3]!.isRepeat, "what goes public needs a look every time");
+
+    room.askAgain();
+    void two.ask("npm start");
+    assert.deepEqual([room.everyTime, room.pending[4]!.isRepeat], [[], undefined]);
+  });
+
   test("with nobody there, every request is refused", async (t) => {
     const { room, runs, launch } = open(t, { attended: false });
     launch("one");
@@ -224,15 +258,15 @@ describe("coordinator", { concurrency: 4, timeout: 60_000 }, () => {
     const say = (text: string) => room.direct(text, { provider: "puppet", repo });
     const run = async (number: number) => {
       await until(() => runs.length >= number, `run ${number}`);
-      const { options, finish } = runs[number - 1]!;
+      const { options, finish, ask } = runs[number - 1]!;
       const use = async (name: string, input: object) => options.tools!.find((tool) => tool.name === name)!.run(input);
-      return { options, finish, use };
+      return { options, finish, ask, use };
     };
     return { room, log, runs, say, run, repo };
   };
 
   test("its agents start from its copy, and it takes over what they did", async (t) => {
-    const { room, say, run } = open(t);
+    const { room, say, run, repo } = open(t);
     const coordinator = say("Renew the page");
     const first = await run(1);
     putFiles(first.options.cwd, { "plan.txt": "the plan\n" });
@@ -250,8 +284,15 @@ describe("coordinator", { concurrency: 4, timeout: 60_000 }, () => {
     assert.equal(second.options.resume, "session-1");
     assert.match(second.options.prompt, /^Heron is finished\.\n\nWhat it said last:\nI renewed it\.\n\nWhat it changed:\n[^]*page\.txt[^]*None of your agents is busy now\.$/);
     assert.ok(!second.options.prompt.includes("plan.txt"), "the plan was there before");
-    execSync(second.options.prompt.match(/git diff --binary .*/)![0], { cwd: second.options.cwd });
+    const takeOver = second.options.prompt.match(/git diff --binary .*/)![0];
+    execSync(takeOver, { cwd: second.options.cwd });
     assert.equal(readFileSync(join(second.options.cwd, "page.txt"), "utf8").trim(), "new");
+
+    // Windows asks before every command, and this one was written by the core itself.
+    assert.deepEqual(await second.ask(takeOver), { allow: true, as: "our own" });
+    void second.ask(takeOver, undefined, repo);
+    void second.ask(`${takeOver} --unsafe-paths`);
+    assert.equal(room.pending.length, 2, "it holds in its own copy, word for word");
 
     // It can send the agent back to work, and hears what is new since then.
     assert.equal(await second.use("message_agent", { name: "heron", message: "Add a title" }), "Heron is working on it.");

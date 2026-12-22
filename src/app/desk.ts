@@ -72,9 +72,9 @@ export function openDesk(repo: string, tools: () => Situation["tools"], { onEntr
   let next: DeskView["next"] = [];
 
   const viewOf = (agent: Agent): AgentView => {
-    const { id, name, provider, task, coordinates, onTeam, message, workspace } = cleaned(agent);
+    const { id, name, provider, task, coordinates, onTeam, asksFirst, message, workspace } = cleaned(agent);
     const about = changes.get(id) ?? { changes: "none", files: 0 };
-    return { id, name, provider, task, coordinates, onTeam, message, standing: room.standing(agent), branch: workspace?.branch, ...about };
+    return { id, name, provider, task, coordinates, onTeam, asksFirst, message, standing: room.standing(agent), branch: workspace?.branch, ...about };
   };
 
   const viewOfBuilds = (): DeskView["builds"] => {
@@ -88,7 +88,11 @@ export function openDesk(repo: string, tools: () => Situation["tools"], { onEntr
     return workspace;
   };
 
-  async function lookAtChanges(ids = room.agents.map(({ id }) => id)): Promise<void> {
+  let lastLook = Promise.resolve();
+  /** One look after the other. A slow one could otherwise bring back how things were before a merge. */
+  const lookAtChanges = (ids?: string[]): Promise<void> => (lastLook = lastLook.catch(() => {}).then(() => countChanges(ids)));
+
+  async function countChanges(ids = room.agents.map(({ id }) => id)): Promise<void> {
     await Promise.all(room.agents.filter(({ id, workspace }) => workspace && ids.includes(id)).map(async ({ id, workspace, onTeam }) => {
       const files = await changeCounts(workspace!).then((files) => files.length, () => 0);
       // The coordinator takes over what its agents did.
@@ -99,8 +103,13 @@ export function openDesk(repo: string, tools: () => Situation["tools"], { onEntr
     await refresh();
   }
 
+  let [begun, shown] = [0, 0];
   async function refresh(): Promise<void> {
-    next = cleaned(await console.next(tools()));
+    const look = ++begun;
+    const steps = cleaned(await console.next(tools()));
+    // A later look can be the first to end, and it knows more.
+    if (look < shown) return;
+    [next, shown] = [steps, look];
     onChange();
   }
 
@@ -128,7 +137,8 @@ export function openDesk(repo: string, tools: () => Situation["tools"], { onEntr
     view: () => ({
       project: { name: basename(repo), path: repo },
       agents: room.agents.toSorted((a, b) => Number(b.coordinates) - Number(a.coordinates)).map(viewOf),
-      requests: room.pending.map(({ number, risks, agent, request }) => ({ number, risks, agent: agent.id, until: autopilot.patience(number), ...cleaned(request) })),
+      requests: room.pending.map(({ number, risks, isRepeat, asksFirst, agent, request }) => ({ number, risks, isRepeat, asksFirst, agent: agent.id, until: autopilot.patience(number), ...cleaned(request) })),
+      everyTime: cleaned([...room.everyTime]),
       clashes,
       next,
       autopilot: autopilot.isOn ? cleaned({ left: autopilot.left, plan: autopilot.plan }) : undefined,

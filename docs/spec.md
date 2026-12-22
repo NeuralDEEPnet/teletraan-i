@@ -133,7 +133,8 @@ Other kinds of packages, such as Maven or NuGet, still ask, and so does everythi
 
 - **Only a person approves.** Not the coordinator, not another agent, and not a script: the command line answers only from a real terminal, and the app only from its own window.
 - **You see what you approve.** A request shows the full command or edit, and where a link really leads. Text from an agent is cleaned and marked, so it can't fake a line of ours or hide part of a command.
-- **One answer, one request.** Requests have numbers that are never used twice, and there is no "always allow".
+- **One answer, one request.** Requests have numbers that are never used twice. There is one exception. When a command comes up again, the person can allow it every time until the job is done. That covers only the same command in the same place, never one that looks hard to undo, and they can take it back. The app says that the agent can change the files behind it in between.
+- **Our own commands don't ask.** A report tells the coordinator how to read and take over an agent's changes. On Windows, where every command asks, these run at once if they come back word for word, in the coordinator's own copy.
 - **Two steps for what can't be undone.** Requests that look like they publish, delete or cost money need a second yes. Spotting them is a hint for the person, never a reason to skip a request.
 - **No answer means no.** A crash, a stop or an unknown request is a refusal.
 - **Sign-ins stay with the provider.** Teletraan I does not ask for, read or store them.

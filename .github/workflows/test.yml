@@ -3,27 +3,31 @@ on: push
 permissions:
   contents: read
 jobs:
-  again:
-    runs-on: windows-latest
-    timeout-minutes: 9
-    strategy: { fail-fast: false, matrix: { round: [1, 2] } }
+  held:
+    runs-on: windows-11-arm
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - run: npm ci && npx install-electron && npm install --global @anthropic-ai/claude-code@2.1.354
+      - run: npm ci && npm install --global @anthropic-ai/claude-code@2.1.354
         shell: bash
       - shell: bash
         run: |
+          sed -i 's/^const contained = .*/const held = process.env.HELD === "yes";\nconst contained = process.platform !== "win32" || held;/; s/^const gate = .*/const gate = undefined;/' test/providers.test.ts
           python - <<'P'
-          p='test/app.test.ts'; s=open(p,encoding='utf8').read()
-          a='    await again.locator(".next button", { hasText: "Carry on with: Renew the page" }).click();\n'
-          assert s.count(a)==1
-          s=s.replace(a,'''    for (const wait of [500, 1500, 3000, 5000]) { await again.waitForTimeout(wait); console.log("AFTER", wait, JSON.stringify((await again.locator("body").innerText()).replace(/\\\\s+/g, " ").slice(0, 700))); if (await again.locator(".next button", { hasText: "Carry on with" }).count()) break; }
-              console.log("RECORDS", execSync("find . -name '*.json' -path '*worktrees*' -maxdepth 6 | grep -v node_modules | head -5; cat $(find . -maxdepth 5 -name '*.json' -path '*worktrees*' | head -1) | head -c 1500", { cwd: join(repo, ".."), shell: "bash" }).toString());
-          '''+a)
-          s=s.replace('import { once } from "node:events";','import { once } from "node:events";\nimport { execSync } from "node:child_process";')
+          p='test/providers.test.ts'; s=open(p,encoding='utf8').read()
+          s=s.replace('...(contained ? [["commands that are hard','...(process.platform !== "win32" ? [["commands that are hard').replace('    if (contained) {\n      check("it downloads','    if (process.platform !== "win32") {\n      check("it downloads')
           open(p,'w',encoding='utf8').write(s)
           P
-          for i in 1 2 3 4; do node --test --test-reporter=tap --test-name-pattern "closing it asks" test/app.test.ts > tap.log 2>&1; grep -E "^ *(not )?ok |AFTER|RECORDS|error:" tap.log | cut -c1-900 | head -20; sed -n '/RECORDS/,/duration_ms/p' tap.log | head -60 | cut -c1-300; echo "== round $i"; done
+          cat > probe/held.ts <<'P'
+          import { codex } from "../src/providers/codex.ts"; import { claude } from "../src/providers/claude.ts"; import { resolve, delimiter } from "node:path";
+          const env = { ...process.env, Path: `${resolve("node_modules/.bin")}${delimiter}${process.env.Path ?? process.env.PATH}`, PATH: undefined };
+          for (const round of [1, 2]) { const t = Date.now(); console.log("codex asks first:", await codex.asksFirst!(env), Date.now() - t, "ms"); }
+          console.log("claude asks first:", await claude.asksFirst!(env));
+          P
+          node probe/held.ts
+          HELD=yes timeout 400 node --test --test-reporter=tap --test-name-pattern "codex" test/providers.test.ts > tap.log 2>&1
+          grep -E "^ *(not )?ok |^# (pass|fail)" tap.log | cut -c1-160
+          grep -A45 -E "^ +not ok" tap.log | cut -c1-1200 | head -260

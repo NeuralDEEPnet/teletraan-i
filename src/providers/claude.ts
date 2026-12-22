@@ -93,6 +93,9 @@ export const claude: Provider = {
     }
   },
 
+  // Its sandbox needs macOS or Linux.
+  asksFirst: async () => process.platform === "win32",
+
   async limits(from): Promise<Limit[]> {
     const env = ownEnv(from);
     const abort = new AbortController();

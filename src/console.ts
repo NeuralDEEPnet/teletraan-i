@@ -1,18 +1,19 @@
 import { parseArgs, stripVTControlCharacters } from "node:util";
 import type { Autopilot } from "./autopilot.ts";
 import { aboutBuild, github, namesOf, outcomeOf, type BuildWatch } from "./builds.ts";
-import { isCutOff, type Agent, type ControlRoom, type Entry, type Pending } from "./core.ts";
+import { isCutOff, type Agent, type Asked, type ControlRoom, type Entry, type Pending, type Tool } from "./core.ts";
 import { lastEntries } from "./log.ts";
 import { askWhatIsLeft } from "./plan.ts";
 import { nextSteps, type Lead, type Situation, type Step } from "./next.ts";
 import { removeRecord, type EarlierRoom } from "./records.ts";
 import { nameOf, push, pushCommand, PushProblem, targetOf, unsentOf, type Target } from "./remote.ts";
-import { asksFirst } from "./room.ts";
+import type { Answer } from "./types.ts";
 import { adviceOn, beginProject, branchOf, changedFiles, changesTo, changeSummary, headOf, holdsHome, keepChanges, mergeBranch, problemWith, removeWorkspace, standing, type Workspace } from "./workspace.ts";
 
 export const help = `/next                      what you can do now. To do one of these, type its number
-/approve <number> [--yes]  allow one request, once
+/approve <number>          allow one request, once. With --always, the same command every time
 /refuse <number> [why]     say no, and say why
+/forget                    be asked again about commands that you allowed every time
 /auto [steps|off]          let Teletraan go on by itself, for 5 steps if you leave out the number
 /status                    every agent, and what needs you
 /changes [name] [file]     what Teletraan or another agent changed, or its changes to one file
@@ -56,21 +57,30 @@ const short = (text: string, length = 100) => {
 };
 
 /** A request in full. Nothing is shortened, because the person decides on what they see here. */
-function describeRequest(name: string, { number, request, risks }: Pick<Pending, "number" | "request" | "risks">): string {
+function describeRequest(name: string, { number, request, risks, isRepeat, asksFirst }: Asked): string {
   return [
     `#${number} ${name} asks for ${request.action === "command" ? `a command${asksFirst ? "" : " outside its limits"}` : `a ${clean(request.action)}`}`,
     quote(request.detail),
     ...(request.reason ? [quote(`It says: ${request.reason}`, "  ")] : []),
     ...(risks.length > 0 ? [`  Careful: this ${risks.join(" and ")}.`] : []),
+    ...(isRepeat ? [`  You allowed this before. To have it run without asking until this job is done, even if the agent changes\n  the files behind it: /approve ${number} --always`] : []),
   ].join("\n");
 }
 
 /** A request that is open now, and how to answer it. */
-export const needsYou = (pending: Pick<Pending, "number" | "request" | "risks">, name: string) =>
+export const needsYou = (pending: Asked, name: string) =>
   `${describeRequest(name, pending)}\n  /approve ${pending.number}   or   /refuse ${pending.number} <why>`;
 
+/** Which tools ask before every command here, and what the person can do about that. Nothing if none does. */
+export function aboutAsking(tools: { name: string; asksFirst?: boolean }[]): string | undefined {
+  const those = (asks: boolean) => list(tools.filter(({ asksFirst }) => asksFirst === asks).map(({ name }) => name));
+  if (!those(true)) return undefined;
+  const others = those(false) ? `Agents on ${those(false)} have one, and work on their own. Inside WSL, all of them do.` : "Inside WSL, they work on their own.";
+  return `On Windows, agents on ${those(true)} ask you before every command, because they have no sandbox there. ${others}`;
+}
+
 /** One tool, and what to do when it can't be used yet. */
-export function describeTool({ provider: { id, website, installer }, readiness: { state, detail } }: Awaited<ReturnType<ControlRoom["tools"]>>[number]): string {
+export function describeTool({ provider: { id, website, installer }, readiness: { state, detail } }: Tool): string {
   const about = {
     "ready": `ready${detail ? ` (${clean(detail)})` : ""}`,
     "signed out": `not signed in. To sign in, type: /login ${id}`,
@@ -102,6 +112,9 @@ const outcomes = { completed: "is finished", stopped: "was stopped", failed: "is
 const count = (number: number, thing: string) => `${number} ${thing}${number === 1 ? "" : "s"}`;
 const list = (names: string[]) => new Intl.ListFormat("en").format(names);
 
+const decided = (answer: Answer) =>
+  !answer.allow ? "refused" : answer.as === "every time" ? "approved, as every time" : answer.as === "our own" ? "approved without you, because Teletraan I wrote this command" : "approved";
+
 /** One event as text for a person. */
 export function describe(entry: Entry): string {
   const { name } = entry;
@@ -114,7 +127,7 @@ export function describe(entry: Entry): string {
     case "tool": return `${name} | [${clean(entry.tool)}] ${short(entry.detail)}`;
     case "notice": return `${name}: ${short(entry.text, 400)}`;
     case "asked": return describeRequest(name, entry);
-    case "approval": return `${name}'s request was ${entry.answer.allow ? "approved" : "refused"}: ${short(entry.request.detail)}`;
+    case "approval": return `${name}'s request was ${decided(entry.answer)}: ${short(entry.request.detail)}`;
     case "finished": return `${name} ${outcomes[entry.outcome]}${entry.message ? `: ${clean(entry.message)}` : "."}${entry.files ? ` It changed ${count(entry.files, "file")}.` : ""}`;
   }
 }
@@ -205,9 +218,11 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
       if (asked.length > 0) return asked.map((pending) => needsYou(pending, agent!.name)).join("\n");
       return `There is no open request ${given ? `called ${given}` : "with that number"}. Type /status to see them all.`;
     }
-    const sure = command === "approve" && rest.includes("--yes");
+    const isYes = command === "approve";
+    const everyTime = isYes && rest.includes("--always");
+    if (everyTime && !pending.canRepeat) return pending.risks.length > 0 ? `You need to look at this every time, because it ${pending.risks.join(" and ")}.` : "Only a command can be allowed every time.";
     const reason = rest.join(" ") || undefined;
-    const result = room.answer(number, command === "approve" ? { allow: true } : { allow: false, reason }, sure);
+    const result = room.answer(number, isYes ? { allow: true, ...(everyTime && { as: "every time" }) } : { allow: false, reason }, isYes && rest.includes("--yes"));
     if (result !== "not sure") return "";
     return `${quote(pending.request.detail)}\nLook twice: this ${pending.risks.join(" and ")}.\nTo go ahead, type: /approve ${number} --yes`;
   };
@@ -264,11 +279,12 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
     help: () => help,
     next: async () => describeSteps(await next()) || "Nothing. Teletraan is working on it.",
     async tools() {
-      const rows = (await room.tools()).map(async (tool) => {
+      const tools = await room.tools();
+      const rows = tools.map(async (tool) => {
         const left = tool.readiness.state === "ready" ? await askWhatIsLeft(tool.provider) : undefined;
         return [describeTool(tool), ...(left ? [`${" ".repeat(8)}${clean(left.about)}`] : [])].join("\n");
       });
-      return (await Promise.all(rows)).join("\n");
+      return [...(await Promise.all(rows)), aboutAsking(tools.map(({ provider: { name }, asksFirst }) => ({ name, asksFirst })))].filter(Boolean).join("\n");
     },
     login: () => "Signing in needs a terminal of its own. Open teletraan first, then type: /login",
     install: () => "Installing a tool needs a terminal of its own. Open teletraan first, then type: /install",
@@ -318,7 +334,14 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
       if (room.agents.length === 0) return "No agents yet. Say what you want done.";
       const rows = room.agents.toSorted((a, b) => Number(b.coordinates) - Number(a.coordinates)).map((agent) => `${agent.name.padEnd(12)}${room.standing(agent).padEnd(11)}${agent.provider.padEnd(8)}${short(agent.task, 60)}`);
       const clashes = (await room.clashes()).map(({ file, names }) => `${names.join(" and ")} both changed ${clean(file)}. Keep one, or have the other redo it.`);
-      return [...rows, ...clashes, ...room.pending.map((pending) => needsYou(pending, pending.agent.name))].join("\n");
+      const known = room.everyTime.map((command) => `Runs without asking, as you said: ${short(command)}`);
+      return [...rows, ...clashes, ...known, ...room.pending.map((pending) => needsYou(pending, pending.agent.name))].join("\n");
+    },
+
+    forget() {
+      if (room.everyTime.length === 0) return "There is no command that you allowed every time.";
+      room.askAgain();
+      return "Agents ask you about every one of those again.";
     },
 
     async show([name]) {

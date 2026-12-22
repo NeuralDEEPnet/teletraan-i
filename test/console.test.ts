@@ -76,6 +76,28 @@ describe("console", { concurrency: 4, timeout: 60_000 }, () => {
     assert.deepEqual(entries.map((entry) => entry.type), ["launched", "working", "started", "tool", "asked", "approval", "finished"]);
   });
 
+  test("a command can be allowed every time, until the person takes that back", async (t) => {
+    const { type, runs, screen } = open(t);
+    await type("/launch Fix the page");
+    await until(() => runs.length === 1);
+    const first = runs[0]!.ask("npm install");
+    await type("/approve 1");
+    assert.deepEqual(await first, { allow: true });
+    const again = runs[0]!.ask("npm install");
+    assert.match(await type("/status"), /You allowed this before\. [^]*: \/approve 2 --always/);
+    assert.equal(await type("/approve 2 --always"), "");
+    assert.deepEqual(await again, { allow: true, as: "every time" });
+    await runs[0]!.ask("npm install");
+    assert.equal(screen.at(-1), "Heron's request was approved, as every time: npm install");
+    assert.match(await type("/status"), /Runs without asking, as you said: npm install/);
+    assert.match(await type("/forget"), /ask you about every one of those again/);
+    assert.doesNotMatch(await type("/status"), /npm install/);
+    const push = runs[0]!.ask("git push");
+    assert.equal(await type("/approve 3 --always"), "You need to look at this every time, because it goes public.");
+    await type("/refuse 3");
+    assert.deepEqual(await push, { allow: false, reason: undefined });
+  });
+
   test("a yes needs the number of the request, and a second step when it is hard to undo", async (t) => {
     const { type, runs } = open(t);
     await type("/launch Release it");

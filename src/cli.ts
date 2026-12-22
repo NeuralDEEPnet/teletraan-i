@@ -9,7 +9,7 @@ import { clean, describeBuilds, describeSteps, help, readLine, words } from "./c
 import { isBusy } from "./core.ts";
 import type { Step } from "./next.ts";
 import { openApp } from "./open-app.ts";
-import { aboutAsking, asksFirst, canMakeSandbox, openRoom, providers, sandboxStep } from "./room.ts";
+import { canMakeSandbox, openRoom, providers, sandboxStep } from "./room.ts";
 import { commandFor, installWith, lookInNewPlaces } from "./which.ts";
 import { holdsHome, problemWith } from "./workspace.ts";
 
@@ -119,11 +119,15 @@ function print(text: string): void {
 let offered: Step[] = [];
 /** Whether the coordinator ended with a question that has numbered answers. Then a number is for the coordinator. */
 let isChoice = false;
+/** Changes when a list of next steps gets old, or a newer one is on its way. */
+let moment = 0;
 
 /** Shows what the person can do next, if everyone is finished. */
 async function showNext(): Promise<void> {
   if (!terminal) return;
+  const own = ++moment;
   const steps = await desk.next().catch(() => []);
+  if (own !== moment) return;
   offered = isChoice ? [] : steps;
   if (offered.length === 0 || autopilot.plan) return;
   const [title, ...rows] = describeSteps(offered).split("\n");
@@ -143,8 +147,8 @@ const { room, console: desk, autopilot, builds } = openRoom({
   maxAgents,
   maxMinutes,
   onEvent(entry) {
-    // From here on, the list on the screen is an old one.
-    if (entry.type === "launched" || entry.type === "told") offered = [];
+    // From here on, the list on the screen is an old one, and so is one that is not on it yet.
+    if (entry.type === "launched" || entry.type === "told") [offered, moment] = [[], moment + 1];
     const text = desk.headline(entry);
     const needsPerson = entry.type === "asked";
     if (text !== "") print(needsPerson ? styleText("yellow", text) : entry.type === "tool" ? styleText("dim", text) : text);
@@ -280,7 +284,6 @@ terminal?.on("line", (line) => {
 
 if (terminal) {
   void canMakeSandbox().then((can) => can || print(`This computer doesn't let agents make their sandbox yet. Set that up once, in another terminal:\n  ${sandboxStep}`));
-  if (asksFirst) print(aboutAsking);
   print(`Teletraan I works on copies of ${repo}. Say what you want done, or type /help.`);
 }
 const problem = command[0] === "begin" ? undefined : await problemWith(repo);
