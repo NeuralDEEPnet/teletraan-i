@@ -100,6 +100,9 @@ if (mended) console.log(`${mended}\n`);
 const lookupOnly = ["log", "tools", "clean", "next", "builds"].includes(command[0]!);
 // Only a person at a real terminal can approve anything.
 const terminal = process.stdin.isTTY && !lookupOnly ? createInterface({ input: process.stdin, output: process.stdout, completer: complete }) : undefined;
+/** Whether the terminal's window is closed, or the person pressed Ctrl+D. Then there is nobody to type, and Node takes no more lines. */
+let isClosed = false;
+terminal?.on("close", () => (isClosed = true));
 
 /** Completes commands, and the name that comes after one. */
 function complete(line: string): [string[], string] {
@@ -116,12 +119,12 @@ let held: string[] | undefined;
 /** Prints above whatever the person is typing. */
 function print(text: string): void {
   if (held) return void held.push(text);
-  if (terminal) {
+  if (terminal && !isClosed) {
     cursorTo(process.stdout, 0);
     clearLine(process.stdout, 0);
   }
   if (text !== "") console.log(text);
-  if (!terminal) return;
+  if (!terminal || isClosed) return;
   const [asking, working] = [room.pending.length, room.agents.filter(isBusy).length];
   const state = [asking && `${asking} ${asking === 1 ? "needs" : "need"} you`, working && `${working} working`, builds.isRunning && "building", autopilot.isOn && `autopilot, ${autopilot.left} left`].filter(Boolean).join(", ");
   terminal.setPrompt(`${state && styleText("dim", `${state} `)}> `);
@@ -211,8 +214,10 @@ async function handTo(programs: { about: string; command: [program: string, ...a
     }
     return ends.every((end) => end === 0);
   } finally {
-    process.stdin.setRawMode(true);
-    terminal!.resume();
+    if (!isClosed) {
+      process.stdin.setRawMode(true);
+      terminal!.resume();
+    }
     const missed = held.filter(Boolean);
     held = undefined;
     missed.forEach(print);

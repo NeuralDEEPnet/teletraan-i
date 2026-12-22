@@ -21,11 +21,11 @@ jobs:
         with: { name: "shots-${{ matrix.tool }}", path: shots }
   mac:
     runs-on: macos-latest
-    timeout-minutes: 6
+    timeout-minutes: 9
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
       - run: npm ci
-      - run: python3 probe/mac.py
+      - run: bash probe/mac.sh
