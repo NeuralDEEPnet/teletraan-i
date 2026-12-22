@@ -95,6 +95,20 @@ describe("an agent's copy", { concurrency: 4, timeout: 60_000 }, () => {
     assert.deepEqual(more, []);
   });
 
+  test("another agent that starts at the same moment doesn't get in the way", async (t) => {
+    const { repo, worktrees } = setup(t, { "a.txt": "a\n" });
+    git(repo, "config", "branch.autoSetupMerge", "always");
+    putFiles(repo, { ".git/config.lock": "" });
+    assert.throws(() => git(repo, "worktree", "add", "-b", "other", join(worktrees, "other")), /could not lock config file/);
+    // Its copy is only half made for a moment.
+    const half = join(repo, ".git", "worktrees", "half");
+    putFiles(half, { gitdir: `${join(worktrees, "half", ".git")}\n`, commondir: "" });
+    assert.throws(() => git(repo, "worktree", "add", "--detach", join(worktrees, "other")), /commondir/);
+    setTimeout(() => rmSync(half, { recursive: true }), 150);
+    const { path } = await createWorkspace(repo, "heron-1", worktrees);
+    assert.ok(existsSync(join(path, "a.txt")));
+  });
+
   test("its packages have a place of their own, which goes when it goes", async (t) => {
     const { workspace } = await open(t, { "a.txt": "a\n" });
     const { folder, gate } = await placeForPackages(workspace, { port: 1, authorities: "trust me" });

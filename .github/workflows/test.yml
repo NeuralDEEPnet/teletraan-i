@@ -3,20 +3,18 @@ on: push
 permissions:
   contents: read
 jobs:
-  race:
+  copies:
     strategy: { fail-fast: false, matrix: { os: [macos-latest, windows-latest] } }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 6
+    timeout-minutes: 10
     steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 24 }
       - shell: bash
         run: |
-          set +e
-          git --version; mkdir race; cd race
-          git config --global user.name T; git config --global user.email t@e.com
-          end=$((SECONDS + 150)); n=0
-          while [ $SECONDS -lt $end ]; do
-            n=$((n + 1)); git init -q r$n; echo a > r$n/a; git -C r$n add -A; git -C r$n commit -qm start
-            for i in 1 2 3; do (git -C r$n worktree add -b teletraan/heron-$i "$PWD/w$n/$i" > o$n-$i 2>&1 || echo "FAILED round $n-$i: $(tr '\n' '|' < o$n-$i)") & done; wait
-            rm -rf r$n w$n o$n-*
-          done
-          echo "rounds: $n"
+          # Says when it had to try again.
+          sed -i.bak 's/    await sleep(100);/    console.log("AGAIN"); await sleep(100);/' src/workspace.ts
+          git --version; grep -c AGAIN src/workspace.ts
+          node probe/copies.ts 200 > plain.log 2>&1; sort plain.log | uniq -c | tail -8
+          node probe/copies.ts 60 branch.autoSetupMerge=always > always.log 2>&1; sort always.log | uniq -c | tail -8
