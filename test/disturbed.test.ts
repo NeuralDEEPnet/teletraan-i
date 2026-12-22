@@ -51,6 +51,16 @@ describe("a merge that something gets into the way of", { concurrency: 4, timeou
     return { ended, cut };
   };
 
+  /** Gives a folder another name. Windows refuses that until the Git that was cut off in there is really gone. */
+  const rename = (from: string, to: string) => until(() => {
+    try {
+      renameSync(from, to);
+      return true;
+    } catch (error) {
+      if (!isWindows) throw error;
+    }
+  }, `${from} to be free`);
+
   test("what the person saves in that moment stays, and the rest is put back", async (t) => {
     const { folder, workspace, all, isIn, hold } = await open(t);
     const free = hold(4);
@@ -137,7 +147,7 @@ describe("a merge that something gets into the way of", { concurrency: 4, timeou
     free();
     // As with a second stick that has the same letter.
     const away = `${folder} away`;
-    renameSync(folder, away);
+    await rename(folder, away);
     putFiles(folder, { "a.txt": "another a\n", "new/e.txt": "another e\n" });
     assert.match((await mendFolder(folder))!, /There is another folder in that place now, so nothing was put back\./);
     assert.equal(await mendFolder(folder), undefined, "once is enough");
@@ -145,7 +155,7 @@ describe("a merge that something gets into the way of", { concurrency: 4, timeou
     // The first one is known by its new name, too.
     assert.match((await mendFolder(away))!, /Your files are as they were before it/);
     rmSync(folder, { recursive: true });
-    renameSync(away, folder);
+    await rename(away, folder);
     assert.deepEqual([all(), await mendFolder(folder)], [files, undefined]);
   });
 
