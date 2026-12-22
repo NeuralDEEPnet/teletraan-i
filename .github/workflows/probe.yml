@@ -15,4 +15,4 @@ jobs:
       - run: python3 probe/patch.py && git add -A && git -c user.name=x -c user.email=x@example.com commit -qm x && git archive --format=tar.gz --prefix=teletraan-i/ --output=program.tar.gz HEAD
       - run: sh install.sh && echo "$HOME/.local/bin" >> "$GITHUB_PATH"
         env: { TELETRAAN_FROM: "file://${{ github.workspace }}/program.tar.gz" }
-      - run: python3 probe/close.py
+      - run: python3 probe/close.py ${{ matrix.try }}

@@ -1,27 +1,28 @@
-# Starts the installed app on a Mac as a person would, ends it like a system that shuts down, and looks closer when it stays.
-import os, subprocess, time, signal, glob, shutil
-home = os.environ["HOME"]; steps = home + "/steps.log"
+# Starts the installed app on a Mac, ends it at every moment of its start, and looks closer when it stays.
+import os, subprocess, time, signal, shutil, sys
+home = os.environ["HOME"]; steps = home + "/steps.log"; name = "Teletraan I.app/Contents/MacOS/Electron"; binary = home + "/Applications/" + name
 def out(command, limit=25):
     try: return subprocess.run(command, shell=True, capture_output=True, text=True, timeout=limit).stdout
     except Exception as e: return str(e)
-there = lambda: subprocess.run(["pgrep", "-f", "Teletraan I.app/Contents/MacOS/Electron"], capture_output=True, text=True).stdout.split()
-bad = 0
-for i in range(int(os.environ.get("ROUNDS", "14"))):
-    shutil.rmtree(home + "/Library/Application Support/Teletraan I", ignore_errors=True)
-    open(steps, "w").close()
-    t = time.time(); subprocess.run(["teletraan", "app", "."], timeout=30); shown = time.time() - t
-    time.sleep([0, 0, .3, .6, 1, 2, 4][i % 7])
-    pid = there()
-    t = time.time(); subprocess.run(["pkill", "-f", "Teletraan I.app/Contents/MacOS/Electron"])
-    while there() and time.time() - t < 30: time.sleep(.2)
-    left = there()
-    print(f"== round {i}: started in {shown:.1f} s, was {pid}, {'STAYS' if left else 'ended'} after {time.time() - t:.1f} s", flush=True)
-    if left:
+there = lambda: subprocess.run(["pgrep", "-f", name], capture_output=True, text=True).stdout.split()
+offset = int(sys.argv[1]) * 0.013; began = time.time(); bad = 0; i = 0
+busy = [subprocess.Popen(["sh", "-c", "while :; do :; done"]) for _ in range(3 if sys.argv[1] != "1" else 0)]
+while time.time() - began < 560 and bad < 2:
+    delay = (i * 0.04) % 2.4 + offset; i += 1
+    shutil.rmtree(home + "/Library/Application Support/Teletraan I", ignore_errors=True); open(steps, "w").close()
+    p = subprocess.Popen([binary, "."], stdout=subprocess.DEVNULL, stderr=open(home + "/err.log", "w"), env={**os.environ, "TELETRAAN_FROM_TERMINAL": "1"}, start_new_session=True)
+    time.sleep(delay); p.send_signal(signal.SIGTERM); t = time.time()
+    try: code = p.wait(20)
+    except subprocess.TimeoutExpired: code = None
+    last = [l for l in open(steps).read().split("\n") if l and "alive" not in l]
+    print(f"== {delay:.2f}: {'STAYS' if code is None else f'ended {code}'} after {time.time() - t:.1f} s, {len(last)} steps, last: {last[-1] if last else ''}", flush=True)
+    if code is None:
         bad += 1
-        print(open(steps).read(), flush=True); print(open(home + "/.teletraan/app.log").read()[-2000:], flush=True)
+        print(open(steps).read(), open(home + "/err.log").read()[-2000:], flush=True)
         print(out("ps -axo pid,ppid,pgid,stat,etime,command | grep -v '/System\\|/usr/libexec\\|/usr/sbin' | tail -30 | cut -c1-220"), flush=True)
-        for one in left[:1]: print(out(f"sudo sample {one} 1 -mayDie")[:9000], flush=True)
-        for one in left: os.kill(int(one), signal.SIGKILL)
-        time.sleep(1)
-        if bad == 2: break
-    elif i < 2: print(open(steps).read(), flush=True)
+        print(out(f"sudo sample {p.pid} 1 -mayDie")[:12000], flush=True)
+        p.send_signal(signal.SIGTERM); time.sleep(3); print("after a second SIGTERM:", p.poll(), open(steps).read()[-400:], flush=True)
+        p.kill(); p.wait()
+    time.sleep(.2)
+    for one in there(): print("left behind", one); os.kill(int(one), signal.SIGKILL)
+for b in busy: b.kill()
