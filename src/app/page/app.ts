@@ -7,7 +7,7 @@ import { metalTile } from "./metal.ts";
 import { firstStep, planned, pressNumber, toggleAutopilot } from "./next.ts";
 import { approve, panel, refuse, shownRequests } from "./panel.ts";
 import { drawPulses, firstLine, icon, iconFor, kick, lookOf, mark, styleOf, wordFor } from "./parts.ts";
-import { agents, begin, call, change, coordinator, isAnyReady, needy, plural, run, selected, toolName, ui, view } from "./state.ts";
+import { agents, begin, call, change, coordinator, firstTitle, isAnyReady, needy, plural, run, selected, toolName, ui, view } from "./state.ts";
 import { toolList } from "./tools.ts";
 import { tell, tellBuilds, toggleVoice } from "./voice.ts";
 
@@ -270,16 +270,21 @@ const dialog = () => h("dialog", { class: "screen", key: ui.dialog, ref: showDia
 const nameOf = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 
 /** What a window shows before the person has chosen a project, or while it opens. */
-const start = () =>
-  view.opening ? h("main", { class: "start opening" }, h("section", { class: "screen" }, mark(true), h("h2", null, `Opening ${nameOf(view.opening)}`))) :
-  h("main", { class: "start" },
-    h("section", { class: "screen" },
-      mark(true),
-      h("h2", null, isAnyReady() ? "Which folder shall we work on?" : "Then, choose a folder"),
-      h("p", null, "Any folder will do: a project, an empty one, or a whole drive. Agents work on copies. Your own files change only when you say so, and you can take that back."),
-      h("div", { class: "actions" }, h("button", { class: "go", onClick: () => void openProject() }, "Choose a folder")),
-      view.recent.length > 0 && h("ul", null, view.recent.map((path) => h("li", null, h("button", { onClick: () => void openProject(path) }, h("b", null, nameOf(path)), h("small", null, path)))))),
-    h("section", { class: "screen" }, h("h2", null, "Your tools"), toolList()));
+const start = () => {
+  const isReady = isAnyReady();
+  const tools = h("section", { class: "screen" },
+    h("h2", null, isReady ? "Your tools" : firstTitle()),
+    !isReady && h("p", null, "Teletraan I has no account of its own. It runs on the tools of your own subscriptions, and one is enough. Each signs in with its own program, in your browser. Teletraan I never sees a password."),
+    toolList());
+  const folder = h("section", { class: "screen" },
+    isReady && mark(true),
+    h("h2", null, isReady ? "Which folder shall we work on?" : "Then, choose a folder"),
+    h("p", null, "Any folder will do: a project, an empty one, or a whole drive. Agents work on copies. Your own files change only when you say so, and you can take that back."),
+    h("div", { class: "actions" }, h("button", { class: isReady ? "go" : "", onClick: () => void openProject() }, "Choose a folder")),
+    view.recent.length > 0 && h("ul", null, view.recent.map((path) => h("li", null, h("button", { onClick: () => void openProject(path) }, h("b", null, nameOf(path)), h("small", null, path))))));
+  return view.opening ? h("main", { class: "start opening" }, h("section", { class: "screen" }, mark(true), h("h2", null, `Opening ${nameOf(view.opening)}`))) :
+    h("main", { class: "start" }, isReady ? [folder, tools] : [tools, folder]);
+};
 
 const note = () => ui.note && h("div", { class: "screen note", role: "status" }, h("p", null, ui.note), h("button", { class: "small", onClick: () => change({ note: "" }) }, "Close"));
 

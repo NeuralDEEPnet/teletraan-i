@@ -6,7 +6,7 @@ One master coordinator sits on top. You tell it the goal, and it runs the other 
 
 ## The one rule
 
-> An agent works freely inside its own copy of the repo. It can download public packages, but it can't send anything out, and it has no access to your keys. Anything else that needs to leave the copy asks you.
+> An agent works freely inside its own copy of your files. It can download public packages, but it can't send anything out, and it has no access to your keys. Anything else that needs to leave the copy asks you.
 
 This is what makes several agents at once useful: they don't stop for every small step, and the questions that do reach you matter.
 
@@ -20,6 +20,8 @@ This is what makes several agents at once useful: they don't stop for every smal
 | One approval queue for all agents and their subagents | Works |
 | A searchable log of everything | Works |
 | Master coordinator | Works |
+| Any folder: a repo, a folder without Git, a whole drive | Works |
+| Taking back a merge | Works |
 | Command line | Works |
 | Desktop app | Works |
 | Installing with one command, and setting up what is missing | Works |
@@ -36,6 +38,7 @@ The tests drive the real app, Claude Code 2.1.354 and Codex 0.179.0 against scri
 - **Coordinator** (`src/coordinator.ts`, `src/briefing.ts`): the tools and instructions that make one of the agents the coordinator.
 - **Providers** (`src/providers`): one plug-in per tool. Each one starts a run, reports events, asks for approval and stops.
 - **Copies** (`src/workspace.ts`): one Git worktree and branch per agent.
+- **Folders** (`src/folder.ts`): a store for each folder that Git doesn't keep, and what goes into a copy of it.
 - **Gate** (`src/gate.ts`): lets sandboxed commands download packages, and nothing else.
 - **Reach** (`src/reach.ts`): which folders and settings of the person's computer agents get to see.
 - **Containers** (`src/container.ts`, `src/tunnel.ts`): the sandbox for Claude Code's commands on Windows, and their way to the gate.
@@ -65,11 +68,11 @@ TypeScript on Node, because the official ways to run both tools work well from i
 
 ## How the coordinator works
 
-It is an agent like the others, on Claude Code or Codex, with its own copy of the repo and the same limits. It gets four tools more: start an agent, send one a message, stop one, and suggest what to do next.
+It is an agent like the others, on Claude Code or Codex, with its own copy of the project and the same limits. It gets four tools more: start an agent, send one a message, stop one, and suggest what to do next.
 
 - **It never waits.** After handing out work it ends its turn, which costs nothing. The core wakes it with a report when an agent is finished or stuck, and when the person writes.
 - **An agent starts from the coordinator's copy** as it is at that moment, so later work builds on earlier work.
-- **A report names two commits**: the agent's copy as it began, and as it is now. The coordinator reads and takes over the difference with plain Git inside its own sandbox. The core never writes into a copy, so a planted link can't lead it astray.
+- **A report names two commits**: the agent's copy as it began, and as it is now. The coordinator reads and takes over the difference with plain Git inside its own sandbox. The core never writes into a copy while its agent runs, so a planted link can't lead it astray.
 - **The result is one branch.** What the coordinator's copy holds at the end is what the person reviews, keeps and merges.
 - **It can't run away.** It has a limit on how much work it hands out before the person writes again. When the person stops it, its agents stop too, and nothing wakes it but the person.
 - **It has no say over approvals.** It can't answer requests, and it reaches only the agents it started.
@@ -82,6 +85,19 @@ It is an agent like the others, on Claude Code or Codex, with its own copy of th
 - **A new button waits a moment.** In the app, a step can't be pressed in the first 0.7 seconds. The same key can mean "look at it" now and "merge it" right after.
 - **Autopilot can do four things**: hand the coordinator a build that failed, send it its own first idea, refuse a request that nobody answered, and move the work to another tool. It says what comes next, waits 10 seconds, and commits what is there before each step. It has no way to approve, merge or push.
 - **Work can change tools.** The new tool gets the same copy and the conversation so far: the first message, and the latest ones up to 24,000 characters. That happens when the person asks for it, or when autopilot finds that a plan is used up.
+
+## How any folder works
+
+People have folders without Git, and whole drives. Agents still need copies of their own, the person needs to see what changed, and a merge must not cost them anything. So there is one way of working for all, and Git is behind it even where the person doesn't use it.
+
+- **A folder without Git gets a store** in `~/.teletraan/folders`: Git's data, with the person's folder as its working tree. There is nothing in the folder itself, no `.git` and no list of files to ignore. The store has a branch that holds the folder as the person has it, and each agent has a worktree and a branch, as in a repo.
+- **Files stay the same to the byte.** The store turns off everything that changes them, such as other ends of lines.
+- **A repo inside a folder is part of it.** Git would take it for one thing and not look into it. We go through its files ourselves, so agents get those too, and the person's own repo there shows a merge as changes that are not committed yet.
+- **A merge looks only at the files that the agent changed.** It takes in what the person has in them now, and merges in three ways. If that doesn't fit, or if a file is in the way that no agent saw, nothing changes.
+- **A merge can be taken back**, in a repo too. That is another merge, of a commit that turns the result into what was there before. So what the person did since then stays. It can be put back in the same way.
+- **What stays out:** files that are there to hold a key, by their name, and files over 50 MB. The person and the agents hear which ones. What can be made again, such as `node_modules`, stays out without a word.
+- **More than 20,000 files or 500 MB is too much for a copy**, and so is the home folder, whatever is in it. Then a copy starts out empty. Agents get two tools: `look_in` shows names, sizes and dates, and `bring_in` asks the person for files or folders. The person is asked once the agent has ended its turn, and the core puts the files into the copy before it goes on. So nothing waits, and nothing writes into the copy while the agent runs.
+- **Why agents don't read such a folder in place:** that would be quicker for them. But it would open every key and every private file on a drive because of one task, and Windows and the tools don't agree on how to open the top of a drive.
 
 ## How builds come in, and work goes out
 

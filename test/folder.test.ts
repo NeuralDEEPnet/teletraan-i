@@ -8,9 +8,11 @@ import { createConsole, readLine } from "../src/console.ts";
 import { ControlRoom, type Entry } from "../src/core.ts";
 import { checkParts, findName, most, nameOf, namesOf, problemWith, projectAt } from "../src/folder.ts";
 import { catchUp, changedFiles, createWorkspace, isRepo, keepChanges, lastMerge, mergeBranch, removeWorkspace, standing, takeIn, takeSnapshot, undoMerge, type Workspace } from "../src/workspace.ts";
+import { realTools } from "./real-tools.ts";
 import { git, puppet, putFiles, setup, until, useOwnHome } from "./setup.ts";
 
 const own = useOwnHome();
+const merge = async (folder: string, workspace: Workspace) => (await keepChanges(workspace, "Work"), await mergeBranch(folder, workspace, "Work"));
 
 describe("a folder without Git", { concurrency: 4, timeout: 120_000 }, () => {
   /** A plain folder with these files, and an agent's copy of it. */
@@ -23,7 +25,6 @@ describe("a folder without Git", { concurrency: 4, timeout: 120_000 }, () => {
     return { home, folder, worktrees, text, workspace: await createWorkspace(folder, "heron-1", worktrees) };
   };
   const plain = async (folder: string) => (await projectAt(folder)) as { top: string; store: string };
-  const merge = async (folder: string, workspace: Workspace) => (await keepChanges(workspace, "Work"), await mergeBranch(folder, workspace, "Work"));
 
   test("agents work on a copy of it, and nothing in it changes until the person says so", async (t) => {
     const { folder, text, workspace } = await open(t, { "a.txt": "old\r\n", "sub/b.txt": "b\n", "gone.txt": "x\n" });
@@ -351,6 +352,36 @@ describe("a job in a folder without Git", { concurrency: 4, timeout: 60_000 }, (
     await type("/stop heron");
     assert.deepEqual([room.agents[0]!.state, room.pending.length, runs.length], ["stopped", 0, 4]);
   });
+
+  for (const [index, tool] of ["claude", "codex"].entries()) {
+    test(`with ${tool} itself, which finds what it needs in a home folder and gets it`, async (t) => {
+      t.after(() => room.stopAll());
+      const { home, worktrees } = setup(t);
+      const shop = `shop of ${tool}`;
+      putFiles(own, { [`${shop}/a.txt`]: "old\n" });
+      const script = (prompt: string) =>
+        prompt.includes("Look around") ? { use: "look_in", with: { place: ".", search: tool } } :
+        prompt.includes("Tidy up") ? { use: "bring_in", with: { paths: [shop], reason: "To tidy it up" } } :
+        { run: `echo new> "${shop}/a.txt"` };
+      const providers = await realTools(t, home, { claude: script, codex: script });
+      const log: Entry[] = [];
+      const room = new ControlRoom({ providers: [providers[index]!], record: (entry) => log.push(entry), attended: true, worktrees });
+      const agent = room.launch("Look around", { provider: tool, repo: own });
+      await until(() => agent.state === "completed");
+      room.tell(agent, "Tidy up the shop");
+      const asked = new Set<string>();
+      await until(() => {
+        // On an older Windows, its commands ask too.
+        for (const { number, request } of room.pending) (asked.add(request.action), room.answer(number, { allow: true }, true));
+        return agent.state !== "working";
+      });
+      assert.equal(agent.state, "completed", JSON.stringify(log, null, 1));
+      assert.ok(asked.has("copy of your files"));
+      assert.deepEqual(await changedFiles(agent.workspace!), [`${shop}/a.txt`]);
+      await merge(own, agent.workspace!);
+      assert.match(readFileSync(join(own, shop, "a.txt"), "utf8"), /n.?e.?w/);
+    });
+  }
 
   test("without a person, no part of a home folder goes into a copy", async (t) => {
     const { runs, type, use } = open(t, { "shop/a.txt": "a\n" }, { isHome: true, attended: false });

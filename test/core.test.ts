@@ -1,16 +1,13 @@
 import assert from "node:assert/strict";
 import { execSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ControlRoom, type Entry, type RoomOptions } from "../src/core.ts";
-import { claude } from "../src/providers/claude.ts";
-import { codex } from "../src/providers/codex.ts";
-import type { Provider } from "../src/types.ts";
-import { findExecutable } from "../src/which.ts";
-import { fakeAnthropic, fakeOpenAI, type Action, type Script } from "./fake-models.ts";
-import { cleanEnv, puppet, putFiles, setup, until } from "./setup.ts";
+import type { Action, Script } from "./fake-models.ts";
+import { realTools } from "./real-tools.ts";
+import { puppet, putFiles, setup, until } from "./setup.ts";
 
 const yes = { allow: true } as const;
 
@@ -196,21 +193,9 @@ describe("control room", { concurrency: 4, timeout: 60_000 }, () => {
   const openReal = async (t: TestContext, scripts: { claude: Script; codex: Script }) => {
     t.after(() => room.stopAll());
     const { repo, home, worktrees } = setup(t);
-    const [anthropic, openai] = [await fakeAnthropic(scripts.claude), await fakeOpenAI(scripts.codex)];
-    t.after(() => [anthropic, openai].forEach((model) => model.close()));
-    putFiles(home, {
-      ".codex/config.toml": `model = "gpt-6.1-sol"\nmodel_provider = "fake"\n[model_providers.fake]\nname = "Fake"\nbase_url = "${openai.url}/v1"\nwire_api = "responses"\n`,
-    });
-    const env = {
-      ...cleanEnv(home), CODEX_HOME: join(home, ".codex"),
-      ANTHROPIC_BASE_URL: anthropic.url, ANTHROPIC_API_KEY: "test-only", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-    };
-    const using = (provider: Provider, executable: string): Provider => ({
-      ...provider, check: async () => ({ state: "ready" }), start: (options) => provider.start({ ...options, env, executable }),
-    });
     const log: Entry[] = [];
     const room = new ControlRoom({
-      providers: [using(claude, findExecutable("claude")), using(codex, findExecutable("codex", resolve("node_modules/.bin")))],
+      providers: await realTools(t, home, scripts),
       record: (entry) => log.push(entry), attended: true, worktrees,
     });
     return { room, log, repo, home };

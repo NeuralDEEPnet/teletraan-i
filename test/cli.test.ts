@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { text } from "node:stream/consumers";
 import { describe, test, type TestContext } from "node:test";
 import { fakeAnthropic } from "./fake-models.ts";
-import { cleanEnv, setup } from "./setup.ts";
+import { cleanEnv, putFiles, setup } from "./setup.ts";
 
 describe("command line, without a terminal", { concurrency: 4, timeout: 60_000 }, () => {
   const run = async (t: TestContext, args: string[], extra: NodeJS.ProcessEnv = {}) => {
@@ -54,6 +54,19 @@ describe("command line, without a terminal", { concurrency: 4, timeout: 60_000 }
     assert.equal(code, 0, out + err);
     assert.match(out, /Teletraan starts Heron \(claude\): Write the file/);
     if (process.platform !== "win32") assert.match(out, /Teletraan is finished\. It changed 1 file\./);
+  });
+
+  test("it works in any folder, but not in one that is not there", async (t) => {
+    const model = await fakeAnthropic({ write: "", content: "" });
+    t.after(() => model.close());
+    const { home } = setup(t);
+    putFiles(home, { "things/a.txt": "a\n" });
+    const { out, code } = await run(t, ["--folder", join(home, "things"), "launch", "Look at it"], useModel(model.url));
+    assert.match(out, /Heron is finished\./);
+    assert.equal(code, 0, out);
+    const { err, code: lost } = await run(t, ["--folder", join(home, "nothing"), "launch", "Look at it"]);
+    assert.match(err, /^There is no folder called/);
+    assert.equal(lost, 1);
   });
 
   test("a launch that can't work ends with a failure", async (t) => {

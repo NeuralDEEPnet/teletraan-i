@@ -95,6 +95,8 @@ export const selected = () => (ui.selected === "builds" && view.desk?.builds ? u
 export const requestsOf = (agent: AgentView | undefined): RequestView[] => view.desk?.requests.filter((request) => request.agent === agent?.id) ?? [];
 /** Whether there is a tool that agents can run on. */
 export const isAnyReady = () => view.tools.some(({ state }) => state === "ready");
+/** What a person without such a tool has to do. */
+export const firstTitle = () => (view.tools.some(({ state }) => state === "signed out") ? "First, sign in once" : "First, get a tool");
 export const toolName = (id: string) => view.tools.find((tool) => tool.id === id)?.name ?? id;
 
 /** Agents that need the person, the most urgent first. */

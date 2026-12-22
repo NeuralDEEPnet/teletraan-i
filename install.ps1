@@ -8,6 +8,7 @@
   if (-not (Get-Command node -ErrorAction SilentlyContinue) -or [version](node -p process.versions.node) -lt [version]"22.18") { throw "Teletraan I needs Node 22.18 or later. Get it from https://nodejs.org" }
 
   $program = Join-Path $HOME ".teletraan\program"
+  $isFirst = -not (Test-Path $program)
   $new = "$program.new"
   if (Test-Path $new) { Remove-Item $new -Recurse -Force }
   New-Item $new -ItemType Directory -Force | Out-Null
@@ -35,6 +36,16 @@
   # npm's own folder is on the PATH already when Node's installer put it there.
   $place = Join-Path $env:APPDATA "npm"
   New-Item $place -ItemType Directory -Force | Out-Null
+  # The first versions were set up from the code, with "npm link". A terminal would still start such a one, and not this.
+  $older = @(Get-Command teletraan -All -CommandType Application, ExternalScript -ErrorAction SilentlyContinue | ForEach-Object { Split-Path $_.Source }) + @(npm.cmd prefix --global) | Select-Object -Unique
+  foreach ($folder in $older) {
+    $files = "teletraan", "teletraan.cmd", "teletraan.ps1" | ForEach-Object { Join-Path $folder $_ } | Where-Object { (Test-Path $_ -PathType Leaf) -and (Select-String -Path $_ -SimpleMatch "node_modules\teletraan-i\", "node_modules/teletraan-i/" -Quiet) }
+    if (-not $files) { continue }
+    # This leaves the folder with the code alone.
+    npm.cmd uninstall --global --prefix $folder teletraan-i --no-audit --no-fund --loglevel=error | Out-Null
+    $files | Where-Object { Test-Path $_ } | Remove-Item
+    Write-Host "Removed the command of an older version in $folder"
+  }
   Set-Content (Join-Path $place "teletraan.cmd") '@node "%USERPROFILE%\.teletraan\program\src\cli.ts" %*' -Encoding ascii
   if (($env:Path -split ";") -notcontains $place) {
     [Environment]::SetEnvironmentVariable("Path", "$([Environment]::GetEnvironmentVariable('Path', 'User'));$place", "User")
@@ -49,7 +60,15 @@
   if ($LASTEXITCODE -ne 0) { $opens = "The app is not ready yet. To try that again, type: teletraan update" }
 
   Write-Host "`nTeletraan I is installed. $opens"
-  Write-Host "In a terminal, go to the project you want to work on, and type one of these:"
+  Write-Host "It has no account of its own. The first time, it helps you sign in to the tools that you have, such as Claude Code or Codex."
+  Write-Host "In a terminal, go to any folder, and type one of these:"
   Write-Host "  teletraan app    opens a window"
   Write-Host "  teletraan        stays in the terminal"
+  $found = Get-Command teletraan -ErrorAction SilentlyContinue
+  if ($found.Source -ne (Join-Path $place "teletraan.cmd")) { Write-Host "`nBut this terminal starts another program of that name: $($found.Source)`nRemove that one, or type $place\teletraan.cmd instead." }
+  # The window leads through what comes next. An update leaves the person where they are.
+  if ($isFirst -and -not [Console]::IsOutputRedirected -and $opens -notlike "*not ready*") {
+    Push-Location $HOME
+    try { node (Join-Path $program "src\cli.ts") app } finally { Pop-Location }
+  }
 }

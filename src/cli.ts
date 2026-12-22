@@ -307,8 +307,9 @@ if (terminal) {
 async function begin(): Promise<void> {
   // The list also depends on the builds, but it doesn't wait long for GitHub.
   const looked = Promise.race([builds.look(), sleep(4000)]);
-  const isReady = (await room.tools()).some(({ readiness }) => readiness.state === "ready");
-  if (!isReady) print(`\n${styleText("bold", "First, sign in once.")} Teletraan I has no account of its own. It runs on the tools of your own\nsubscriptions, and each of them signs in with its own program, in your browser.\n`);
+  const states = (await room.tools()).map(({ readiness }) => readiness.state);
+  const first = states.includes("signed out") ? "First, sign in once." : "First, get a tool, and sign in to it once.";
+  if (!states.includes("ready")) print(`\n${styleText("bold", first)} Teletraan I has no account of its own. It runs on the tools of\nyour own subscriptions, and one is enough. Each signs in with its own program, in your browser.\n`);
   print(await desk.run(["tools"]));
   await looked;
   if (builds.latest && builds.latest.state !== "passed") print(clean(outcomeOf(builds.latest)));

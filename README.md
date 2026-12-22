@@ -2,7 +2,7 @@
 
 # Teletraan I
 
-A control room for coding agents. Say what you want done, and Teletraan I plans it, runs Claude Code and Codex agents side by side, checks their work and brings it together for you to review. Every agent works freely inside its own copy of your repo, and anything that would leave that copy asks you first.
+A control room for coding agents. Say what you want done, and Teletraan I plans it, runs Claude Code and Codex agents side by side, checks their work and brings it together for you to review. It works in any folder, with Git or without. Every agent works freely inside its own copy of your files, and anything that would leave that copy asks you first.
 
 ![The control room. In the middle is the main display, with a big number 1 for the one agent that needs you. On the left are four agents, and below them a board of lamps for the builds on Windows, macOS and Linux. On the right, one of them asks to run "git push", and there are buttons to approve and refuse.](docs/app.webp)
 
@@ -10,7 +10,7 @@ A control room for coding agents. Say what you want done, and Teletraan I plans 
 
 ## Start
 
-You need [Git](https://git-scm.com), [Node](https://nodejs.org) 22.18 or later, and a subscription or API key for [Claude Code](https://code.claude.com/docs/en/setup) or [Codex](https://learn.chatgpt.com/docs) (or both).
+You need the programs [Git](https://git-scm.com) and [Node](https://nodejs.org) 22.18 or later, and a subscription or API key for [Claude Code](https://code.claude.com/docs/en/setup) or [Codex](https://learn.chatgpt.com/docs) (or both). Teletraan I uses Git behind the scenes. Your folders don't have to.
 
 On macOS and Linux, type this in a terminal:
 
@@ -24,12 +24,12 @@ On Windows, type this in PowerShell:
 irm https://raw.githubusercontent.com/NeuralDEEPnet/teletraan-i/main/install.ps1 | iex
 ```
 
-Then open **Teletraan I** like any other app: from the Start menu on Windows, with Spotlight on a Mac, or from the list of your apps on Linux. It asks which project to work on, and opens the same one again next time. On Windows and a Mac, a right click on its icon shows your other projects.
+Then open **Teletraan I** like any other app: from the Start menu on Windows, with Spotlight on a Mac, or from the list of your apps on Linux. The first time, it helps you sign in to your tools. Then it asks which folder to work on, and opens the same one again next time. On Windows and a Mac, a right click on its icon shows your other folders.
 
-You can also start in a terminal, in the project you want to work on:
+You can also start in a terminal, in any folder:
 
 ```sh
-cd path/to/your/project
+cd path/to/any/folder
 teletraan app    # opens a window
 teletraan        # stays in the terminal
 ```
@@ -38,9 +38,19 @@ It leads you through what is still missing, one step at a time:
 
 - **No Claude Code or Codex yet?** It shows you the installer that their makers give out, and runs it when you say so.
 - **Not signed in yet?** That happens once, in the provider's own program, in your browser. Teletraan I never sees or stores it.
-- **A plain folder without Git?** It has Git keep the folder, with everything in it as the first version. Files that often hold keys, such as `.env`, stay out.
+- **Teletraan I itself has no account.** There is nothing else to sign up for.
 
 One tool is enough. With both, Teletraan I can have one check what the other wrote, and carry on with the other when one reaches its usage limit.
+
+### Any folder
+
+- **A project with Git:** agents start from your last commit, and their work comes back as a merge into the branch you are on.
+- **A folder without Git:** agents start from what is in it now, and their changes go into your files when you say so. If you changed a file in the meantime, both changes come together, and if they don't fit, nothing changes. Nothing of Teletraan I is in your folder, and you never have to touch Git.
+- **A whole drive, such as `D:\`, your home folder, or anything else with more than 20,000 files or 500 MB:** that is too much to copy. Agents only see the names in there, and ask you for the files or folders that a task needs. They get copies of those.
+
+In all of them, `/undo` or **Take it back** takes back what you merged last, and keeps what you did since then.
+
+Files that often hold keys, such as `.env` or `id_rsa`, never go into a copy of a folder without Git. Neither do files over 50 MB, or what can be made again, such as `node_modules`. Teletraan I tells you which files it left out.
 
 <details>
 <summary>What gets installed, and how to update or remove it</summary>
@@ -51,7 +61,7 @@ On Linux, agents need two more packages for their sandbox, `bubblewrap` and `soc
 
 On Windows 11, Claude Code has no sandbox of its own. So the installer also gets a [small program by Microsoft](https://github.com/microsoft/mxc) that runs a command in a container of Windows, a download of about 43 MB. Microsoft says that it [reports to them](https://github.com/microsoft/mxc/blob/main/docs/telemetry.md) when a container starts, ends or fails, but not what ran in it, and that this can't be turned off. You can read what the installer does in [windows-sandbox.ps1](windows-sandbox.ps1).
 
-To remove everything, type `/clean` in each project. Then delete `~/.teletraan`, which also holds the log, the file `teletraan`, and the app: "Teletraan I" in the Start menu on Windows, in the Applications folder of your home folder on a Mac, or `~/.local/share/applications/teletraan-i.desktop` on Linux.
+To remove everything, type `/clean` in each project. Then delete `~/.teletraan`, which also holds the log and what it keeps about folders without Git, the file `teletraan`, and the app: "Teletraan I" in the Start menu on Windows, in the Applications folder of your home folder on a Mac, or `~/.local/share/applications/teletraan-i.desktop` on Linux.
 
 </details>
 
@@ -64,7 +74,7 @@ Each project gets a window of its own.
 - **The lamps under the agents** show the builds of your branch on GitHub, with a column each for Windows, macOS and Linux. A ring around a lamp fills up while a build runs. Click them to read why one failed.
 - **The desk** below says what to do first, with a button for it. Everything has a key on your keyboard too: `1` to `9` do one of the next steps, `A` approves, `R` refuses, `P` turns on autopilot and `Shift S` stops everyone. Press `?` to see them all.
 - **Voice** says out loud when an agent needs you, is stuck or is finished, so that you can look away. It is off until you press it, and uses your computer's own voice.
-- **Merge** brings the result into your own branch. Nothing of yours changes before that.
+- **Merge into my branch**, or **Put into my folder** if you don't use Git there, brings you the result. Nothing of yours changes before that, and **Take it back** undoes it.
 
 If you close the window while agents work, it asks first. After a crash no agent keeps running, and the app offers to carry on where you were.
 
@@ -95,7 +105,7 @@ What next? Type a number, or say what you want done.
   3  Add a test for discounts below zero
   4  Show the discount as its own line on the invoice
 > 2
-Merged teletraan/teletraan-1f0c52aa into your branch.
+Merged teletraan/teletraan-1f0c52aa into your branch. To take that back, type: /undo
 ```
 
 You can write to Teletraan I at any time, also while it works.
@@ -134,9 +144,10 @@ Anything that starts with a slash is a command. The app has them too, under **Co
 | `/forget` | Has agents ask again about the commands that you allowed every time. |
 | `/status` | Every agent, and what needs you |
 | `/changes [name] [file]` | What Teletraan I changed, or another agent |
-| `/merge [name]` | Brings those changes into the branch you are on |
-| `/keep [name]` | Only commits them, to a branch of their own |
-| `/push` | Shows what a push of your branch would send. `/push --yes` sends it. |
+| `/merge [name]` | Puts those changes into your folder. With Git, that merges them into the branch you are on. |
+| `/undo` | Takes back what you merged last. What you did since then stays. |
+| `/keep [name]` | With Git: only commits them, to a branch of their own |
+| `/push` | With Git: shows what a push of your branch would send. `/push --yes` sends it. |
 | `/builds` | What GitHub runs for your branch, and how it went |
 | `/fix` | Has Teletraan I fix what failed there |
 | `/show [name]` | One agent, and what it did last |
@@ -150,13 +161,12 @@ Anything that starts with a slash is a command. The app has them too, under **Co
 | `/use <tool>` | Runs Teletraan I and new agents on this tool. What it is working on goes along. |
 | `/install [tool]` | Gets a tool, with its maker's own installer |
 | `/login [tool]` | Signs in, in each tool's own program. `/login github` is for your builds. |
-| `/begin` | Gets a folder ready for agents, if Git doesn't keep it yet |
 
 You can also give a goal or a command straight away, such as `teletraan "Fix the failing tests"` or `teletraan log npm`.
 
 Four agents work at once, and the rest wait in line. Each may work for an hour on one message, not counting the time it waits for you. Change this with `teletraan --agents 6 --minutes 90`. After 20 tasks and messages to its agents, Teletraan I stops handing out work until you write again, so it can't use up your plan by going in circles. Each step of autopilot has the same limit.
 
-A copy starts from your last commit, so commit first if an agent should see your latest changes. Once you have merged what Teletraan I made, its next job starts from your newest commit.
+With Git, a copy starts from your last commit, so commit first if an agent should see your latest changes. Once you have merged what Teletraan I made, its next job starts from your newest commit. Without Git, it starts from your folder as it is at that moment.
 
 Agents download public packages by themselves. That works for npm, pnpm, Yarn, Bun, pip, uv, Cargo, Go and Ruby. They ask for private ones that are not in your cache yet, and for other kinds, such as Maven or NuGet. On Windows, Codex asks before every download.
 
@@ -166,6 +176,7 @@ Agents download public packages by themselves. That works for npm, pnpm, Yarn, B
 | --- | --- | --- |
 | Files in its own copy | Read and change | |
 | Your repo's Git data | Read | Commit, push, change branches |
+| A folder that is too big to copy | See names, sizes and dates | Get a copy of a file or folder in it |
 | Development tools in your home folder | Read | Change |
 | The rest of your home folder, such as keys, documents and other repos | | Read or change |
 | Public packages | Download | |
@@ -186,6 +197,7 @@ Agents download public packages by themselves. That works for npm, pnpm, Yarn, B
 - On Windows 11, installs with pnpm, and of projects that are made of several packages, make links between folders. Agents of Claude Code can do that by themselves if you turn on Developer Mode in the settings of Windows. If it is off, they ask you before such an install. With Bun, they always ask.
 - What an agent reads goes to its provider's model, as in the provider's own app.
 - A package can hold harmful code. In an agent's copy the sandbox holds it, but not once you install it yourself. When a job changes your packages, what GitHub runs, or a Git hook, `/changes` and the app tell you where to look before you merge.
+- Files that hold keys are found by their names. A key in a file with an ordinary name goes into the copy, as with Git.
 - Treat an agent's copy like a download: look at its changes before you run them or open the folder in an editor.
 
 The design is in [docs/spec.md](docs/spec.md).

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
-import { delimiter, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { describe, test, type TestContext } from "node:test";
 import { _electron, type ElectronApplication, type Page } from "playwright-core";
 import { terminalMark } from "../src/app/terminal.ts";
@@ -91,6 +92,40 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
     await page.keyboard.press("g");
     await page.locator("#search").fill("approved echo");
     await page.locator(".drawer p", { hasText: "Teletraan's request was approved: echo new> page.txt" }).waitFor();
+  });
+
+  test("the first start leads through the sign-in to a folder, which can be a plain one", async (t) => {
+    const { startWith, env, home } = await open(t, { run: "echo new> page.txt" });
+    const folder = join(home, "my things");
+    putFiles(folder, { "page.txt": "old\n", ".env": "KEY=1\n" });
+    // A computer with Git, and without any of the tools.
+    const [git = ""] = execFileSync(process.platform === "win32" ? "where" : "which", ["git"]).toString().split(/\r?\n/);
+    const { app, page } = await startWith({ ...env, [terminalMark]: "1", PATH: dirname(git) });
+    await page.getByRole("heading", { name: "First, get a tool" }).waitFor();
+    await page.getByText("Teletraan I has no account of its own.").waitFor();
+    await page.getByRole("heading", { name: "Then, choose a folder" }).waitFor();
+    await app.close();
+
+    const next = await startWith({ ...env, [terminalMark]: "1" });
+    await next.page.getByRole("heading", { name: "Which folder shall we work on?" }).waitFor();
+    await next.app.evaluate(({ dialog }, folder) => void (dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] })), folder);
+    await next.page.getByRole("button", { name: "Choose a folder" }).click();
+    await say(next.page, "Renew the page");
+    await next.page.getByText("No agent gets these files, because they can hold a key or are very big: .env").waitFor();
+    const { page: again } = next;
+    const isOver = again.locator(".lead", { hasText: "Teletraan is finished" });
+    // On an older Windows, every command asks.
+    await isOver.or(again.getByRole("button", { name: "Approve once" })).waitFor();
+    if (!(await isOver.isVisible())) await again.getByRole("button", { name: "Approve once" }).click();
+    await isOver.waitFor();
+    await again.getByRole("tab", { name: "Changes" }).click();
+    assert.equal(await again.getByRole("button", { name: "Keep on a branch" }).count(), 0);
+    await again.getByRole("button", { name: "Put into my folder" }).click();
+    await again.getByRole("button", { name: "Take it back" }).waitFor();
+    assert.match(readFileSync(join(folder, "page.txt"), "utf8"), /n.?e.?w/);
+    await again.getByRole("button", { name: "Take it back" }).click();
+    await again.getByRole("button", { name: "Put it back in" }).waitFor();
+    assert.equal(readFileSync(join(folder, "page.txt"), "utf8"), "old\n");
   });
 
   test("what comes next is one key away, and autopilot shows what it is about to do", async (t) => {
