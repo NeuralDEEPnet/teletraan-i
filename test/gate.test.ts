@@ -67,6 +67,17 @@ test("a package with a slash in its name can be asked for", async (t) => {
   assert.equal(asked.length, 3);
 });
 
+/** Asks the gate for this address without encryption. Gives back the status. */
+const askPlainlyFor = (port: number, path: string) => new Promise((resolve) => askPlainly({ port, path }, ({ statusCode }) => resolve(statusCode)).end());
+
+test("Go can ask without encryption, and the gate still fetches with it", async (t) => {
+  const { gate, asked } = await open(t);
+  await askPlainlyFor(gate.port, "http://proxy.golang.org/github.com/google/uuid/@v/v1.6.0.zip");
+  await askPlainlyFor(gate.port, "http://sum.golang.org/lookup/github.com/google/uuid@v1.6.0");
+  assert.equal(await askPlainlyFor(gate.port, "http://proxy.golang.org/secret.example.com/x/@v/list"), 403);
+  assert.deepEqual(asked.map(({ what }) => what), ["GET https://proxy.golang.org/github.com/google/uuid/@v/v1.6.0.zip", "GET https://sum.golang.org/lookup/github.com/google/uuid@v1.6.0"]);
+});
+
 test("nothing else gets out", async (t) => {
   const { gate, send, asked } = await open(t);
   const refused: [string, RequestOptions?, string?][] = [
@@ -98,7 +109,6 @@ test("nothing else gets out", async (t) => {
   for (const address of ["https://example.com/", "https://registry.npmjs.org:8443/lantern-oil", "https://127.0.0.1/"]) {
     assert.match((await send(address)).status, /403|tunnel/i, address);
   }
-  const plain = await new Promise((resolve) => askPlainly({ port: gate.port, path: "http://registry.npmjs.org/lantern-oil" }, ({ statusCode }) => resolve(statusCode)).end());
-  assert.equal(plain, 403);
+  assert.equal(await askPlainlyFor(gate.port, "http://registry.npmjs.org/lantern-oil"), 403);
   assert.deepEqual(asked, []);
 });

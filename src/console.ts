@@ -74,10 +74,10 @@ export const needsYou = (pending: Asked, name: string) =>
 /** Which tools ask before every command here, and what the person can do about that. Nothing if none does. */
 export function aboutAsking(tools: (Pick<Provider, "name" | "commands"> & Pick<Tool, "asksFirst">)[]): string | undefined {
   const those = (asks: boolean, commands?: "ask") => list(tools.filter((tool) => tool.asksFirst === asks && tool.commands === commands).map(({ name }) => name));
-  const others = those(false) ? `Agents on ${those(false)} have one, and work on their own. Inside WSL, all of them do.` : "Inside WSL, they work on their own.";
+  const others = those(false) ? ` Agents on ${those(false)} have one, and work on their own.` : "";
   return [
-    those(true) && `On Windows, agents on ${those(true)} ask you before every command, because they have no sandbox there. ${others}`,
-    those(true, "ask") && `Agents on ${those(true, "ask")} ask you before every command on any system, because Teletraan I can't check their sandbox.`,
+    those(true) && `Agents on ${those(true)} ask you before every command, because they have no sandbox here.${others} Windows 11 has one for ${those(true)}, from version 24H2 on and with all of its updates. To get it, type "teletraan update" in a terminal. In WSL, they have one too.`,
+    those(true, "ask") && `Agents on ${those(true, "ask")} ask you before every command on any system, because they have no sandbox that Teletraan I can rely on.`,
   ].filter(Boolean).join("\n") || undefined;
 }
 

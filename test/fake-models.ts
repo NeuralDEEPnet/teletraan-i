@@ -84,12 +84,12 @@ const forHelper = "You are the helper.";
 let lastId = 0;
 
 /** What Claude Code's model would send to take an action. */
-function claudeTool(action: Doing): [name: string, input: object] {
+function claudeTool(action: Doing, shell: string): [name: string, input: object] {
   if ("helper" in action) return ["Agent", { description: "Get help", prompt: forHelper, subagent_type: "general-purpose" }];
   if ("use" in action) return [`mcp__teletraan__${action.use}`, action.with];
   if ("write" in action) return ["Write", { file_path: action.write, content: action.content }];
   if ("read" in action) return ["Read", { file_path: action.read }];
-  return ["Bash", { command: action.run, description: action.leave ?? "Test command", ...(action.leave ? { dangerouslyDisableSandbox: true } : {}) }];
+  return [shell, { command: action.run, description: action.leave ?? "Test command", ...(action.leave ? { dangerouslyDisableSandbox: true } : {}) }];
 }
 
 export const fakeAnthropic = (script: Script) =>
@@ -113,8 +113,10 @@ export const fakeAnthropic = (script: Script) =>
     });
     if (action === "hang") return;
     const mine = "helper" in action && JSON.stringify(body.messages[0]).includes(forHelper) ? action.helper : action;
-    const [name, input] = claudeTool(mine as Doing);
-    const canAct = body.tools?.some((tool: any) => tool.name === name);
+    const has = (name: string) => body.tools?.some((tool: any) => tool.name === name);
+    // It has no Bash in a container of Windows.
+    const [name, input] = claudeTool(mine as Doing, has("Bash") ? "Bash" : "PowerShell");
+    const canAct = has(name);
     const block = isAnswer || !canAct ? { type: "text", text: "" } : { type: "tool_use", id: `toolu_${++lastId}`, name, input: {} };
     const delta =
       block.type === "text"
@@ -187,13 +189,13 @@ export function fakeOpenAI(script: Script) {
   });
 }
 
-/** What Antigravity's model would send to take an action. It can only leave the sandbox where there is one. */
-function googleTool(action: Doing, hasSandbox: boolean): [name: string, args: object] {
+/** What Antigravity's model would send to take an action. */
+function googleTool(action: Doing): [name: string, args: object] {
   if ("helper" in action) return ["invoke_subagent", { TypeName: "self", Role: "Helper", Prompt: forHelper }];
   if ("use" in action) return [action.use, action.with];
   if ("write" in action) return ["write_file", { Path: action.write, Content: action.content, Overwrite: true }];
   if ("read" in action) return ["read_file", { Path: action.read }];
-  return ["run_command", { CommandLine: action.run, WaitMsBeforeAsync: 10_000, toolSummary: action.leave ?? "Test command", ...(action.leave && hasSandbox ? { BypassSandbox: true } : {}) }];
+  return ["run_command", { CommandLine: action.run, WaitMsBeforeAsync: 10_000, toolSummary: action.leave ?? "Test command" }];
 }
 
 export const fakeGoogle = (script: Script) =>
@@ -208,7 +210,7 @@ export const fakeGoogle = (script: Script) =>
     const names: string[] = (body.tools ?? []).flatMap((tool: any) => (tool.functionDeclarations ?? []).map(({ name }: any) => name));
     if (action === "hang" && names.length > 0) return;
     const mine = typeof action === "object" && "helper" in action && JSON.stringify(body.contents).includes(forHelper) && !JSON.stringify(body.contents).includes("invoke_subagent") ? action.helper : action;
-    const [name, args] = googleTool(typeof mine === "string" ? { run: "exit" } : (mine as Doing), JSON.stringify(body.tools ?? []).includes("BypassSandbox"));
+    const [name, args] = googleTool(typeof mine === "string" ? { run: "exit" } : (mine as Doing));
     const acts = names.includes(name) && !JSON.stringify(sincePrompt).includes('"functionResponse"');
     const part = acts ? { functionCall: { id: `call_${++lastId}`, name, args }, thoughtSignature: "AAAA" } : { text: "All done." };
     const reply = {

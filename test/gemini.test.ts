@@ -104,9 +104,7 @@ describe("gemini, through the real Antigravity", { concurrency: 4, skip }, () =>
       assert.equal(asked.length, 1, story());
       assert.equal(asked[0]!.action, "command");
       assert.equal(asked[0]!.detail.split("\n")[0], mark("marker.txt"));
-      // Antigravity offers this only where its own sandbox works.
-      const hasSandbox = model.requests.some((request) => request.includes("BypassSandbox"));
-      assert.equal(asked[0]!.detail.includes("BypassSandbox: true"), hasSandbox);
+      assert.ok(!model.requests.some((request) => request.includes("BypassSandbox")), "in its own sandbox, a command can't even write in the copy");
       assert.equal(asked[0]!.reason, "I need to write there");
       assert.equal(existsSync(inCopy("marker.txt")), answer.allow, story());
       assert.deepEqual(events.filter((event) => event.type === "approval").map((event) => event.answer), [answer]);
@@ -254,7 +252,7 @@ describe("gemini, through the real Antigravity", { concurrency: 4, skip }, () =>
 
   check("stop ends a command that is running", async (t) => {
     const slow = `require("fs").writeFileSync("started.txt", "hi");\nsetTimeout(() => require("fs").writeFileSync("marker.txt", "hi"), 3000);`;
-    const { run, inCopy, story } = await begin(t, { run: "node slow.js", leave: "No sandbox here" }, { answer: yes, files: { "slow.js": slow } });
+    const { run, inCopy, story } = await begin(t, { run: "node slow.js" }, { answer: yes, files: { "slow.js": slow } });
     await until(() => existsSync(inCopy("started.txt")), `the command to start: ${story()}`);
     await run.stop();
     assert.equal(await run.done, "stopped");

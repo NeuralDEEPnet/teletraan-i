@@ -30,6 +30,8 @@ export interface ToolView {
   detail?: string;
   /** Whether its agents ask before every command here. */
   asksFirst?: boolean;
+  /** Whether its agents can download packages without asking. If it isn't said, they can. */
+  canDownload?: boolean;
   /** What its maker's installer is, as a line for a terminal, if it is not on this computer. */
   installLine?: string;
   /** The last thing that the installer said, while it runs. */

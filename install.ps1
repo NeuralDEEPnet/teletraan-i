@@ -41,6 +41,9 @@
     $env:Path += ";$place"
   }
 
+  try { Get-Content (Join-Path $program "windows-sandbox.ps1") -Raw | Invoke-Expression }
+  catch { Write-Host "The sandbox for Claude Code could not be set up, so its agents will ask before every command. $_ To try that again, type: teletraan update" }
+
   Write-Host "Getting the app ready. The first time, it downloads Electron, about 120 MB ..."
   $opens = node (Join-Path $program "src\app\add-to-apps.ts") | Select-Object -Last 1
   if ($LASTEXITCODE -ne 0) { $opens = "The app is not ready yet. To try that again, type: teletraan update" }

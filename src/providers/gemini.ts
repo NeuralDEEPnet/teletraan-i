@@ -11,7 +11,8 @@ export const gemini = acpProvider({
   website: "https://antigravity.google/docs/getting-started?tab=cli",
   installer: { posix: "curl -fsSL https://antigravity.google/cli/install.sh | bash", windows: "irm https://antigravity.google/cli/install.ps1 | iex" },
   // Settings of its own, but the same sign-in. What the person allows Antigravity elsewhere does not count here.
-  args: ["acp", "--sandbox", "--disable-telemetry", "--cli_dir_name", "teletraan"],
+  // Its sandbox stays off. A command in there can't write in the copy or use Git, so it would fail and ask once more.
+  args: ["acp", "--disable-telemetry", "--cli_dir_name", "teletraan"],
   signIn: ["login"],
   variables: /^(GEMINI|GOOGLE|ANTIGRAVITY)_/,
   askingMode: "default",

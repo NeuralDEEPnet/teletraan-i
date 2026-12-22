@@ -33,9 +33,9 @@ export function openToolbox(onChange: () => void): Toolbox {
   const toolOf = (id: string) => tools.find((tool) => tool.id === id);
 
   async function look(): Promise<void> {
-    tools = (await lookAt(providers)).map(({ provider: { id, name, commands, helperOnly, installer }, readiness: { state, detail }, asksFirst }) => {
+    tools = (await lookAt(providers)).map(({ provider: { id, name, commands, helperOnly, installer, canDownload }, readiness: { state, detail }, asksFirst }) => {
       const installLine = state === "not installed" && installer ? installWith(installer).line : undefined;
-      return { id, name, commands, helperOnly, state, asksFirst, installLine, detail: detail && clean(detail), left: state === "ready" ? toolOf(id)?.left : undefined };
+      return { id, name, commands, helperOnly, state, asksFirst, canDownload, installLine, detail: detail && clean(detail), left: state === "ready" ? toolOf(id)?.left : undefined };
     });
     missingStep = (await canMakeSandbox()) ? undefined : sandboxStep;
     onChange();

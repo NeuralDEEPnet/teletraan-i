@@ -78,6 +78,16 @@ export interface GateOptions {
 /** Settings with a file of certificate authorities in them. Between them, they reach most programs. */
 export const trustNames = ["NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE", "PIP_CERT", "CARGO_HTTP_CAINFO", "GIT_SSL_CAINFO"];
 
+/**
+ * Settings for Go. On Windows, it only trusts what the system trusts, and that is not our gate. So it asks us without
+ * encryption, which never leaves this computer. The gate itself always fetches with encryption.
+ */
+export const plainlyForGo = ({ GOPROXY = "", GOSUMDB }: NodeJS.ProcessEnv) => ({
+  GOPROXY: GOPROXY.replace("https://proxy.golang.org", "http://proxy.golang.org"),
+  GOSUMDB: GOSUMDB ?? "sum.golang.org http://sum.golang.org",
+});
+const plainGo = /^http:\/\/((?:proxy|sum)\.golang\.org)(\/.*)$/;
+
 /** A proxy on this computer that sandboxed commands can use. It fetches packages, and lets nothing out. */
 export async function openGate({ env = process.env }: GateOptions = {}): Promise<Gate> {
   const { key, certificate, authority } = certify(Object.keys(sources));
@@ -99,7 +109,13 @@ export async function openGate({ env = process.env }: GateOptions = {}): Promise
     upstream.end();
   };
   const inside = createSecureServer({ key, cert: certificate + authority }, fetchPackage);
-  const door = createServer((_, response) => refuse(response));
+  const door = createServer((request, response) => {
+    const [, host, path] = plainGo.exec(request.url!) ?? [];
+    if (!path) return refuse(response);
+    request.headers.host = host;
+    request.url = path;
+    fetchPackage(request, response);
+  });
   door.on("connect", ({ url = "" }, socket, head) => {
     socket.on("error", () => {});
     if (!url.endsWith(":443") || !open.has(url.slice(0, -4).toLowerCase())) return socket.end(`HTTP/1.1 403 Forbidden\r\ncontent-type: text/plain\r\nconnection: close\r\n\r\n${refusal}\n`);

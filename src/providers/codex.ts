@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 import { sources } from "../gate.ts";
 import { outputOf } from "../process.ts";
-import { homeOf, isInside, pathOf, secretNames, showPath, storesIn, systemFolders, toolFolders, agentEnv } from "../reach.ts";
+import { homeOf, isInside, packagesAbove, pathOf, secretNames, showPath, storesIn, systemFolders, toolFolders, agentEnv } from "../reach.ts";
 import { connect, type Handlers, type Request } from "../rpc.ts";
 import { ask, type AgentRun, type ApprovalRequest, type Limit, type Outcome, type Provider, type Readiness, type RunOptions, type UsedUp } from "../types.ts";
 import { commandFor, findExecutable } from "../which.ts";
@@ -14,7 +14,7 @@ function readable(options: RunOptions, env: NodeJS.ProcessEnv, programs: string[
   const home = homeOf(env);
   // Codex tells the model about the user's own skills, so it must be able to read them.
   const skills = [join(env.CODEX_HOME ?? join(home, ".codex"), "skills"), join(home, ".agents", "skills")];
-  const paths = [...systemFolders(env), ...toolFolders(env), ...skills, ...options.readOnly, ...programs, ...(options.packages?.gate ? [options.packages.gate.yarn] : [])];
+  const paths = [...systemFolders(env), ...toolFolders(env), ...skills, ...options.readOnly, ...packagesAbove(options.cwd), ...programs, ...(options.packages?.gate ? [options.packages.gate.yarn] : [])];
   return paths.filter((path) => !paths.some((other) => isInside(other, path)));
 }
 
@@ -189,6 +189,8 @@ export const codex: Provider = {
   // Without this setting, it asks whether to start Codex right away.
   installer: { posix: "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh", windows: "$env:CODEX_NON_INTERACTIVE=1; irm https://chatgpt.com/codex/install.ps1 | iex" },
   signIn: ["login"],
+  // In a container of Windows 11, its gate only works together with allow_local_binding, which opens every server on the computer.
+  canDownload: process.platform !== "win32",
 
   async check(from): Promise<Readiness> {
     const env = ownEnv(from);

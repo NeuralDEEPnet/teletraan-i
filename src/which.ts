@@ -20,12 +20,13 @@ export function findExecutable(name: string, path = process.env.PATH ?? ""): str
 /** Git, as a program to start. Windows would look for it in the folder that we are in first, and a project can hold a program of that name. */
 export const gitProgram = (): string => (process.platform === "win32" ? findExecutable("git") : "git");
 
+/** Node, for small programs of our own. In the desktop app, this program is the app and not Node. */
+export const nodeProgram = (path?: string): string => (process.versions.electron ? findExecutable("node", path) : process.execPath);
+
 /** The program and first arguments that start an installed tool. */
 export function commandFor(name: string, path?: string): [program: string, ...args: string[]] {
   const file = isAbsolute(name) ? name : findExecutable(name, path);
-  if (!file.endsWith(".js")) return [file];
-  // In the desktop app, this program is the app and not Node.
-  return [process.versions.electron ? findExecutable("node", path) : process.execPath, file];
+  return file.endsWith(".js") ? [nodeProgram(path), file] : [file];
 }
 
 /** How to run an installer that is one line for the shell of each system. */

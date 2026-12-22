@@ -208,8 +208,7 @@ const limitsOf = {
     asks: ["Uses the network for anything else", "Does anything outside its copy"],
     cant: behindWalls,
   },
-  // That one has no gate for packages.
-  sandboxOnWindows: {
+  sandboxWithoutGate: {
     may: [ownCopy, "Run commands in there", tools],
     asks: ["Uses the network", "Does anything outside its copy"],
     cant: behindWalls,
@@ -233,9 +232,8 @@ const limitsOf = {
 } satisfies Record<string, { may: string[]; asks: string[]; cant: string[] }>;
 
 function limitsTab(agent: AgentView): ComponentChild {
-  const { detail, commands } = view.tools.find(({ id }) => id === agent.provider) ?? {};
-  const isWindows = navigator.userAgent.includes("Windows");
-  const { may, asks, cant } = limitsOf[commands ?? (agent.asksFirst ? "bare" : isWindows ? "sandboxOnWindows" : "sandbox")];
+  const { detail, commands, canDownload } = view.tools.find(({ id }) => id === agent.provider) ?? {};
+  const { may, asks, cant } = limitsOf[commands ?? (agent.asksFirst ? "bare" : canDownload === false ? "sandboxWithoutGate" : "sandbox")];
   const known = commands === "elsewhere" ? [] : view.desk?.everyTime ?? [];
   const list = (title: string, items: ComponentChild[]) => [h("h4", null, title), h("ul", null, items.map((item) => h("li", null, item)))];
   return h("div", { class: "limits" },

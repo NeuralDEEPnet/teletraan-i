@@ -1,4 +1,4 @@
-import { existsSync, readlinkSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, readlinkSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -10,6 +10,7 @@ export const pathOf = (env: NodeJS.ProcessEnv): string | undefined => env.PATH ?
 
 // Development tools and their downloaded packages, in the home folder. Leave out anything that can hold a sign-in,
 // such as .npmrc, .config/git/credentials, .cargo/credentials.toml, .m2/settings.xml and the shell's startup files.
+// Where a tool keeps it among the rest, the list after this one closes it.
 const known = [
   ".gitconfig", ".config/git/config", ".config/git/ignore", ".config/git/attributes",
   ".asdf", ".local/share/mise", ".proto", ".local/bin", ".local/lib",
@@ -17,13 +18,21 @@ const known = [
   ".npm/_cacache", "AppData/Local/npm-cache/_cacache", ".yarn/berry/cache", ".cache/yarn", "Library/Caches/Yarn",
   ".cache/node", ".cache/ms-playwright", "Library/Caches/ms-playwright", ".cache/puppeteer", ".cache/electron", "Library/Caches/electron",
   ".cache/pip", "Library/Caches/pip", "AppData/Local/pip/cache", ".cache/uv", "AppData/Local/uv/cache",
-  ".pyenv", ".local/share/uv", ".local/share/pipx", ".local/share/virtualenvs", "Library/Python", "miniconda3", "anaconda3", "miniforge3",
+  ".pyenv", "AppData/Local/Programs/Python", ".local/share/uv", ".local/share/pipx", ".local/share/virtualenvs", "Library/Python", "miniconda3", "anaconda3", "miniforge3",
   ".rustup", ".cargo/bin", ".cargo/config.toml", ".cargo/registry", ".cargo/git",
   "go", ".cache/go-build", "Library/Caches/go-build",
   ".rbenv", ".rvm", ".gem/ruby",
   ".sdkman", ".jenv", ".m2/repository", ".m2/wrapper", ".gradle/caches", ".gradle/wrapper", "Library/Java",
   ".dotnet", ".nuget/packages", "Android/Sdk", "Library/Android/sdk", "Library/Developer", ".swiftpm", "flutter", ".pub-cache",
   ".ghcup", ".cabal", ".stack", ".opam", ".elan", ".juliaup", ".julia",
+  "scoop/apps", "AppData/Local/Microsoft/WinGet/Packages",
+];
+
+/** What stays closed in these folders and in the ones on the PATH: sign-ins, keys, and other projects of the person. */
+const closedInside = [
+  ".local/share/uv/credentials", "AppData/Local/pnpm/config", ".deno/credentials.json", ".pub-cache/credentials.json",
+  ".cabal/config", ".stack/upload", ".opam/plugins", ".julia/servers", ".dotnet/corefx",
+  "go/src", "Library/Developer/Xcode/DerivedData", "Library/Developer/Xcode/Archives", "Library/Developer/CoreSimulator",
 ];
 
 /** Where the system keeps its programs, libraries and settings. */
@@ -63,14 +72,37 @@ export function showPath(path: string): string {
 const goAround = (folder: string): string[] =>
   existsSync(join(folder, process.platform === "win32" ? "go.exe" : "go")) && existsSync(join(folder, "../src/runtime")) ? [join(folder, "..")] : [];
 
+/** This folder, or all that is in it if some of that stays closed. */
+function without(closed: string[], folder: string): string[] {
+  if (closed.some((place) => relative(place, folder) === "")) return [];
+  if (!closed.some((place) => isInside(folder, place))) return [folder];
+  try {
+    return readdirSync(folder).flatMap((name) => without(closed, join(folder, name)));
+  } catch {
+    // The person can't read it either.
+    return [];
+  }
+}
+
 /** Where development tools live: the folders on the PATH, the libraries next to them, and the usual places in the home folder. */
 export function toolFolders(env: NodeJS.ProcessEnv): string[] {
   const home = homeOf(env);
+  const homes = [home, realTarget(home)];
   // On Windows Subsystem for Linux, /mnt/c holds the Windows programs, which can't be used from inside a sandbox.
-  const onPath = (pathOf(env) ?? "").split(delimiter).filter((path) => isAbsolute(path) && !/^\/mnt\/[a-z]\//.test(path));
+  const onPath = (pathOf(env) ?? "").split(delimiter).filter((path) => isAbsolute(path) && !/^\/mnt\/[a-z]\//.test(path))
+    // Version managers often put only a link there.
+    .flatMap((path) => [path, realTarget(path)]);
   const paths = [...onPath.flatMap((path) => [path, join(path, "../lib"), join(path, "../libexec"), ...goAround(path)]), ...known.map((path) => join(home, path))];
+  const closed = homes.flatMap((home) => closedInside.map((place) => join(home, place)));
   // Never the home folder itself, or a folder that holds it.
-  return [...new Set(paths.map((path) => resolve(path)))].filter((path) => path !== home && !isInside(path, home) && existsSync(path));
+  return [...new Set(paths.map((path) => resolve(path)))].filter((path) => !homes.some((home) => path === home || isInside(path, home)) && existsSync(path))
+    .flatMap((path) => without(closed, path));
+}
+
+/** Every package.json above a folder. Node looks there for how to read a program, and newer versions stop at one that is closed. */
+export function packagesAbove(folder: string): string[] {
+  const above = dirname(folder);
+  return above === folder ? [] : [join(above, "package.json"), ...packagesAbove(above)].filter((path) => existsSync(path));
 }
 
 const isSecret = (name: string, value = "") =>
@@ -90,8 +122,8 @@ const quiet = {
 const stores = {
   npm_config_cache: "npm", PNPM_HOME: "pnpm", YARN_GLOBAL_FOLDER: "yarn", BUN_INSTALL_CACHE_DIR: "bun", COREPACK_HOME: "corepack",
   PIP_CACHE_DIR: "pip", UV_CACHE_DIR: "uv", POETRY_CACHE_DIR: "poetry",
-  CARGO_HOME: "cargo", GOPATH: "go", GOMODCACHE: "go/pkg/mod", GOCACHE: "go-build", GEM_HOME: "gems", GEM_SPEC_CACHE: "gem-list",
-  electron_config_cache: "electron", PUPPETEER_CACHE_DIR: "puppeteer",
+  CARGO_HOME: "cargo", GOPATH: "go", GOMODCACHE: "go/pkg/mod", GOCACHE: "go-build", GEM_HOME: "gems", GEM_SPEC_CACHE: "gem-list", BUNDLE_USER_HOME: "bundler",
+  electron_config_cache: "electron", PUPPETEER_CACHE_DIR: "puppeteer", DOTNET_CLI_HOME: "dotnet",
 };
 
 /** Has an agent's commands keep their packages in this folder. */
@@ -105,14 +137,22 @@ export const storesIn = (folder: string, env: NodeJS.ProcessEnv): NodeJS.Process
 
 const isProxy = (name: string) => /^(https?|all|no)_proxy$/i.test(name);
 
+/** Some version managers only put a link on the PATH, which a container of Windows doesn't follow. */
+const withoutLinks = (path: string) => path.split(delimiter).map((folder) => (isAbsolute(folder) ? realTarget(folder) : folder)).join(delimiter);
+
 /**
  * The environment for a provider's tool, without the keys of other services. Settings for a proxy that only one
  * program reads, such as npm, are left out too: they would lead it past the proxy of the sandbox.
  */
 export const agentEnv = (env: NodeJS.ProcessEnv, own: RegExp): NodeJS.ProcessEnv => ({
-  ...Object.fromEntries(Object.entries(env).filter(([name, value]) => own.test(name) || isProxy(name) || !(isSecret(name, value) || /proxy$/i.test(name)))),
+  ...Object.fromEntries(Object.entries(env).filter(([name, value]) => own.test(name) || isProxy(name) || !(isSecret(name, value) || /proxy$/i.test(name)))
+    .map(([name, value]) => [name, process.platform === "win32" && /^path$/i.test(name) && value ? withoutLinks(value) : value])),
   ...quiet,
 });
+
+/** The environment for a command that Teletraan I puts into a sandbox itself. It has no keys, and no way past the proxy there. */
+export const commandEnv = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv =>
+  Object.fromEntries(Object.entries(env).filter(([name, value]) => !isSecret(name, value) && !isProxy(name)));
 
 /** What a tool needs for itself, but the commands it runs must not see. */
 export const secretNames = (env: NodeJS.ProcessEnv): string[] => Object.keys(env).filter((name) => isSecret(name, env[name]));

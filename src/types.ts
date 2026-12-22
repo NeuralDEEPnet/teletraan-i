@@ -44,14 +44,13 @@ export interface HostTool {
   run(input: any): Promise<string>;
 }
 
-/** How sandboxed commands get packages. */
+/** What sandboxed commands need besides the copy, above all to get packages. */
 export interface Packages {
   /** Where they may keep what they download, and what tools build for the next time. Next to the copy, so that it doesn't count as a change. */
   folder: string;
-  /**
-   * What lets them download packages, and nothing else. Not on Windows. Its sandbox can't open a way to the gate
-   * without opening everything else on this computer that listens.
-   */
+  /** Where Teletraan I writes down what it hands to a sandbox. Commands can't change it. */
+  notes: string;
+  /** What lets them download packages, and nothing else. */
   gate?: {
     /** A proxy on this computer. */
     port: number;
@@ -130,6 +129,8 @@ export interface Provider {
   check(env?: NodeJS.ProcessEnv): Promise<Readiness>;
   /** Whether each command asks first, because the tool can't hold commands in a sandbox on this computer. If it doesn't say, it can. */
   asksFirst?(env?: NodeJS.ProcessEnv): Promise<boolean>;
+  /** Whether its sandbox lets commands download packages on this computer. If it doesn't say, it does. */
+  canDownload?: boolean;
   /** Asks the provider's program how much of the person's plan is used. That costs nothing. Fails or gives nothing when it doesn't say. */
   limits?(env?: NodeJS.ProcessEnv): Promise<Limit[]>;
   start(options: RunOptions): AgentRun;

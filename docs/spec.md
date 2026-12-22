@@ -17,7 +17,7 @@ This is what makes several agents at once useful: they don't stop for every smal
 | Claude Code and Codex behind one plug-in contract | Works |
 | Gemini and Perplexity, on the person's own plan | Works for the coordinator, but can't be it. See [subscriptions](subscriptions.md) |
 | Several agents at once, with limits on how many and for how long | Works |
-| Public packages without a question, on macOS and Linux | Works |
+| Public packages without a question | Works, but not yet for Codex on Windows |
 | One approval queue for all agents and their subagents | Works |
 | A searchable log of everything | Works |
 | Master coordinator | Works |
@@ -35,9 +35,11 @@ The tests drive the real app, Claude Code 2.1.354, Codex 0.179.0 and Antigravity
 
 - **Core** (`src/core.ts`): agents, the approval queue, limits. It knows nothing about screens or providers.
 - **Coordinator** (`src/coordinator.ts`, `src/briefing.ts`): the tools and instructions that make one of the agents the coordinator.
-- **Providers** (`src/providers`): one plug-in per tool. Each one starts a run, reports events, asks for approval and stops. Each is under 300 lines. `acp.ts` is shared by tools that speak the Agent Client Protocol.
+- **Providers** (`src/providers`): one plug-in per tool. Each one starts a run, reports events, asks for approval and stops. `acp.ts` is shared by tools that speak the Agent Client Protocol.
 - **Copies** (`src/workspace.ts`): one Git worktree and branch per agent.
 - **Gate** (`src/gate.ts`): lets sandboxed commands download packages, and nothing else.
+- **Reach** (`src/reach.ts`): which folders and settings of the person's computer agents get to see.
+- **Containers** (`src/container.ts`, `src/tunnel.ts`): the sandbox for Claude Code's commands on Windows, and their way to the gate.
 - **Log** (`src/log.ts`): one JSON line per event.
 - **Records** (`src/records.ts`): one file per agent next to its copy, so that a later run can carry on with it.
 - **Builds** (`src/builds.ts`): what GitHub runs for the person's branch, and why something failed.
@@ -106,9 +108,11 @@ Teletraan I starts the provider's own, unmodified program and tells it which lim
 | Environment variables that look like keys | Removed | Removed |
 | Settings files | None are loaded | The user's, but with our limits, and without hooks, apps, plugins and MCP servers |
 | What enforces this | Its sandbox on macOS and Linux | Its sandbox on macOS and Linux |
-| On Windows | No sandbox, so it asks before every command | The containers of Windows 11 (MXC), from 24H2 on. Where they don't work, it asks before every command, because its older sandboxes can't limit what is read |
+| On Windows | The containers of Windows 11, from 24H2 on. It has no sandbox there itself, so Teletraan I puts each command into one | The containers of Windows 11, from 24H2 on |
 
-If Claude Code can't start its sandbox on macOS or Linux, or Codex does not confirm the limits, the agent does no work.
+If Claude Code can't start its sandbox on macOS or Linux, or Codex does not confirm the limits, the agent does no work. On an older Windows, both ask before every command. Codex has other sandboxes there, but they can't limit what is read.
+
+To put a command of Claude Code into a container, a hook sees it before it runs, writes it down where agents can't change it, and has a small program by Microsoft run it from there (`src/container.ts`). The model, the person and the log still see the command as the agent wrote it. If no container can be made, the command doesn't run.
 
 A command that runs in the sandbox never asks. Claude Code has its own list of commands that it asks about even there, such as pipes that it can't follow. That made 13 of 35 everyday commands ask, although the sandbox holds them just as well, so we allow them. If a company manages Claude Code with a policy, its questions stay.
 
@@ -130,14 +134,18 @@ Codex brings a gate of its own, and we give it the same rules. It is switched on
 
 On macOS, some programs check certificates with the system, which doesn't know the gate. That concerns pip and the fonts in a Next.js build. Agents are told of another way for both.
 
-Other kinds of packages, such as Maven or NuGet, still ask, and so does every download on Windows. A container there could only reach the gate together with everything else on the computer that listens, such as a database or another proxy. Gemini gets no gate either, because nothing that we can check would keep its commands from going around it.
+On Windows, a container that may reach the gate can also look up the names of servers, and a name can carry data out. So the containers for Claude Code have no network at all, and the gate comes to them another way: through the standard input and output of the program that starts the container (`src/tunnel.ts`). Codex makes its containers itself, and with its own gate they would reach everything on the computer that listens, such as a database or another proxy. So its downloads ask there.
+
+Nothing in a container can make a junction, the link between folders that npm and pnpm use on Windows. If Windows is in Developer Mode, another kind of link works, and `src/links.cjs` has Node make that one. If not, an install that needs links has to ask.
+
+Other kinds of packages, such as Maven or NuGet, still ask. Gemini gets no gate at all, because nothing that we can check would keep its commands from going around it.
 
 ## Safety rules
 
 - **Only a person approves.** Not the coordinator, not another agent, and not a script: the command line answers only from a real terminal, and the app only from its own window.
 - **You see what you approve.** A request shows the full command or edit, and where a link really leads. Text from an agent is cleaned and marked, so it can't fake a line of ours or hide part of a command.
 - **One answer, one request.** Requests have numbers that are never used twice. There is one exception. When a command comes up again, the person can allow it every time until the job is done. That covers only the same command in the same place, never one that looks hard to undo, and they can take it back. The app says that the agent can change the files behind it in between.
-- **Our own commands don't ask.** A report tells the coordinator how to read and take over an agent's changes. On Windows, where every command asks, these run at once if they come back word for word, in the coordinator's own copy.
+- **Our own commands don't ask.** A report tells the coordinator how to read and take over an agent's changes. Where every command asks, these run at once if they come back word for word, in the coordinator's own copy.
 - **Two steps for what can't be undone.** Requests that look like they publish, delete or cost money need a second yes. Spotting them is a hint for the person, never a reason to skip a request.
 - **No answer means no.** A crash, a stop or an unknown request is a refusal.
 - **Sign-ins stay with the provider.** Teletraan I does not ask for, read or store them.

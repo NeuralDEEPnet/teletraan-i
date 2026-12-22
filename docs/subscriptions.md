@@ -33,8 +33,8 @@ What the official programs don't allow either: taking their sign-in and using it
 - **It uses the same sign-in as Antigravity itself.** So if you use that already, there should be nothing left to do.
 - **Edits in its own copy** need no approval. We decide that ourselves, after following links. Hidden files and `_agents` folders are left out, because they can make Antigravity start programs.
 - **Everything else asks**: every command, also to download packages, every edit and read outside the copy, and every script that runs other agents.
-- **Approve a command as if it runs with your own rights.** Antigravity has [a sandbox](https://antigravity.google/docs/sandbox?tab=cli) and we turn it on, but it switches itself off, without a word, where the system doesn't allow one. We saw that on Ubuntu 24.04 as GitHub sets it up. Where it is on, a request to leave it says `BypassSandbox: true`.
-- **"Every time" covers one command word for word**, with all the settings that Antigravity gave with it. So a yes inside its sandbox is no yes outside it.
+- **A command that you approve runs with your own rights.** Antigravity has [a sandbox](https://antigravity.google/docs/sandbox?tab=cli), but we leave it off. When we tried it on Linux, a command in there could not write in the copy, use Git, or find a Node that is not among the system's own programs. So nearly everything you approved would fail, and then ask you again to run outside. It also switches itself off, without a word, where the system doesn't allow one.
+- **"Every time" covers one command word for word**, with all the settings that Antigravity gave with it.
 - **Your own Antigravity permissions don't count here.** It gets settings of its own, because we found that "always proceed" in your settings would otherwise apply here too.
 - **A repo that makes Antigravity start programs** (`.agents/hooks.json` and the like) is shown to you in full before anything runs.
 - **Your own hooks still run**, from `~/.gemini/config`. They can't approve anything.

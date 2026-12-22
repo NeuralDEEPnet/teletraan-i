@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { cp, mkdir, rm, writeFile } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import type { Gate } from "./gate.ts";
 import { homeOf, isInside } from "./reach.ts";
@@ -20,27 +21,31 @@ export interface Workspace {
   commonDir: string;
 }
 
-/** What an agent's commands need for packages. It is next to the copy, and goes with it. */
-const packagesOf = ({ path }: Workspace) => ({ folder: `${path}.packages`, certificates: `${path}.pem` });
+/** What an agent's commands need besides its copy. It is next to the copy, and goes with it. */
+const packagesOf = ({ path }: Workspace) => ({ folder: `${path}.packages`, notes: `${path}.notes`, certificates: `${path}.pem` });
 
 /** Makes a place for the packages that an agent's commands download, and for what gets them through the gate. */
 export async function placeForPackages(workspace: Workspace, gate?: Gate): Promise<Packages> {
-  const { folder, certificates } = packagesOf(workspace);
+  const { folder, notes, certificates } = packagesOf(workspace);
   await mkdir(folder, { recursive: true });
-  if (!gate) return { folder };
+  if (!gate) return { folder, notes };
   await writeFile(certificates, gate.authorities);
   // Yarn also reads the settings in the folders above.
   const yarn = join(dirname(workspace.path), ".yarnrc.yml");
   await writeFile(yarn, 'httpProxy: "${HTTP_PROXY-}"\nhttpsProxy: "${HTTPS_PROXY-}"\n');
-  return { folder, gate: { port: gate.port, certificates, yarn } };
+  return { folder, notes, gate: { port: gate.port, certificates, yarn } };
 }
 
-export async function git(args: string[], env?: NodeJS.ProcessEnv): Promise<string> {
+export async function git(args: string[], env?: NodeJS.ProcessEnv, triesLeft = 5): Promise<string> {
   try {
     const { stdout } = await promisify(execFile)(gitProgram(), args, { maxBuffer: 256 * 1024 * 1024, env: { ...process.env, ...env }, windowsHide: true });
     return stdout;
   } catch (error) {
-    throw new Error((error as { stderr?: string }).stderr?.trim() || String(error));
+    const message = (error as { stderr?: string }).stderr?.trim() || String(error);
+    // Some commands look at every copy, and fail if one is only half made at that moment, such as for another agent.
+    if (triesLeft === 0 || !/worktrees\/.*\/commondir/.test(message)) throw new Error(message);
+    await sleep(100);
+    return git(args, env, triesLeft - 1);
   }
 }
 
@@ -53,9 +58,12 @@ export async function createWorkspace(repo: string, id: string, root: string, sn
   const branch = `teletraan/${id}`;
   const path = join(root, basename(top), id);
   await mkdir(dirname(path), { recursive: true });
+  // The branch can be there already if Git gave up halfway. To track another one, Git would write in the repo's settings,
+  // and only one agent at a time can do that.
+  const add = ["worktree", "add", "--no-track", "-B", branch, path];
   // What an agent wrote must not choose where Git LFS connects to.
-  if (snapshot) await git(["-C", top, ...noPrograms, "worktree", "add", "-b", branch, path, snapshot], { GIT_LFS_SKIP_SMUDGE: "1" });
-  else await git(["-C", top, "worktree", "add", "-b", branch, path]);
+  if (snapshot) await git(["-C", top, ...noPrograms, ...add, snapshot], { GIT_LFS_SKIP_SMUDGE: "1" });
+  else await git(["-C", top, ...add]);
   const facts = await git(["-C", path, "rev-parse", "HEAD", "--path-format=absolute", "--git-dir", "--git-common-dir"]);
   const [base, gitDir, commonDir] = facts.trim().split(/\r?\n/) as [string, string, string];
   return { path, branch, base, gitDir: resolve(gitDir), commonDir: resolve(commonDir) };

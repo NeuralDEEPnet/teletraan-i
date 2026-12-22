@@ -173,7 +173,7 @@ describe("console", { concurrency: 4, timeout: 120_000 }, () => {
 
   test("where a tool has no sandbox, both the person and the agent know that every command asks", async (t) => {
     const { type, runs } = open(t, [{ id: "bare", name: "Bare", asksFirst: async () => true }]);
-    assert.match(await type("/tools"), /\nOn Windows, agents on Bare ask you before every command, because they have no sandbox there\. Agents on Puppet have one, /);
+    assert.match(await type("/tools"), /\nAgents on Bare ask you before every command, because they have no sandbox here\. Agents on Puppet have one, .*24H2/);
     await type("/launch --tool bare Fix it");
     await until(() => runs.length === 1);
     await type("/launch Fix it");
@@ -190,7 +190,7 @@ describe("console", { concurrency: 4, timeout: 120_000 }, () => {
   test("a tool that never has a sandbox asks on every system, and only a sandbox gets the packages", async (t) => {
     const { type, runs } = open(t, [{ id: "free", name: "Free", commands: "ask" }, { id: "far", name: "Far", commands: "elsewhere" }]);
     const about = (await type("/tools")).split("\n").filter((line) => /every command/.test(line));
-    assert.deepEqual(about, ["Agents on Free ask you before every command on any system, because Teletraan I can't check their sandbox."]);
+    assert.deepEqual(about, ["Agents on Free ask you before every command on any system, because they have no sandbox that Teletraan I can rely on."]);
     await type("/launch --tool free Fix it");
     await until(() => runs.length === 1);
     await type("/launch --tool far Look it up");
