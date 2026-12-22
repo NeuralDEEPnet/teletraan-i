@@ -2,49 +2,60 @@
 
 A control room for coding agents. Say what you want done, and Teletraan I plans it, runs Claude Code and Codex agents side by side, checks their work and brings it together for you to review. Every agent works freely inside its own copy of your repo, and anything that would leave that copy asks you first.
 
-**Status: early, but it does real work.** Today it is a command line for Windows, macOS and Linux. A desktop app is next.
+![The control room. In the middle is the main display, with a big number 1 for the one agent that needs you. On the left are four agents. On the right, one of them asks to run "git push", and there are buttons to approve and refuse.](docs/app.webp)
+
+**Status: early, but it does real work.** It has a desktop app and a command line, for Windows, macOS and Linux.
 
 ## Start
 
-You need [Node](https://nodejs.org) 22.18 or later, Git, and [Claude Code](https://code.claude.com/docs/en/setup) or [Codex](https://learn.chatgpt.com/docs) (or both), installed.
+You need Git, [Node](https://nodejs.org) 22.18 or later, and [Claude Code](https://code.claude.com/docs/en/setup) or [Codex](https://learn.chatgpt.com/docs) (or both).
+
+On macOS and Linux, type this in a terminal:
 
 ```sh
-git clone https://github.com/NeuralDEEPnet/teletraan-i
-cd teletraan-i
-npm install
-npm link
+curl -fsSL https://raw.githubusercontent.com/NeuralDEEPnet/teletraan-i/main/install.sh | sh
 ```
 
-Then open it in the repo you want to work on:
+On Windows, type this in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/NeuralDEEPnet/teletraan-i/main/install.ps1 | iex
+```
+
+Then open it in the project you want to work on:
 
 ```sh
 cd /path/to/your/repo
-teletraan
+teletraan app
 ```
 
-It shows which tools are ready. If one isn't signed in yet, type `/login` once, and it takes you through each sign-in. That happens in the provider's own program, with your own subscription or API key. Teletraan I never sees or stores it.
+`teletraan app` opens a window, and `teletraan` on its own stays in the terminal. The first time, the app also downloads [Electron](https://www.electronjs.org), about 120 MB.
+
+It shows which tools are ready. If one isn't signed in yet, press **Sign in**, or type `/login` in the terminal. That happens once, in the provider's own program, with your own subscription or API key. Teletraan I never sees or stores it.
 
 One tool is enough. With both, Teletraan I can have one check what the other wrote, and carry on with the other when one reaches its usage limit.
 
 <details>
-<summary>One more step on Linux</summary>
+<summary>What gets installed, and how to update or remove it</summary>
 
-Agents are kept inside their copy by a sandbox that needs two packages:
+The program goes into `~/.teletraan/program`, and a small file called `teletraan` goes on your `PATH`. To update, run the same line again.
 
-```sh
-sudo apt install bubblewrap socat
-```
+On Linux, agents need two more packages for their sandbox, `bubblewrap` and `socat`. Ubuntu 24.04 and later also need two rules that let bubblewrap and the app make a sandbox. The installer asks for your password to add these. You can read what it does in [linux-sandbox.sh](linux-sandbox.sh), and run that file by itself later.
 
-Ubuntu 24.04 and later also stop programs from making sandboxes. This lifts that for bubblewrap only:
-
-```sh
-sudo ln -sf /etc/apparmor.d/bwrap-userns-restrict /etc/apparmor.d/disable/
-sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict
-printf 'abi <abi/4.0>,\nprofile bwrap /usr/bin/bwrap flags=(unconfined) { userns, }\n' | sudo tee /etc/apparmor.d/bwrap
-sudo apparmor_parser -r /etc/apparmor.d/bwrap
-```
+To remove everything, type `/clean` in each project, and then delete `~/.teletraan` and the file `teletraan`. The folder also holds the log.
 
 </details>
+
+## The app
+
+Each project gets a window of its own.
+
+- **The main display** shows every agent. The closer one is to the middle, the more it needs you.
+- **The panel on the right** shows what the open agent does, what it changed and what it may do. You can write to it there. At first, that is Teletraan I itself.
+- **The desk** below says what to do first. Its keys work on your keyboard too: `N` shows who needs you, `A` approves, `R` refuses and `Shift S` stops everyone. Press `?` to see them all.
+- **Merge** brings the result into your own branch. Nothing of yours changes before that.
+
+If you close the window while agents work, it asks first. After a crash no agent keeps running, and the app offers to carry on where you were.
 
 ## A job from start to finish
 
@@ -65,12 +76,12 @@ Swift is finished. It changed 1 file.
 Heron is finished. It changed 2 files.
 Teletraan | Both are in. A discount over 100 made the total negative, and it now stops at zero. I ran
 Teletraan | the tests on the result, and all 48 pass. The README now covers all nine commands.
-Teletraan is finished. It changed 3 files. To see them: /changes   To keep them: /keep
-> /keep
-Kept on branch teletraan/teletraan-1f0c52aa. To bring it into your own: git merge teletraan/teletraan-1f0c52aa
+Teletraan is finished. It changed 3 files. To see them: /changes   To merge them: /merge
+> /merge
+Merged teletraan/teletraan-1f0c52aa into your branch.
 ```
 
-You can write to Teletraan I at any time, also while it works. Anything that starts with a slash is a command:
+You can write to Teletraan I at any time, also while it works. Anything that starts with a slash is a command. The app has them too, under **Command**:
 
 | Command | What it does |
 | --- | --- |
@@ -78,7 +89,8 @@ You can write to Teletraan I at any time, also while it works. Anything that sta
 | `/refuse <number> [why]` | Says no. The agent is told why. |
 | `/status` | Every agent, and what needs you |
 | `/changes [name] [file]` | What Teletraan I changed, or another agent |
-| `/keep [name]` | Commits those changes to their own branch, for you to merge |
+| `/merge [name]` | Brings those changes into the branch you are on |
+| `/keep [name]` | Only commits them, to a branch of their own |
 | `/show [name]` | One agent, and what it did last |
 | `/tell <name> <message>` | Writes to one of the agents yourself |
 | `/stop <name>` or `/stop all` | Stops now, and keeps the files. Stopping Teletraan also stops its agents. |
@@ -87,6 +99,7 @@ You can write to Teletraan I at any time, also while it works. Anything that sta
 | `/clean` | Deletes old copies whose changes you kept |
 | `/log [words]` | Searches everything that happened |
 | `/tools` | Which tools are installed, and what each is signed in with |
+| `/use <tool>` | Runs Teletraan I and new agents on this tool |
 | `/login [tool]` | Signs in, in each tool's own program |
 
 You can also give a goal or a command straight away, such as `teletraan "Fix the failing tests"` or `teletraan log npm`.
@@ -105,12 +118,13 @@ A copy starts from your last commit, so commit first if an agent should see your
 | The rest of your home folder, such as keys, documents and other repos | | Read or change |
 | Network, other programs, Docker | | Everything |
 
-- **You see exactly what would run**, on which agent's behalf, and the agent's own reason. An approval covers that one request.
+- **Commands don't ask as long as the sandbox holds them.** So agents only stop for things that matter.
+- **You see exactly what would run** outside them, on which agent's behalf, and the agent's own reason. An approval covers that one request.
 - **An approved command runs with your own rights.** It is not limited any more, and it can run scripts that the agent wrote.
 - **Only you can approve.** Teletraan I runs under the same limits as its agents, and it can't answer a request for them.
-- **No answer means no.** Without a person at a real terminal, every request is refused.
+- **No answer means no.** Without a person at the app or a real terminal, every request is refused.
 - **Your own settings don't loosen this.** Your Claude Code settings, hooks, skills, plugins and MCP servers are not loaded, and neither are the repo's. For Codex, your model and sign-in settings count, but your approval, sandbox, hook and MCP settings don't.
-- **Everything is logged** in `~/.teletraan/audit.jsonl`, on your computer only. The log holds commands and answers in full, which can include secrets, so treat it as private.
+- **Everything is logged** in `~/.teletraan/audit.jsonl`, on your computer only. The log holds commands and answers in full, which can include secrets, so treat it as private. Teletraan I has no telemetry.
 
 ### Limits to know about
 
@@ -121,13 +135,17 @@ A copy starts from your last commit, so commit first if an agent should see your
 
 The design is in [docs/spec.md](docs/spec.md).
 
-## Tests
+## Work on Teletraan I
 
 ```sh
+git clone https://github.com/NeuralDEEPnet/teletraan-i
+cd teletraan-i
+npm install
 npm test
+npm run app
 ```
 
-The tests drive the real Claude Code and Codex programs against a scripted stand-in for the model, so they need no account and cost nothing. Claude Code must be on your `PATH`.
+The tests drive the real app, Claude Code and Codex against a scripted stand-in for the models, so they need no account and cost nothing. Claude Code must be on your `PATH`.
 
 ## License
 
