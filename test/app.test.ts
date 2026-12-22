@@ -303,6 +303,18 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
     const outside = await page.locator("button").evaluateAll((buttons) => buttons.filter((button) => button.getBoundingClientRect().right > innerWidth || button.getBoundingClientRect().bottom > innerHeight).map(({ textContent }) => textContent));
     assert.deepEqual(outside, [], "a small window still shows everything");
 
+    // On a Mac, a page can still get ready after its window is gone. An error then would keep the app open, behind a box.
+    await app.evaluate(async ({ BrowserWindow, Menu }) => {
+      const before = BrowserWindow.getAllWindows();
+      Menu.getApplicationMenu()!.items.find(({ label }) => label === "File")!.submenu!.items[0]!.click();
+      const second = BrowserWindow.getAllWindows().find((window) => !before.includes(window))!;
+      const page = second.webContents;
+      const gone = new Promise<void>((resolve) => second.once("closed", () => resolve()));
+      second.close();
+      await gone;
+      page.emit("dom-ready");
+    });
+
     // On a Mac, an app stays open without a window, so this ends the app itself.
     const quit = () => app.evaluate(({ app }) => app.quit());
     await answer(app, 1);

@@ -107,9 +107,9 @@ function onWork(): void {
 
 /** Waits until its agents stopped, but not forever. One that doesn't stop ends together with the app. */
 async function closed({ desk }: Open): Promise<void> {
-  await Promise.race([desk?.close(), sleep(10_000, undefined, { ref: false })]);
+  await Promise.race([desk?.close(), sleep(10_000)]);
   // A merge writes the files itself, and must not stop halfway. If it does all the same, the next start puts them back.
-  await Promise.race([allDone(), sleep(300_000, undefined, { ref: false })]);
+  await Promise.race([allDone(), sleep(300_000)]);
   // If a program that the app started still runs when the last window goes, such as Git, Electron can hang there for
   // good. Nobody would see that, but the app would not open again.
   for (let [tries, quiet] = [0, 0]; tries < 100 && quiet < 3; tries++) {
