@@ -95,6 +95,8 @@ export interface ChangeView {
 export interface View extends ToolsView {
   /** Missing in a window that waits for the person to choose a project. */
   desk?: DeskView;
+  /** The path of the project that it is about to show. */
+  opening?: string;
   /** Paths of projects that were open before, newest first. */
   recent: string[];
   /** Whether it says out loud when an agent needs the person. */

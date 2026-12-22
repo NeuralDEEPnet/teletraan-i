@@ -7,7 +7,7 @@ import { askWhatIsLeft } from "./plan.ts";
 import { nextSteps, type Lead, type Situation, type Step } from "./next.ts";
 import { removeRecord, type EarlierRoom } from "./records.ts";
 import { nameOf, push, pushCommand, PushProblem, targetOf, unsentOf, type Target } from "./remote.ts";
-import { adviceOn, beginProject, branchOf, changedFiles, changesTo, changeSummary, headOf, keepChanges, mergeBranch, problemWith, removeWorkspace, standing, type Workspace } from "./workspace.ts";
+import { adviceOn, beginProject, branchOf, changedFiles, changesTo, changeSummary, headOf, holdsHome, keepChanges, mergeBranch, problemWith, removeWorkspace, standing, type Workspace } from "./workspace.ts";
 
 export const help = `/next                      what you can do now. To do one of these, type its number
 /approve <number> [--yes]  allow one request, once
@@ -235,6 +235,8 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
     if (builds.missing || Date.now() - builds.lookedAt > 60_000) void builds.look();
     tools ??= (await room.tools()).map(({ provider: { id, name, installer }, readiness: { state } }) => ({ id, name, state, canInstall: installer !== undefined }));
     const isNew = agents.length === 0 && (await problemWith(repo)) !== undefined;
+    // No agent can work in the home folder, but it is as good as any to get the tools ready.
+    if (isNew && holdsHome(repo)) return nextSteps({ tools, leads: [] }).filter(({ does }) => "command" in does);
     const { broken, missing, hasWorkflows } = builds;
     return nextSteps({
       isNew, tools: missing === "signed out" && hasWorkflows ? [...tools, { ...github, state: missing, isExtra: true }] : tools, leads: await Promise.all(leads), lastTime: task && short(task, 60),

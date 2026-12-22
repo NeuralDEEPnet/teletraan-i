@@ -1,16 +1,17 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { stripTypeScriptTypes } from "node:module";
-import { extname, join, resolve } from "node:path";
+import { basename, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, powerSaveBlocker, protocol, session, shell, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, powerSaveBlocker, protocol, screen, session, shell, type IpcMainInvokeEvent, type Rectangle } from "electron";
 import { github } from "../builds.ts";
 import type { Entry } from "../core.ts";
-import { outputOf } from "../process.ts";
 import { providers } from "../room.ts";
 import { lookInNewPlaces } from "../which.ts";
-import { beginProject, problemWith, topOf } from "../workspace.ts";
+import { beginProject, holdsHome, problemWith, topOf } from "../workspace.ts";
 import { openDesk, type Desk } from "./desk.ts";
+import { appId, iconFile, toastId } from "./identity.ts";
+import { terminalMark, terminalSettings } from "./terminal.ts";
 import { openToolbox, type Toolbox } from "./toolbox.ts";
 import type { News, WindowCalls } from "./view.ts";
 
@@ -20,12 +21,16 @@ const inPage = (name: string) => fileURLToPath(new URL(`page/${name}`, import.me
 interface Open {
   window: BrowserWindow;
   desk?: Desk;
+  /** The project that it is about to show. */
+  opening?: string;
   calls: WindowCalls;
   /** Tells the page what is different. */
   send(): void;
 }
 const windows = new Map<number, Open>();
 let toolbox: Toolbox;
+/** Nothing looks for a program before this is done. */
+let settled: Promise<void>;
 
 /** All that the app itself keeps. Everything about the work is in the core's own files. */
 const settings = {
@@ -33,12 +38,14 @@ const settings = {
   recent: [] as string[],
   /** Whether it says out loud when an agent needs the person. */
   speaks: false,
+  /** Where the last window was. */
+  place: undefined as (Rectangle & { isMaximized: boolean }) | undefined,
 };
 const settingsFile = () => join(app.getPath("userData"), "settings.json");
 function recall(): void {
   try {
-    const { recent, speaks } = JSON.parse(readFileSync(settingsFile(), "utf8"));
-    Object.assign(settings, { recent: recent.filter(existsSync), speaks: speaks === true });
+    const { recent, speaks, place } = JSON.parse(readFileSync(settingsFile(), "utf8"));
+    Object.assign(settings, { recent: recent.filter(existsSync), speaks: speaks === true, place });
   } catch {
     // This is the first start.
   }
@@ -47,7 +54,20 @@ function keep(change: Partial<typeof settings>): void {
   Object.assign(settings, change);
   writeFileSync(settingsFile(), JSON.stringify(settings, null, 2));
 }
-const remember = (project: string) => keep({ recent: [...new Set([project, ...settings.recent])].slice(0, 8) });
+function remember(project: string): void {
+  keep({ recent: [...new Set([project, ...settings.recent])].slice(0, 8) });
+  offerRecent();
+}
+
+/** Offers the person's projects where a right click on the app's icon shows them. */
+function offerRecent(): void {
+  const projects = settings.recent.map((path) => ({ path, name: basename(path) || path }));
+  app.dock?.setMenu(Menu.buildFromTemplate(projects.map(({ path, name }) => ({ label: name, toolTip: path, click: () => void openAgain(path) }))));
+  if (process.platform !== "win32") return;
+  const quoted = (path: string) => `"${path.replace(/\\$/, "\\\\")}"`;
+  const items = projects.map(({ path, name }) => ({ type: "task" as const, title: name, description: path, program: process.execPath, args: `${quoted(app.getAppPath())} ${quoted(path)}`, iconPath: iconFile("ico"), iconIndex: 0 }));
+  app.setJumpList([{ type: "custom", name: "Projects", items }]);
+}
 
 /** Shows what is new, in all windows. */
 function sendAll(): void {
@@ -75,17 +95,37 @@ function bringUp({ window }: Open): void {
 
 /** For when the app is started once more. */
 async function openAgain(folder: string | undefined): Promise<void> {
+  await settled;
   const project = folder && (await topOf(folder).catch(() => folder));
   const open = project ? withProject(project) : windows.values().next().value;
   if (open) bringUp(open);
   else openWindow(project);
 }
 
+/** Where a new window goes: where the last one was, if there still is a screen, and otherwise into the middle. */
+function placeForWindow(): Partial<Rectangle> {
+  const { place } = settings;
+  if (place && windows.size === 0) {
+    const { x, y, width, height } = screen.getDisplayMatching(place).workArea;
+    // Enough of the hood is on the screen to take hold of it.
+    if (place.x < x + width - 200 && place.x + place.width > x + 200 && place.y > y - 20 && place.y < y + height - 60) return { x: place.x, y: place.y, width: place.width, height: place.height };
+  }
+  const { width, height } = screen.getPrimaryDisplay().workAreaSize;
+  return { width: Math.min(1480, width), height: Math.min(920, height) };
+}
+
 function openWindow(repo?: string): void {
+  const place = placeForWindow();
   const window = new BrowserWindow({
-    width: 1480, height: 920, minWidth: 1120, minHeight: 700, title: "Teletraan I", backgroundColor: "#cc6c1c", autoHideMenuBar: true,
+    ...place, minWidth: 1120, minHeight: 700, show: false, title: "Teletraan I", backgroundColor: "#cc6c1c", autoHideMenuBar: true,
     titleBarStyle: "hidden", titleBarOverlay: { color: "#00000000", symbolColor: "#2b1003", height: 62 }, trafficLightPosition: { x: 18, y: 24 },
+    ...(process.platform === "darwin" ? {} : { icon: iconFile(process.platform === "win32" ? "ico" : "png") }),
     webPreferences: { preload: inPage("../preload.cjs"), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false },
+  });
+  // Not before there is something to see. On a Mac, it would be black until then.
+  window.once("ready-to-show", () => {
+    if (place.x !== undefined && settings.place?.isMaximized) window.maximize();
+    window.show();
   });
   const id = window.webContents.id;
   let fresh: Entry[] = [];
@@ -99,7 +139,7 @@ function openWindow(repo?: string): void {
       isSending = false;
       if (window.isDestroyed()) return;
       const news: News = {
-        view: { ...toolbox.view(), desk: open.desk?.view(), ...settings },
+        view: { ...toolbox.view(), desk: open.desk?.view(), opening: open.opening, recent: settings.recent, speaks: settings.speaks },
         entries: isNewTrail ? open.desk?.trail ?? [] : fresh,
         isAll: isNewTrail,
       };
@@ -111,7 +151,9 @@ function openWindow(repo?: string): void {
   };
 
   const useProject = async (path: string): Promise<string> => {
+    await settled;
     const problem = await problemWith(path);
+    if (problem && holdsHome(path)) throw new Error(problem);
     if (problem) {
       const { response } = await dialog.showMessageBox(window, {
         type: "question",
@@ -202,6 +244,7 @@ function openWindow(repo?: string): void {
       if (response !== 0) return void (isQuitting = false);
     }
     isLeaving = true;
+    keep({ place: { ...window.getNormalBounds(), isMaximized: window.isMaximized() } });
     window.hide();
     await open.desk?.close();
     window.destroy();
@@ -229,8 +272,13 @@ function openWindow(repo?: string): void {
   window.webContents.on("will-navigate", (event) => event.preventDefault());
   window.webContents.on("render-process-gone", () => isLeaving || window.webContents.reload());
 
+  open.opening = repo;
   void window.loadURL(address);
-  if (repo) void useProject(repo).catch(({ message }: Error) => message).then((problem) => void (problem && dialog.showMessageBox(window, { type: "info", message: problem, detail: repo })));
+  if (repo) void useProject(repo).catch(({ message }: Error) => message).then((problem) => {
+    open.opening = undefined;
+    send();
+    if (problem) void dialog.showMessageBox(window, { type: "info", message: problem, detail: repo });
+  });
 }
 
 const types: Record<string, string> = { ".html": "text/html", ".css": "text/css", ".ts": "text/javascript", ".woff2": "font/woff2" };
@@ -277,17 +325,16 @@ async function onCall(event: IpcMainInvokeEvent, name: string, args: unknown[]):
 
 /** The folder that the person named when they started the app, if any. */
 function givenFolder(): string | undefined {
-  // When run from source, the first word is the app's own folder.
-  const [given] = process.argv.slice(1).filter((word) => !word.startsWith("-")).slice(app.isPackaged ? 0 : 1);
-  return given && resolve(given);
+  const [first, second] = process.argv.slice(1).filter((word) => !word.startsWith("-")).map((word) => resolve(word));
+  // Electron itself is told first where the app is. The installed app on a Mac knows that.
+  return first === app.getAppPath() ? second : first;
 }
 
-/** An app that was started from the desktop doesn't know where the person's shell finds its programs. */
-async function useShellPath(): Promise<void> {
-  if (!app.isPackaged || process.platform === "win32" || !process.env.SHELL) return;
-  const mark = "teletraan-path";
-  const { text } = await outputOf([process.env.SHELL, "-ilc", `printf %s "${mark}$PATH${mark}"`], process.env);
-  process.env.PATH = text.split(mark)[1] || process.env.PATH;
+/** Gets what the app needs to find the person's programs. */
+async function settle(): Promise<void> {
+  if (!process.env[terminalMark]) Object.assign(process.env, await terminalSettings());
+  delete process.env[terminalMark];
+  lookInNewPlaces();
 }
 
 // Chromium would fetch updates and word lists from Google, and this app talks to nobody by itself.
@@ -301,6 +348,13 @@ app.on("before-quit", () => (isQuitting = true));
 app.on("window-all-closed", () => {});
 app.on("activate", () => windows.size === 0 && openWindow(settings.recent[0]));
 app.on("second-instance", (_event, _argv, _folder, data) => void openAgain((data as { folder?: string }).folder));
+/** A folder that the person dropped on the app's icon on a Mac, to start with it. */
+let dropped: string | undefined;
+app.on("open-file", (event, folder) => {
+  event.preventDefault();
+  if (app.isReady()) void openAgain(folder);
+  else dropped = folder;
+});
 
 /** For when the computer or a terminal ends the app. Then nobody is there to answer a question. */
 async function leaveNow(): Promise<void> {
@@ -309,6 +363,10 @@ async function leaveNow(): Promise<void> {
   app.exit();
 }
 
+if (process.platform === "win32") {
+  app.setAppUserModelId(appId);
+  app.setToastActivatorCLSID(toastId);
+}
 protocol.registerSchemesAsPrivileged([{ scheme: "teletraan", privileges: { standard: true, secure: true } }]);
 
 if (!app.requestSingleInstanceLock({ folder: givenFolder() })) app.exit();
@@ -330,9 +388,10 @@ else {
       sendAll();
       windows.forEach(({ desk }) => void desk?.refresh());
     });
-    openWindow(givenFolder() ?? settings.recent[0]);
-    await useShellPath();
-    lookInNewPlaces();
+    settled = settle();
+    openWindow(givenFolder() ?? dropped ?? settings.recent[0]);
+    offerRecent();
+    await settled;
     await toolbox.look();
   });
   app.on("will-quit", () => toolbox?.close());

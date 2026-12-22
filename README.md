@@ -1,3 +1,5 @@
+<img src="src/app/icon/icon.png" width="112" alt="" align="right">
+
 # Teletraan I
 
 A control room for coding agents. Say what you want done, and Teletraan I plans it, runs Claude Code and Codex agents side by side, checks their work and brings it together for you to review. Every agent works freely inside its own copy of your repo, and anything that would leave that copy asks you first.
@@ -22,14 +24,15 @@ On Windows, type this in PowerShell:
 irm https://raw.githubusercontent.com/NeuralDEEPnet/teletraan-i/main/install.ps1 | iex
 ```
 
-Then open it in the project you want to work on:
+Then open **Teletraan I** like any other app: from the Start menu on Windows, with Spotlight on a Mac, or from the list of your apps on Linux. It asks which project to work on, and opens the same one again next time. On Windows and a Mac, a right click on its icon shows your other projects.
+
+You can also start in a terminal, in the project you want to work on:
 
 ```sh
-cd /path/to/your/repo
-teletraan app
+cd path/to/your/project
+teletraan app    # opens a window
+teletraan        # stays in the terminal
 ```
-
-`teletraan app` opens a window, and `teletraan` on its own stays in the terminal. The first time, the app also downloads [Electron](https://www.electronjs.org), about 120 MB.
 
 It leads you through what is still missing, one step at a time:
 
@@ -42,11 +45,11 @@ One tool is enough. With both, Teletraan I can have one check what the other wro
 <details>
 <summary>What gets installed, and how to update or remove it</summary>
 
-The program goes into `~/.teletraan/program`, and a small file called `teletraan` goes on your `PATH`. To update, type `teletraan update`.
+The program goes into `~/.teletraan/program`, and a small file called `teletraan` goes on your `PATH`. On a computer with a screen, the app goes among your other apps. It runs on [Electron](https://www.electronjs.org), which is a download of about 120 MB. To update, type `teletraan update`, and then close and open the app.
 
 On Linux, agents need two more packages for their sandbox, `bubblewrap` and `socat`. Ubuntu 24.04 and later also need two rules that let bubblewrap and the app make a sandbox. The installer asks for your password to add these. You can read what it does in [linux-sandbox.sh](linux-sandbox.sh), and run that file by itself later.
 
-To remove everything, type `/clean` in each project, and then delete `~/.teletraan` and the file `teletraan`. The folder also holds the log.
+To remove everything, type `/clean` in each project. Then delete `~/.teletraan`, which also holds the log, the file `teletraan`, and the app: "Teletraan I" in the Start menu on Windows, in the Applications folder of your home folder on a Mac, or `~/.local/share/applications/teletraan-i.desktop` on Linux.
 
 </details>
 

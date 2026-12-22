@@ -19,7 +19,7 @@
 }
 * { box-sizing: border-box; min-width: 0; }
 html, body { height: 100%; }
-body { margin: 0; overflow: hidden; color: var(--ink); font: 15px/1.45 var(--face); background: var(--metal) var(--metal-tile); background-size: 900px; }
+body { margin: 0; overflow: hidden; color: var(--ink); font: 15px/1.45 var(--face); background: var(--metal) var(--metal-tile, none); background-size: 900px; }
 h1, h2, h3, h4, p, ul, ol, dl, dd, pre { margin: 0; padding: 0; }
 h1, h2, h3, h4 { font-family: var(--title); text-wrap: balance; }
 ul, ol { list-style: none; }
@@ -330,6 +330,7 @@ dialog .advice { margin-top: 14px; }
 .commits li { padding: 6px 0; border-bottom: 1.5px solid #2c6fa5; overflow-wrap: anywhere; }
 
 .start { grid-row: 2 / 5; grid-template-columns: minmax(0, 620px) minmax(0, 400px); justify-content: center; align-content: center; align-items: start; gap: 34px; }
+.start.opening { grid-template-columns: minmax(0, 620px); }
 .start section { padding: 26px 30px 30px; }
 .start .mark { width: 74px; height: 74px; color: var(--work); }
 .start h2 { font-size: 27px; }
