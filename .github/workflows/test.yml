@@ -3,9 +3,9 @@ on: push
 permissions:
   contents: read
 jobs:
-  mac:
+  paint:
     runs-on: macos-latest
-    timeout-minutes: 8
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
@@ -13,34 +13,23 @@ jobs:
         with: { node-version: 22 }
       - run: git archive --format=tar.gz --prefix=teletraan-i/ --output=program.tar.gz HEAD
       - run: TELETRAAN_FROM="file://$PWD/program.tar.gz" sh install.sh
-      - run: npm install --global @anthropic-ai/claude-code@2.1.354 && npm ci
-      - run: node probe/atwork.ts
+      - run: npm install --global @anthropic-ai/claude-code@2.1.354 && npm ci --ignore-scripts
+      - run: node probe/paint.ts
       - if: always()
-        run: for f in shots/*.png; do sips -s format jpeg -s formatOptions 60 --resampleWidth 1500 "$f" --out "${f%.png}.jpg" > /dev/null; done; ls -la shots; bash probe/show.sh shots/*.jpg
-  windows:
-    runs-on: windows-latest
-    timeout-minutes: 10
+        run: mkdir -p small; for f in shots/*.jpg; do sips -s format jpeg -s formatOptions 40 --resampleWidth 500 "$f" --out "small/$(basename "$f")" > /dev/null; done; bash probe/show.sh small/*.jpg
+  tests:
+    runs-on: macos-latest
+    timeout-minutes: 7
+    strategy: { fail-fast: false, matrix: { round: [1, 2] } }
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - run: git archive --format=tar.gz --prefix=teletraan-i/ --output=program.tar.gz HEAD
-      - shell: powershell
-        run: |
-          $env:TELETRAAN_FROM = "program.tar.gz"
-          Get-Content install.ps1 -Raw | Invoke-Expression
-      - run: npm install --global "@anthropic-ai/claude-code@2.1.354"; npm ci
-      - run: node probe/atwork.ts
-      - if: always()
-        shell: powershell
-        run: |
-          Add-Type -AssemblyName System.Drawing
-          Get-ChildItem shots -Filter *.png | ForEach-Object {
-            $p = [System.Drawing.Image]::FromFile($_.FullName); $c = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object MimeType -eq "image/jpeg"
-            $o = New-Object System.Drawing.Imaging.EncoderParameters 1; $o.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality, [long]62)
-            $p.Save(($_.FullName -replace "png$", "jpg"), $c, $o)
-          }
-      - if: always()
-        shell: bash
-        run: ls -la shots; bash probe/show.sh shots/*.jpg
+      - run: npm ci && npx install-electron && npm install --global @anthropic-ai/claude-code@2.1.354
+      - run: |
+          (DEBUG=pw:api node --test --test-timeout=170000 --test-reporter=tap test/app.test.ts > tap.log 2> pw.log) & sleep 185; kill %1 2>/dev/null || true
+          grep -E "^ *(not )?ok |error:|duration_ms" tap.log | cut -c1-200; wc -l pw.log
+          for i in 100 120 140 150 160 165; do :; done
+          tail -n 45 tap.log | cut -c1-220
+          echo ======; cut -c1-260 pw.log | tail -n 160

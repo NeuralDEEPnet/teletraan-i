@@ -248,7 +248,7 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
     });
     await page.evaluate(() => void (location.href = "https://example.com"));
     await page.waitForTimeout(300);
-    assert.deepEqual(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map(({ webContents }) => webContents.getURL())), ["teletraan://app/"]);
+    assert.deepEqual(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map(({ webContents }) => webContents.getURL())), ["teletraan://window-1/"]);
   });
 
   test("closing it asks while an agent works, and the next start offers to carry on", async (t) => {

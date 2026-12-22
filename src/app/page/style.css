@@ -241,8 +241,8 @@ details[open] > summary::before { content: "−"; }
 .actions button[aria-disabled=true] { opacity: .55; }
 .actions .go, .message button, .tool .go, .lead .go { border-color: #fff; background: #fff; color: var(--navy); }
 .actions .go:hover:enabled, .message button:hover, .tool .go:hover, .lead .go:hover { background: #d5edff; }
-.ask .actions .go { border-color: #0b4a82; background: #0b4a82; color: #fff; }
-.ask .actions .go.armed { border-color: var(--red); background: var(--red); }
+.ask .actions .go:is(*, :hover:enabled) { border-color: #0b4a82; background: #0b4a82; color: #fff; }
+.ask .actions .go.armed:is(*, :hover:enabled) { border-color: var(--red); background: var(--red); }
 .ask .actions button:hover:enabled { filter: brightness(1.15); }
 .ask .actions input { flex: 1 1 84px; }
 input, textarea, select { min-height: 42px; padding: 0 12px; border: 1.5px solid var(--line); border-radius: 7px; background: #052340; color: var(--ink); }
