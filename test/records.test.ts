@@ -4,7 +4,8 @@ import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, test, type TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
-import { createConsole, readLine } from "../src/console.ts";
+import { Autopilot } from "../src/autopilot.ts";
+import { createConsole, describeSteps, readLine } from "../src/console.ts";
 import { ControlRoom } from "../src/core.ts";
 import { isOpen, readRecords, saveRecord } from "../src/records.ts";
 import { commonDirOf } from "../src/workspace.ts";
@@ -21,7 +22,7 @@ describe("work from an earlier run", { concurrency: 4, timeout: 60_000 }, () => 
       const room = new ControlRoom({ providers: [provider], record() {}, attended: true, worktrees, save: (saved) => saveRecord(id, saved) });
       rooms.push(room);
       const earlier = async () => readRecords(worktrees, await commonDirOf(repo)).filter((room) => room.id !== id);
-      const desk = createConsole(room, { repo, logFile: join(home, "log.jsonl"), earlier });
+      const desk = createConsole(room, { repo, logFile: join(home, "log.jsonl"), autopilot: new Autopilot(room), earlier });
       const type = (line: string) => {
         const typed = readLine(line);
         return "message" in typed ? desk.say(typed.message) : desk.run(typed.command);
@@ -48,8 +49,9 @@ describe("work from an earlier run", { concurrency: 4, timeout: 60_000 }, () => 
     // The computer goes off here, so nothing is stopped or told.
 
     const second = open("two");
-    assert.match(await second.desk.welcome(), /Last time here: Renew the page\nTo carry on with that, type \/resume/);
-    assert.match(await second.type("/resume"), /Teletraan +finished[^]*Heron +stopped[^]*say what should happen next/);
+    assert.match(describeSteps(await second.desk.next()), /1 {2}Carry on with: Renew the page +\/resume/);
+    assert.match(await second.type("/resume"), /Teletraan +stopped[^]*Heron +stopped/);
+    assert.match(describeSteps(await second.desk.next()), /1 {2}Go on where it stopped/);
     assert.equal(second.runs.length, 0, "nothing starts by itself");
     await second.type("Go on");
     const again = await second.run(1);
@@ -61,7 +63,7 @@ describe("work from an earlier run", { concurrency: 4, timeout: 60_000 }, () => 
     await again.options.tools![0]!.run({ task: "Something else" });
     assert.equal(second.room.agents.at(-1)!.name, "Swift", "a new agent gets a name that is free");
     await second.room.stopAll();
-    assert.deepEqual(await open("three").type("/resume"), await second.type("/status") + "\nTo carry on, say what should happen next.");
+    assert.deepEqual(await open("three").type("/resume"), await second.type("/status"));
   });
 
   test("closing names the goal next time, as long as something was left to do", async (t) => {

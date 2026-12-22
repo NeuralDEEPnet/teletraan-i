@@ -8,7 +8,13 @@ export type AgentEvent =
   /** Something the person should know about how this agent runs. */
   | { type: "notice"; text: string }
   | { type: "approval"; request: ApprovalRequest; answer: Answer }
-  | { type: "finished"; outcome: Outcome; message?: string };
+  | { type: "finished"; outcome: Outcome; message?: string; usedUp?: UsedUp };
+
+/** The person's plan with a tool has nothing left. */
+export interface UsedUp {
+  /** When there is more, as an ISO time, if the tool said so. */
+  until?: string;
+}
 
 export type Outcome = "completed" | "stopped" | "failed";
 

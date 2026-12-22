@@ -6,6 +6,7 @@ export interface Team {
   start(task: string, tool?: string): Promise<string>;
   message(name: string, text: string): Promise<string>;
   stop(name: string): Promise<string>;
+  suggest(ideas: string[]): Promise<string>;
 }
 
 const name = z.string().describe("The agent's name, such as Heron");
@@ -31,5 +32,11 @@ export const teamTools = (team: Team, tools: string[]): HostTool[] => [
     description: "Stops one of your agents now. Its copy stays as it is.",
     input: { name },
     run: ({ name }) => team.stop(name),
+  },
+  {
+    name: "suggest_next",
+    description: "Shows the person what they could have you do next. They pick one with a single key, and it comes back to you as a message. Call this last, when you are finished.",
+    input: { ideas: z.array(z.string()).min(1).max(3).describe("The best one first. Each is a short order that makes sense by itself, such as: Add a test for discounts over 100") },
+    run: ({ ideas }) => team.suggest(ideas),
   },
 ];

@@ -90,8 +90,19 @@ export const takeSnapshot = (workspace: Workspace): Promise<string> =>
 /** The top folder of the repo that this folder is in. */
 export const topOf = async (folder: string) => resolve((await git(["-C", folder, "rev-parse", "--show-toplevel"])).trim());
 
+/** What keeps agents from working on this folder, if anything does. */
+export async function problemWith(folder: string): Promise<string | undefined> {
+  const commit = "git add --all\n  git commit --message Start";
+  if (!(await topOf(folder).catch(() => undefined))) return `${folder} is not a Git repository, and agents work on copies that Git makes. To make it one, type:\n  git init\n  ${commit}`;
+  const hasCommit = await git(["-C", folder, "rev-parse", "--verify", "HEAD"]).then(() => true, () => false);
+  return hasCommit ? undefined : `${folder} has no commit yet, and agents start from your last one. To make the first, type:\n  ${commit}`;
+}
+
 /** Where Git keeps the data of the repo that this folder is in. The same for the repo and all copies of it. */
 export const commonDirOf = async (repo: string) => resolve((await git(["-C", repo, "rev-parse", "--path-format=absolute", "--git-common-dir"])).trim());
+
+/** The branch that the person is on, if any. */
+export const branchOf = async (repo: string) => (await git(["-C", repo, "branch", "--show-current"])).trim() || undefined;
 
 /** How many files in the person's own checkout have changes that no copy gets, because they are not committed. */
 export const countUncommitted = async (repo: string) => (await git(["-C", repo, "status", "--porcelain"])).split("\n").filter(Boolean).length;
@@ -99,15 +110,15 @@ export const countUncommitted = async (repo: string) => (await git(["-C", repo, 
 const isClean = async (workspace: Workspace) => (await safeGit(workspace, ["status", "--porcelain", "--ignore-submodules=dirty"])) === "";
 const headOf = async (workspace: Workspace) => (await safeGit(workspace, ["rev-parse", "HEAD"])).trim();
 
-/** Moves a copy on to the person's last commit, if everything in it is part of that already. Returns whether it did. */
+/** Moves a copy on to the person's last commit, if everything in it is part of that already. Returns whether that brought something new. */
 export async function catchUp(workspace: Workspace, repo: string): Promise<boolean> {
   const last = (await git(["-C", repo, "rev-parse", "HEAD"])).trim();
   const head = await headOf(workspace);
-  if (head === last || !(await isClean(workspace))) return false;
-  if ((await safeGit(workspace, ["merge-base", head, last])).trim() !== head) return false;
-  await safeGit(workspace, ["merge", "--ff-only", "--quiet", last]);
+  if (!(await isClean(workspace)) || (await safeGit(workspace, ["merge-base", head, last])).trim() !== head) return false;
+  if (head !== last) await safeGit(workspace, ["merge", "--ff-only", "--quiet", last]);
+  // From here on, its changes are what comes after this.
   workspace.base = last;
-  return true;
+  return head !== last;
 }
 
 /** Where the work in a copy also is, and so what would be lost without the copy. */

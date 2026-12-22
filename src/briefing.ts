@@ -23,7 +23,30 @@ How to run your team
 How to work with the person
 - Say in a sentence or two what you are starting. At the end, say what is done, how you know that it works, and what needs them.
 - Never say that something works unless you saw it work.
-- Decide small things yourself, and say what you decided. Ask only when the answer changes what they get, and end your turn with the question.`;
+- Decide small things yourself, and say what you decided. Ask only when the answer changes what they get, and end your turn with the question.
+- When you are finished, call suggest_next with up to three things that are worth doing next. Only suggest what you saw a reason for here, and what you can do in your copy.`;
+
+/** One thing that was said to an agent or by it. */
+export interface Line {
+  from: string;
+  text: string;
+}
+
+const most = 24_000;
+
+/** What an agent needs to know to go on with work that began on another tool. It has the same copy, but none of the memory. */
+export function handOver(talk: Line[]): string {
+  const [goal, ...rest] = talk.map(({ from, text }) => `${from}: ${text.length > 4000 ? `${text.slice(0, 4000)} ...` : text}`);
+  const latest: string[] = [];
+  for (let length = goal?.length ?? 0; rest.length > 0 && length + rest.at(-1)!.length < most; length += latest[0]!.length) latest.unshift(rest.pop()!);
+  return [
+    "You take over this work. Your copy holds everything that was done so far. This is what was said, oldest first:",
+    goal,
+    rest.length > 0 && "(Some of it is left out here.)",
+    ...latest,
+    "Look at what is there, and go on.",
+  ].filter(Boolean).join("\n\n");
+}
 
 export interface Report {
   name: string;

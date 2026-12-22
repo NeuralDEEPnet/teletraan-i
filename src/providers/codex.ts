@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 import { homeOf, isInside, pathOf, secretNames, showPath, toolFolders, agentEnv } from "../reach.ts";
 import { connect, type Handlers, type Request } from "../rpc.ts";
-import { ask, type AgentRun, type ApprovalRequest, type Outcome, type Provider, type Readiness, type RunOptions } from "../types.ts";
+import { ask, type AgentRun, type ApprovalRequest, type Outcome, type Provider, type Readiness, type RunOptions, type UsedUp } from "../types.ts";
 import { commandFor, findExecutable } from "../which.ts";
 
 const system = (env: NodeJS.ProcessEnv): string[] => process.platform === "win32" ? [env.SystemRoot, env.ProgramFiles, env["ProgramFiles(x86)"], env.ProgramData].filter((path) => path !== undefined) : [
@@ -124,18 +124,20 @@ export const codex: Provider = {
     const fileChanges = new Map<string, string>();
     let threadId: string | undefined;
     let turnId: string | undefined;
+    /** When a used up plan has something left again, as an ISO time. */
+    let fullAgain: string | undefined;
     let stopping = false;
     let settled = false;
     let settle!: (outcome: Outcome) => void;
     const done = new Promise<Outcome>((resolve) => (settle = resolve));
 
-    const finish = async (outcome: Outcome, message?: string) => {
+    const finish = async (outcome: Outcome, message?: string, usedUp?: UsedUp) => {
       if (settled) return;
       settled = true;
       abort.abort();
       await server.close();
       const result = stopping ? "stopped" : outcome;
-      options.onEvent({ type: "finished", outcome: result, message: stopping ? undefined : message });
+      options.onEvent({ type: "finished", outcome: result, message: stopping ? undefined : message, usedUp });
       settle(result);
     };
 
@@ -192,7 +194,13 @@ export const codex: Provider = {
         turnId = params.turn.id;
       } else if (method === "turn/completed" && isMain) {
         const { status, error } = params.turn;
-        void finish(status === "completed" ? "completed" : status === "interrupted" ? "stopped" : "failed", error?.message);
+        const usedUp = error?.codexErrorInfo === "usageLimitExceeded" ? { until: fullAgain } : undefined;
+        void finish(status === "completed" ? "completed" : status === "interrupted" ? "stopped" : "failed", error?.message, usedUp);
+      } else if (method === "account/rateLimits/updated") {
+        // A plan can have two limits, such as for five hours and for a week. The later one counts.
+        const { primary, secondary } = params.rateLimits;
+        const ends = [primary, secondary].flatMap((limit) => (limit?.usedPercent >= 100 && limit.resetsAt ? limit.resetsAt : []));
+        fullAgain = ends.length > 0 ? new Date(Math.max(...ends) * 1000).toISOString() : undefined;
       }
     };
 

@@ -1,8 +1,8 @@
 import type { ChildProcess } from "node:child_process";
-import { createSdkMcpServer, query, resolveSettings, tool } from "@anthropic-ai/claude-agent-sdk";
+import { createSdkMcpServer, query, resolveSettings, tool, USAGE_LIMIT_ERROR_PREFIXES } from "@anthropic-ai/claude-agent-sdk";
 import { endTree, killTree, launch, outputOf } from "../process.ts";
 import { homeOf, pathOf, secretNames, toolFolders, agentEnv } from "../reach.ts";
-import { ask, type AgentRun, type HostTool, type Outcome, type Provider, type Readiness, type RunOptions } from "../types.ts";
+import { ask, type AgentRun, type HostTool, type Outcome, type Provider, type Readiness, type RunOptions, type UsedUp } from "../types.ts";
 import { commandFor, findExecutable } from "../which.ts";
 
 // Only these, so that an update to Claude Code can't quietly add a tool that reaches outside.
@@ -153,16 +153,20 @@ export const claude: Provider = {
     const done = (async (): Promise<Outcome> => {
       let outcome: Outcome = "failed";
       let message: string | undefined;
+      let usedUp: UsedUp | undefined;
       let started = false;
       try {
         for await (const item of session) {
           if (item.type === "system" && item.subtype === "init" && !started) {
             started = true;
             options.onEvent({ type: "started", sessionId: item.session_id });
+          } else if (item.type === "rate_limit_event") {
+            const { status, resetsAt } = item.rate_limit_info;
+            usedUp = status === "rejected" ? { until: resetsAt ? new Date(resetsAt * 1000).toISOString() : undefined } : undefined;
           } else if (item.type === "assistant") {
             for (const block of item.message.content) {
-              // What a subagent says goes to the agent that started it.
-              if (block.type === "text" && !item.parent_tool_use_id) options.onEvent({ type: "text", text: block.text });
+              // What a subagent says goes to the agent that started it. An error comes again at the end.
+              if (block.type === "text" && !item.parent_tool_use_id && !item.error) options.onEvent({ type: "text", text: block.text });
               if (block.type === "tool_use" && !block.name.startsWith(hostPrefix)) {
                 options.onEvent({ type: "tool", tool: actions[block.name] ?? block.name, detail: describe(block.input as Record<string, unknown>) });
               }
@@ -186,7 +190,9 @@ export const claude: Provider = {
         outcome = "stopped";
         message = undefined;
       }
-      options.onEvent({ type: "finished", outcome, message });
+      // Some plans work on past their limit, so only a failure shows that nothing is left.
+      const isUsedUp = outcome === "failed" && (usedUp || USAGE_LIMIT_ERROR_PREFIXES.some((start) => message?.startsWith(start)));
+      options.onEvent({ type: "finished", outcome, message, usedUp: isUsedUp ? (usedUp ?? {}) : undefined });
       return outcome;
     })();
 

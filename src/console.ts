@@ -1,11 +1,15 @@
 import { parseArgs, stripVTControlCharacters } from "node:util";
+import type { Autopilot } from "./autopilot.ts";
 import { isCutOff, type Agent, type ControlRoom, type Entry, type Pending } from "./core.ts";
 import { lastEntries } from "./log.ts";
+import { nextSteps, type Lead, type Situation, type Step } from "./next.ts";
 import { removeRecord, type EarlierRoom } from "./records.ts";
-import { changesTo, changeSummary, keepChanges, mergeBranch, removeWorkspace, standing, type Workspace } from "./workspace.ts";
+import { branchOf, changesTo, changeSummary, keepChanges, mergeBranch, removeWorkspace, standing, type Workspace } from "./workspace.ts";
 
-export const help = `/approve <number> [--yes]  allow one request, once
+export const help = `/next                      what you can do now. To do one of these, type its number
+/approve <number> [--yes]  allow one request, once
 /refuse <number> [why]     say no, and say why
+/auto [steps|off]          let Teletraan go on by itself, for 5 steps if you leave out the number
 /status                    every agent, and what needs you
 /changes [name] [file]     what Teletraan or another agent changed, or its changes to one file
 /keep [name]               commit those changes to a branch of their own
@@ -19,7 +23,7 @@ export const help = `/approve <number> [--yes]  allow one request, once
 /clean [--yes]             delete old copies whose changes you kept. With --yes, all old copies
 /log [words]               search everything that happened
 /tools                     which tools are installed and signed in
-/use <tool>                run Teletraan and new agents on this tool
+/use <tool>                run Teletraan and new agents on this tool. Teletraan takes its work along
 /login [tool]              sign in, in each tool's own program
 /quit                      stop every agent and leave`;
 
@@ -65,6 +69,15 @@ export function describeTool({ provider: { id, website }, readiness: { state, de
   return `${id.padEnd(8)}${about[state]}`;
 }
 
+/** What the person can do next, with a number for each. */
+export function describeSteps(steps: Step[]): string {
+  if (steps.length === 0) return "";
+  const titles = steps.map(({ title }) => clean(title));
+  const width = Math.max(...titles.filter((_, index) => "command" in steps[index]!.does).map(({ length }) => length));
+  const rows = steps.map(({ does }, index) => `  ${index + 1}  ${"command" in does ? `${titles[index]!.padEnd(width)}   /${clean(does.command.join(" "))}` : titles[index]}`);
+  return ["What next? Type a number, or say what you want done.", ...rows].join("\n");
+}
+
 const outcomes = { completed: "is finished", stopped: "was stopped", failed: "is stuck" };
 const count = (number: number, thing: string) => `${number} ${thing}${number === 1 ? "" : "s"}`;
 const list = (names: string[]) => new Intl.ListFormat("en").format(names);
@@ -101,6 +114,7 @@ export interface ConsoleOptions {
   /** What Teletraan and new agents run on, until the person chooses another. If not given, the first tool that is ready. */
   tool?: string;
   logFile: string;
+  autopilot: Autopilot;
   /** What earlier runs left behind in this repo, newest first. */
   earlier: () => Promise<EarlierRoom[]>;
 }
@@ -112,8 +126,10 @@ export interface Console {
   say(text: string): Promise<string>;
   /** What to print when something happens, which can be nothing. */
   headline(entry: Entry): string;
-  /** What to show at the start: which tools are ready, and work from last time that is not finished. */
-  welcome(): Promise<string>;
+  /** What the person can do next, the most useful first. Looks up the tools itself if they are not given. */
+  next(tools?: Situation["tools"]): Promise<Step[]>;
+  /** Notes that the person looked at what an agent changed. */
+  look(agent: Agent): void;
   /** What the last run here was about, if it left something to carry on with. */
   lastTime(): Promise<string | undefined>;
   /** What the person chose to run agents on. */
@@ -121,8 +137,10 @@ export interface Console {
 }
 
 /** Turns what a person types into actions on the core, and what happens there into text. Knows nothing about terminals. */
-export function createConsole(room: ControlRoom, { repo, tool, logFile, earlier }: ConsoleOptions): Console {
+export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilot, earlier }: ConsoleOptions): Console {
   let chosen = tool;
+  /** Agents whose changes the person has seen as they are now. */
+  const seen = new Set<Agent>();
   const pendingFor = (agent: Agent) => room.pending.filter((pending) => pending.agent === agent);
 
   /** Without a name, this is the coordinator, or the only agent there is. */
@@ -167,8 +185,32 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, earlier 
     return `${quote(pending.request.detail)}\nLook twice: this ${pending.risks.join(" and ")}.\nTo go ahead, type: /approve ${number} --yes`;
   };
 
+  const lastTime = async (): Promise<string | undefined> => {
+    const [last] = await earlier();
+    const agents = last?.agents.map(({ agent }) => agent) ?? [];
+    const isTeamCutOff = agents.some((agent) => agent.onTeam && isCutOff(agent));
+    for (const agent of agents.filter(({ onTeam }) => !onTeam)) {
+      if (agent.state !== "completed" || (agent.coordinates && isTeamCutOff)) return agent.task;
+      if ((await standing(agent.workspace!).catch(() => "")) === "only here") return agent.task;
+    }
+    return undefined;
+  };
+
+  const next = async (tools?: Situation["tools"]): Promise<Step[]> => {
+    const agents = room.agents.filter(({ onTeam }) => !onTeam).toSorted((a, b) => Number(b.coordinates) - Number(a.coordinates));
+    const leads = agents.map(async (agent): Promise<Lead> => {
+      const where = agent.workspace && (await standing(agent.workspace).catch(() => undefined));
+      const isOpen = where === "only here" || where === "on its branch";
+      return { ...agent, standing: room.standing(agent), changes: !isOpen ? "none" : seen.has(agent) ? "looked at" : "new" };
+    });
+    const task = agents.length === 0 ? await lastTime().catch(() => undefined) : undefined;
+    tools ??= (await room.tools()).map(({ provider: { id, name }, readiness: { state } }) => ({ id, name, state }));
+    return nextSteps({ tools, leads: await Promise.all(leads), lastTime: task && short(task, 60), branch: await branchOf(repo).catch(() => undefined) });
+  };
+
   const commands: Record<string, (words: string[]) => string | Promise<string>> = {
     help: () => help,
+    next: async () => describeSteps(await next()) || "Nothing. Teletraan is working on it.",
     tools: async () => (await room.tools()).map(describeTool).join("\n"),
     login: () => "Signing in needs a terminal of its own. Open teletraan first, then type: /login",
 
@@ -177,9 +219,26 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, earlier 
       const found = tools.find(({ provider }) => provider.id === id);
       if (!found) return `Name a tool: ${tools.map(({ provider }) => provider.id).join(" or ")}`;
       if (found.readiness.state !== "ready") return describeTool(found);
-      chosen = id;
       const { coordinator } = room;
-      return coordinator && coordinator.provider !== id ? `New agents run on ${id}. Teletraan stays on ${coordinator.provider} until you start something new.` : `Teletraan and new agents run on ${id}.`;
+      const { name } = found.provider;
+      if (coordinator && coordinator.provider !== id) {
+        const isStuck = coordinator.state === "failed";
+        room.move(coordinator, id!);
+        if (isStuck) room.tell(coordinator, "Go on.");
+      }
+      chosen = id;
+      return `Teletraan and new agents run on ${name}.`;
+    },
+
+    auto([word]) {
+      if (word === "off") {
+        autopilot.stop();
+        return "Autopilot is off.";
+      }
+      const steps = Number(word ?? 5);
+      if (!Number.isInteger(steps) || steps < 1) return "Say how many steps, such as /auto 5, or type /auto off.";
+      autopilot.start(steps);
+      return `Autopilot is on for ${count(steps, "step")}. Each time Teletraan is finished, it goes on with its own best idea.\nIt can't approve anything. A request that you don't answer within 5 minutes is refused, so that the work goes on.`;
     },
 
     async launch(words) {
@@ -226,6 +285,7 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, earlier 
 
     async changes([name, file]) {
       const { agent, workspace } = withCopy(name);
+      seen.add(agent);
       if (file) return clean(await changesTo(workspace, file)).trimEnd() || `${agent.name} did not change ${file}.`;
       return clean(await changeSummary(workspace)).trimEnd() || `${agent.name} has not changed anything.`;
     },
@@ -250,7 +310,7 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, earlier 
       const [last] = await earlier();
       if (!last) return "There is nothing here to carry on with.";
       room.restore(last.agents);
-      return `${await commands.status!([])}\nTo carry on, ${room.coordinator ? "say what should happen next" : "write to one of them with /tell"}.`;
+      return commands.status!([]);
     },
 
     async clean([word]) {
@@ -301,21 +361,9 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, earlier 
         return isBusy ? `${name} reads this when it finishes what it is doing.` : "";
       }),
 
-    async welcome() {
-      const [tools, task] = await Promise.all([commands.tools!([]), this.lastTime()]);
-      return task ? `${tools}\nLast time here: ${short(task)}\nTo carry on with that, type /resume.` : tools;
-    },
-
-    async lastTime() {
-      const [last] = await earlier();
-      const agents = last?.agents.map(({ agent }) => agent) ?? [];
-      const isTeamCutOff = agents.some((agent) => agent.onTeam && isCutOff(agent));
-      for (const agent of agents.filter(({ onTeam }) => !onTeam)) {
-        if (agent.state !== "completed" || (agent.coordinates && isTeamCutOff)) return agent.task;
-        if ((await standing(agent.workspace!).catch(() => "")) === "only here") return agent.task;
-      }
-      return undefined;
-    },
+    next,
+    lastTime,
+    look: (agent) => void seen.add(agent),
 
     get tool() {
       return chosen;
@@ -323,18 +371,17 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, earlier 
 
     headline(entry) {
       const agent = room.agents.find(({ id }) => id === entry.agent)!;
+      if (entry.type === "working") seen.delete(agent);
       // The person just typed what they told an agent.
       if (entry.type === "started" || (entry.type === "told" && !entry.by)) return "";
       if (entry.type === "asked") return `\n${needsYou(entry, entry.name)}`;
       // The details of what the coordinator's agents do are in the log, and under /show.
       if (agent.onTeam && ["working", "text", "tool"].includes(entry.type)) return "";
-      if (agent.coordinates && ((entry.type === "told" && entry.by) || (entry.type === "working" && agent.sessionId))) return "";
+      if (agent.coordinates && ((entry.type === "told" && entry.by) || entry.type === "working")) return "";
+      if (agent.coordinates && entry.type === "launched") return `${agent.name} is on it, with ${agent.provider}.`;
       if (entry.type !== "finished" || agent.onTeam) return describe(entry);
       const waitsFor = agent.coordinates && entry.outcome === "completed" ? room.busyTeam.map(({ name }) => name) : [];
-      if (waitsFor.length > 0) return `${agent.name} waits for ${list(waitsFor)}.`;
-      const name = agent.coordinates ? "" : ` ${agent.name.toLowerCase()}`;
-      const them = entry.files === 1 ? "it" : "them";
-      return `${describe(entry)}${entry.files ? ` To see ${them}: /changes${name}   To merge ${them}: /merge${name}` : ""}`;
+      return waitsFor.length > 0 ? `${agent.name} waits for ${list(waitsFor)}.` : describe(entry);
     },
   };
 }
@@ -346,7 +393,8 @@ function splitWords(line: string): string[] {
   return [...line.matchAll(/"([^"]*)"|(\S+)/g)].map(([, quoted, word]) => quoted ?? word!);
 }
 
-const words = help.split("\n").map((line) => line.match(/^\/(\w+)/)?.[1]);
+/** Every command, without its slash. */
+export const words = help.split("\n").flatMap((line) => line.match(/^\/(\w+)/)?.[1] ?? []);
 
 /** Reads a typed line. A command starts with a slash. Anything else is a message for the coordinator. */
 export function readLine(line: string): { command: string[] } | { message: string } {
