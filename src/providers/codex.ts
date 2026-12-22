@@ -14,7 +14,7 @@ function readable(options: RunOptions, env: NodeJS.ProcessEnv, programs: string[
   const home = homeOf(env);
   // Codex tells the model about the user's own skills, so it must be able to read them.
   const skills = [join(env.CODEX_HOME ?? join(home, ".codex"), "skills"), join(home, ".agents", "skills")];
-  const paths = [...systemFolders(env), ...toolFolders(env), ...skills, ...options.readOnly, ...programs, ...(options.packages ? [options.packages.yarn] : [])];
+  const paths = [...systemFolders(env), ...toolFolders(env), ...skills, ...options.readOnly, ...programs, ...(options.packages?.gate ? [options.packages.gate.yarn] : [])];
   return paths.filter((path) => !paths.some((other) => isInside(other, path)));
 }
 
@@ -318,7 +318,7 @@ export const codex: Provider = {
       if (!(await server.signedIn())) return finish("failed", "Codex is not signed in. To sign in, type: /login codex");
       // Without a folder, this leaves out the repo's own settings, which we don't load either.
       const { config } = await server.call("config/read", { includeLayers: false });
-      const hasGate = options.packages !== undefined && (await server.isOn(gateFeature).catch(() => undefined)) !== undefined;
+      const hasGate = options.packages?.gate !== undefined && (await server.isOn(gateFeature).catch(() => undefined)) !== undefined;
       const started = await server.call(options.resume ? "thread/resume" : "thread/start", {
         threadId: options.resume,
         cwd: options.cwd,

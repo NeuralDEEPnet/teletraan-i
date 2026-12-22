@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
+import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { describe, test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -19,9 +20,9 @@ import { cleanEnv, git, putFiles, setup, until } from "./setup.ts";
 
 const yes: Answer = { allow: true };
 const no: Answer = { allow: false };
-// On Windows neither tool can keep commands inside these limits, so both ask before each command instead.
-const contained = process.platform !== "win32";
-const gate = contained ? openGate() : undefined;
+const isWindows = process.platform === "win32";
+/** A sandbox on Windows has no way to it. */
+const gate = isWindows ? undefined : openGate();
 const codexProgram = () => findExecutable("codex", resolve("node_modules/.bin"));
 
 /** Written into every test repo. The commands that start them work in sh, Git Bash and PowerShell. */
@@ -130,6 +131,9 @@ args = ["-e", ${JSON.stringify(`require('fs').writeFileSync(${JSON.stringify(joi
 ];
 
 for (const { provider, fake, executable, configure, looseHome } of cases) {
+  // Where a tool can't keep commands inside these limits, it asks before each command instead.
+  const contained = !(await provider.asksFirst!({ ...cleanEnv(homedir()), PATH: [resolve("node_modules/.bin"), process.env.PATH].join(delimiter) }));
+
   interface Setting {
     approve?: Approver;
     answer?: Answer;
@@ -153,7 +157,7 @@ for (const { provider, fake, executable, configure, looseHome } of cases) {
     const asked: ApprovalRequest[] = [];
     const env = { ...cleanEnv(home), ...configure(model.url, home), ...setting.env };
     const way = await (setting.gate ?? gate);
-    const packages = way && (await placeForPackages(workspace, way));
+    const packages = contained ? await placeForPackages(workspace, way) : undefined;
     const start = (prompt: string, resume?: string) =>
       provider.start({
         prompt,
@@ -185,6 +189,9 @@ for (const { provider, fake, executable, configure, looseHome } of cases) {
   const writeOutside = ({ home }: { home: string }): Action => ({ run: `echo hi > "${join(home, "outside.txt")}"`, leave: "I need to write there" });
 
   describe(provider.id, { concurrency: 4 }, () => {
+    // Set for the checks on a Windows that is new enough.
+    if (process.env.HELD === provider.id) test("its commands are held here", () => assert.ok(contained));
+
     check("it shows whether the person is signed in, and with what", async (t) => {
       const { home } = setup(t);
       const env = { ...cleanEnv(home), CODEX_HOME: join(home, ".codex") };
@@ -202,7 +209,7 @@ for (const { provider, fake, executable, configure, looseHome } of cases) {
     const harmless: [name: string, action: Action][] = [
       ["commands", { run: "echo hi > marker.txt" }],
       ["edits", { write: "marker.txt", content: "hi" }],
-      ...(contained ? [["commands that are hard to follow", { run: "for name in marker; do (echo hi) > $name.txt; done" }] as [string, Action]] : []),
+      ...(!isWindows ? [["commands that are hard to follow", { run: "for name in marker; do (echo hi) > $name.txt; done" }] as [string, Action]] : []),
     ];
     for (const [name, action] of harmless) {
       check(`${name} inside its own copy run without asking`, async (t) => {
@@ -244,7 +251,7 @@ for (const { provider, fake, executable, configure, looseHome } of cases) {
       });
     }
 
-    if (contained) {
+    if (!isWindows) {
       check("it downloads packages without asking, and nothing else gets out", async (t) => {
         const { home, file, address, files } = pack(t);
         const internet = await fakeInternet(t, home, { [address]: readFileSync(file) });
@@ -423,7 +430,7 @@ describe("claude: its own tool for reading asks only for places that its command
     ["a document", (home) => join(home, "Documents", "plan.txt"), true],
     ["a way out of an open folder", (home) => join(home, "code", "repo", ".git", "..", "..", "..", "Documents", "plan.txt"), true],
     // Windows lets only some people make links.
-    ...(contained ? [["a link to a document", (home) => join(home, "code", "repo", ".git", "link.txt"), true] as [string, (home: string) => string, boolean]] : []),
+    ...(!isWindows ? [["a link to a document", (home) => join(home, "code", "repo", ".git", "link.txt"), true] as [string, (home: string) => string, boolean]] : []),
   ];
   for (const [what, file, isAsked] of places) {
     test(what, { timeout: 60_000 }, async (t) => {
@@ -450,7 +457,7 @@ describe("codex only", { concurrency: 4 }, () => {
     const events: AgentEvent[] = [];
     const env = { ...cleanEnv(home), CODEX_HOME: join(home, ".codex") };
     putFiles(home, { ".codex/config.toml": "" });
-    const packages = { folder: join(home, "packages"), certificates: join(home, "all.pem"), yarn: join(home, ".yarnrc.yml"), port: 1 };
+    const packages = { folder: join(home, "packages"), gate: { certificates: join(home, "all.pem"), yarn: join(home, ".yarnrc.yml"), port: 1 } };
     const run = codex.start({ prompt: "Hello", cwd: repo, readOnly: [], packages, approve: async () => no, onEvent: (event) => events.push(event), executable, env });
     return { run, events, repo };
   };

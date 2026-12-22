@@ -3,7 +3,7 @@ on: push
 permissions:
   contents: read
 jobs:
-  held:
+  boxed:
     runs-on: windows-11-arm
     timeout-minutes: 12
     steps:
@@ -11,23 +11,9 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - run: npm ci && npm install --global @anthropic-ai/claude-code@2.1.354
+      - run: npm ci
         shell: bash
       - shell: bash
         run: |
-          sed -i 's/^const contained = .*/const held = process.env.HELD === "yes";\nconst contained = process.platform !== "win32" || held;/; s/^const gate = .*/const gate = undefined;/' test/providers.test.ts
-          python - <<'P'
-          p='test/providers.test.ts'; s=open(p,encoding='utf8').read()
-          s=s.replace('...(contained ? [["commands that are hard','...(process.platform !== "win32" ? [["commands that are hard').replace('    if (contained) {\n      check("it downloads','    if (process.platform !== "win32") {\n      check("it downloads')
-          open(p,'w',encoding='utf8').write(s)
-          P
-          cat > probe/held.ts <<'P'
-          import { codex } from "../src/providers/codex.ts"; import { claude } from "../src/providers/claude.ts"; import { resolve, delimiter } from "node:path";
-          const env = { ...process.env, Path: `${resolve("node_modules/.bin")}${delimiter}${process.env.Path ?? process.env.PATH}`, PATH: undefined };
-          for (const round of [1, 2]) { const t = Date.now(); console.log("codex asks first:", await codex.asksFirst!(env), Date.now() - t, "ms"); }
-          console.log("claude asks first:", await claude.asksFirst!(env));
-          P
-          node probe/held.ts
-          HELD=yes timeout 400 node --test --test-reporter=tap --test-name-pattern "codex" test/providers.test.ts > tap.log 2>&1
-          grep -E "^ *(not )?ok |^# (pass|fail)" tap.log | cut -c1-160
-          grep -A45 -E "^ +not ok" tap.log | cut -c1-1200 | head -260
+          which go cargo python dotnet || true
+          timeout 480 node probe/boxed.ts
