@@ -1,11 +1,13 @@
 import { parseArgs, stripVTControlCharacters } from "node:util";
 import type { Autopilot } from "./autopilot.ts";
+import { aboutBuild, github, namesOf, outcomeOf, type BuildWatch } from "./builds.ts";
 import { isCutOff, type Agent, type ControlRoom, type Entry, type Pending } from "./core.ts";
 import { lastEntries } from "./log.ts";
 import { askWhatIsLeft } from "./plan.ts";
 import { nextSteps, type Lead, type Situation, type Step } from "./next.ts";
 import { removeRecord, type EarlierRoom } from "./records.ts";
-import { adviceOn, beginProject, branchOf, changedFiles, changesTo, changeSummary, keepChanges, mergeBranch, problemWith, removeWorkspace, standing, type Workspace } from "./workspace.ts";
+import { nameOf, push, pushCommand, PushProblem, targetOf, unsentOf } from "./remote.ts";
+import { adviceOn, beginProject, branchOf, changedFiles, changesTo, changeSummary, headOf, keepChanges, mergeBranch, problemWith, removeWorkspace, standing, type Workspace } from "./workspace.ts";
 
 export const help = `/next                      what you can do now. To do one of these, type its number
 /approve <number> [--yes]  allow one request, once
@@ -15,6 +17,9 @@ export const help = `/next                      what you can do now. To do one o
 /changes [name] [file]     what Teletraan or another agent changed, or its changes to one file
 /keep [name]               commit those changes to a branch of their own
 /merge [name]              keep them, and merge that branch into the one you are on
+/push [--yes]              push your branch, once you have seen what goes out
+/builds                    how your builds on GitHub are doing
+/fix                       have Teletraan find out why a build failed, and fix it
 /show [name]               one agent, what it asks, and what it did last
 /tell <name> <message>     send an agent another message
 /stop <name|all>           stop now, and keep the files
@@ -72,6 +77,16 @@ export function describeTool({ provider: { id, website, installer }, readiness: 
   return `${id.padEnd(8)}${about[state]}`;
 }
 
+/** Every build of the person's branch, or why there are none to see. */
+export function describeBuilds({ latest, missing }: Pick<BuildWatch, "latest" | "missing">): string {
+  if (missing === "not installed") return "Builds come from GitHub, through its own program. Get it from https://cli.github.com, and then type: /login github";
+  if (missing === "signed out") return "Builds come from GitHub, through its own program. To sign in to it, type: /login github";
+  if (!latest) return "GitHub runs nothing for the branch that you are on.";
+  const width = Math.max(...latest.list.map(({ name }) => name.length));
+  const rows = latest.list.map((build) => `  ${build.state.padEnd(9)}${clean(build.name).padEnd(width)}   ${clean(aboutBuild(build))}`.trimEnd());
+  return [clean(outcomeOf(latest)), `  ${latest.commit.slice(0, 7)} ${short(latest.title)}`, ...rows].join("\n");
+}
+
 /** What the person can do next, with a number for each. */
 export function describeSteps(steps: Step[]): string {
   if (steps.length === 0) return "";
@@ -118,8 +133,11 @@ export interface ConsoleOptions {
   tool?: string;
   logFile: string;
   autopilot: Autopilot;
+  builds: BuildWatch;
   /** What earlier runs left behind in this repo, newest first. */
   earlier: () => Promise<EarlierRoom[]>;
+  /** Lets a program use the person's terminal, if there is one. Returns whether it did what it should. */
+  runInTerminal?: (about: string, command: string[]) => Promise<boolean>;
 }
 
 export interface Console {
@@ -140,8 +158,10 @@ export interface Console {
 }
 
 /** Turns what a person types into actions on the core, and what happens there into text. Knows nothing about terminals. */
-export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilot, earlier }: ConsoleOptions): Console {
+export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilot, builds, earlier, runInTerminal }: ConsoleOptions): Console {
   let chosen = tool;
+  /** Whether the person merged something here. From then on, a push can be what comes next. */
+  let hasMerged = false;
   /** Agents whose changes the person has seen as they are now. */
   const seen = new Set<Agent>();
   const pendingFor = (agent: Agent) => room.pending.filter((pending) => pending.agent === agent);
@@ -204,12 +224,31 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
     const leads = agents.map(async (agent): Promise<Lead> => {
       const where = agent.workspace && (await standing(agent.workspace).catch(() => undefined));
       const isOpen = where === "only here" || where === "on its branch";
+      hasMerged ||= where === "merged";
       return { ...agent, standing: room.standing(agent), changes: !isOpen ? "none" : seen.has(agent) ? "looked at" : "new" };
     });
     const task = agents.length === 0 ? await lastTime().catch(() => undefined) : undefined;
+    // Not awaited, because GitHub can take a while. Without a sign-in, this only looks whether there is one now.
+    if (Date.now() - builds.lookedAt > (builds.missing ? 2000 : 60_000)) void builds.look();
     tools ??= (await room.tools()).map(({ provider: { id, name, installer }, readiness: { state } }) => ({ id, name, state, canInstall: installer !== undefined }));
     const isNew = agents.length === 0 && (await problemWith(repo)) !== undefined;
-    return nextSteps({ isNew, tools, leads: await Promise.all(leads), lastTime: task && short(task, 60), branch: await branchOf(repo).catch(() => undefined) });
+    const { broken, missing } = builds;
+    return nextSteps({
+      isNew, tools: missing === "signed out" ? [...tools, { ...github, state: missing, isExtra: true }] : tools, leads: await Promise.all(leads), lastTime: task && short(task, 60),
+      branch: await branchOf(repo).catch(() => undefined), pushesTo: await pushesTo().catch(() => undefined), broken: broken.length > 0 ? short(namesOf(broken), 60) : undefined,
+    });
+  };
+
+  /** Where the person's branch goes, if it holds merged work that is not there yet. */
+  const pushesTo = async (): Promise<string | undefined> => {
+    const target = hasMerged ? await targetOf(repo) : undefined;
+    return target && (await unsentOf(repo, target)).count > 0 ? nameOf(target) : undefined;
+  };
+
+  const say = async (text: string): Promise<string> => {
+    const isBusy = room.coordinator?.state === "working";
+    const { name } = room.direct(text, { provider: room.coordinator?.provider ?? (await pickTool()), repo });
+    return isBusy ? `${name} reads this when it finishes what it is doing.` : "";
   };
 
   const commands: Record<string, (words: string[]) => string | Promise<string>> = {
@@ -323,6 +362,47 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
       return `Merged ${workspace.branch} into your branch.`;
     },
 
+    async push([word]) {
+      const target = await targetOf(repo);
+      if (!target) return "Your branch has nowhere to go yet, because this project has no remote.";
+      const { count, titles, workflows } = await unsentOf(repo, target);
+      const there = `${target.name} on ${nameOf(target)}`;
+      if (count === 0) return `Your commits are all in ${there} already.`;
+      const commits = `${count === 1 ? "1 commit" : `${count} commits`}`;
+      if (word === "--yes") {
+        try {
+          await push(repo, target);
+        } catch (error) {
+          if (!runInTerminal || !(error instanceof PushProblem && error.needsTerminal)) throw error;
+          if (!(await runInTerminal(`Pushing to ${nameOf(target)}. Git asks you for what it needs.`, pushCommand(repo, target)))) return "Nothing was pushed.";
+        }
+        void builds.expect(await headOf(repo));
+        const done = `Pushed ${commits} to ${there}.`;
+        if (!room.coordinator) return done;
+        // This way, it is in the trail of the work that it belongs to.
+        room.notice(room.coordinator, done);
+        return "";
+      }
+      const more = count > titles.length ? [`... and ${count - titles.length} more`] : [];
+      return [
+        `This pushes ${commits} to ${there}${target.place ? `, in ${clean(target.place.project)}` : ""}:`,
+        quote([...titles, ...more].join("\n")),
+        ...(workflows.length > 0 ? [`They change what GitHub runs with the keys of your project: ${clean(list(workflows))}`] : []),
+        "To go ahead, type: /push --yes",
+      ].join("\n");
+    },
+
+    async builds() {
+      await builds.look();
+      return describeBuilds(builds);
+    },
+
+    async fix() {
+      await builds.look();
+      if (builds.latest?.state !== "failed") return describeBuilds(builds);
+      return (await say(clean(await builds.askToFix()))) || `Teletraan looks into it. ${clean(outcomeOf(builds.latest))}`;
+    },
+
     async resume() {
       if (room.agents.length > 0) return "You already started something new. To carry on with earlier work, open teletraan again and type /resume first.";
       const [last] = await earlier();
@@ -372,12 +452,7 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
       return orReason(() => commands[command]!(words));
     },
 
-    say: (text) =>
-      orReason(async () => {
-        const isBusy = room.coordinator?.state === "working";
-        const { name } = room.direct(text, { provider: room.coordinator?.provider ?? (await pickTool()), repo });
-        return isBusy ? `${name} reads this when it finishes what it is doing.` : "";
-      }),
+    say: (text) => orReason(() => say(text)),
 
     next,
     lastTime,

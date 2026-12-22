@@ -26,6 +26,12 @@ const known = [
   ".ghcup", ".cabal", ".stack", ".opam", ".elan", ".juliaup", ".julia",
 ];
 
+/** Where the system keeps its programs, libraries and settings. */
+export const systemFolders = (env: NodeJS.ProcessEnv): string[] => process.platform === "win32" ? [env.SystemRoot, env.ProgramFiles, env["ProgramFiles(x86)"], env.ProgramData].filter((path) => path !== undefined) : [
+  "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/etc", "/opt", "/nix", "/snap", "/var/lib",
+  "/System", "/Library", "/Applications", "/private/etc", "/private/var/db", "/private/var/select",
+];
+
 export const isInside = (folder: string, path: string): boolean => {
   const way = relative(folder, path);
   return way !== "" && !isAbsolute(way) && !/^\.\.($|[\\/])/.test(way);

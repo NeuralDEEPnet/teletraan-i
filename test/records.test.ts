@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { describe, test, type TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
 import { Autopilot } from "../src/autopilot.ts";
+import { BuildWatch } from "../src/builds.ts";
 import { createConsole, describeSteps, readLine } from "../src/console.ts";
 import { ControlRoom } from "../src/core.ts";
 import { isOpen, readRecords, saveRecord } from "../src/records.ts";
@@ -22,7 +23,7 @@ describe("work from an earlier run", { concurrency: 4, timeout: 60_000 }, () => 
       const room = new ControlRoom({ providers: [provider], record() {}, attended: true, worktrees, save: (saved) => saveRecord(id, saved) });
       rooms.push(room);
       const earlier = async () => readRecords(worktrees, await commonDirOf(repo)).filter((room) => room.id !== id);
-      const desk = createConsole(room, { repo, logFile: join(home, "log.jsonl"), autopilot: new Autopilot(room), earlier });
+      const desk = createConsole(room, { repo, logFile: join(home, "log.jsonl"), autopilot: new Autopilot(room), builds: new BuildWatch(repo), earlier });
       const type = (line: string) => {
         const typed = readLine(line);
         return "message" in typed ? desk.say(typed.message) : desk.run(typed.command);

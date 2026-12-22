@@ -7,13 +7,17 @@ export interface AutopilotOptions {
   pause?: number;
   /** How long a request waits for the person before the agent goes on without it, in minutes. */
   patience?: number;
+  /** Something that comes before the coordinator's own ideas, such as a build that failed. */
+  urgent?: () => { title: string; order: () => Promise<string> } | undefined;
+  /** Whether something is still under way that could need a hand, such as a build. */
+  isAwaiting?: () => boolean;
   /** Called when it plans something, and when it no longer does. */
   onChange?: () => void;
 }
 
 /**
- * Goes on for the person: with the coordinator's first idea when it is finished, and with another tool when a plan
- * is used up. It can say no to a request, and never yes.
+ * Goes on for the person: with a build that failed, or the coordinator's first idea when it is finished, and with
+ * another tool when a plan is used up. It can say no to a request, and never yes.
  */
 export class Autopilot {
   readonly #room: ControlRoom;
@@ -40,8 +44,8 @@ export class Autopilot {
     this.#failures = 0;
     const lead = this.#room.coordinator;
     if (lead?.state === "stopped") this.#step(lead, "Go on where you stopped.");
-    else if (lead?.state === "completed" && !lead.ideas?.length) this.#step(lead, "Look at what is done so far, and do what is most worth doing next.");
-    else this.#look();
+    else if (lead?.state === "completed" && !lead.ideas?.length && !this.#options.urgent?.() && !this.#options.isAwaiting?.()) this.#step(lead, "Look at what is done so far, and do what is most worth doing next.");
+    else this.look();
   }
 
   /** Leaves everything to the person again. Requests wait for them as before. */
@@ -66,7 +70,7 @@ export class Autopilot {
     // The person took over for now.
     if (entry.type === "told" && !entry.by && entry.agent === this.#room.coordinator?.id) this.#cancel();
     // The coordinator hears about its agents just after this, and then it goes on.
-    if (entry.type === "finished") setImmediate(() => this.#look());
+    if (entry.type === "finished") setImmediate(() => this.look());
   }
 
   #wait(number: number): void {
@@ -84,8 +88,8 @@ export class Autopilot {
     this.plan = undefined;
   }
 
-  /** Decides what comes next, once the coordinator and its agents are done. */
-  #look(): void {
+  /** Decides what comes next, once the coordinator and its agents are done. Call this too when a build ends. */
+  look(): void {
     const lead = this.#room.coordinator;
     if (!this.isOn || this.plan || !lead || this.#room.busyTeam.length > 0) return;
     if (lead.state === "stopped") return this.stop(lead.message);
@@ -94,8 +98,11 @@ export class Autopilot {
     this.#failures = 0;
     const [idea] = lead.ideas ?? [];
     if (this.left === 0) return this.stop("It took all of its steps.");
-    if (!idea) return this.stop("Teletraan has no next step of its own.");
-    this.#prepare(idea, Date.now() + (this.#options.pause ?? 10) * 1000, () => this.#step(lead, idea, idea));
+    const urgent = this.#options.urgent?.();
+    const at = Date.now() + (this.#options.pause ?? 10) * 1000;
+    if (urgent) return this.#prepare(urgent.title, at, () => void urgent.order().then((order) => this.#step(lead, order, urgent.title), ({ message }: Error) => this.stop(message)));
+    if (idea) return this.#prepare(idea, at, () => this.#step(lead, idea, idea));
+    if (!this.#options.isAwaiting?.()) this.stop("Teletraan has no next step of its own.");
   }
 
   #step(lead: Agent, order: string, task?: string): void {

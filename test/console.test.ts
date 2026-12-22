@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test, type TestContext } from "node:test";
 import { Autopilot } from "../src/autopilot.ts";
+import { BuildWatch } from "../src/builds.ts";
 import { createConsole, describeSteps, readLine } from "../src/console.ts";
 import { ControlRoom, type Entry } from "../src/core.ts";
 import { openLog } from "../src/log.ts";
@@ -27,7 +28,7 @@ describe("console", { concurrency: 4, timeout: 60_000 }, () => {
     const providers = [provider, ...more.map((changes) => ({ ...provider, ...changes }))];
     const room = new ControlRoom({ providers, record, attended: true, worktrees });
     const autopilot = new Autopilot(room, { pause: 0 });
-    const desk = createConsole(room, { repo, logFile, autopilot, earlier: async () => [] });
+    const desk = createConsole(room, { repo, logFile, autopilot, builds: new BuildWatch(repo), earlier: async () => [] });
     const type = (line: string) => {
       const typed = readLine(line);
       return "message" in typed ? desk.say(typed.message) : desk.run(typed.command);

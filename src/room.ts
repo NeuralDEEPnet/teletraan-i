@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Autopilot } from "./autopilot.ts";
+import { BuildWatch, namesOf, outcomeOf, type Builds } from "./builds.ts";
 import { createConsole, type Console } from "./console.ts";
 import { ControlRoom, type Entry, type RoomOptions } from "./core.ts";
 import { openLog } from "./log.ts";
@@ -27,18 +28,24 @@ export interface OpenOptions extends Pick<RoomOptions, "attended" | "maxAgents" 
   onEvent: (entry: Entry) => void;
   /** Called when autopilot plans something, and when it no longer does. */
   onPlan?: () => void;
+  /** Lets a program use the person's terminal, if there is one. Returns whether it did what it should. */
+  runInTerminal?: (about: string, command: string[]) => Promise<boolean>;
+  /** Called when the builds on GitHub look different, and when they are over. */
+  onBuilds?: () => void;
+  onBuildsEnd?: (builds: Builds) => void;
 }
 
 export interface OpenRoom {
   room: ControlRoom;
   console: Console;
   autopilot: Autopilot;
+  builds: BuildWatch;
   /** Lets another window carry on with what is in here. Stop the agents first. */
   close(): void;
 }
 
 /** Opens a control room on one repo, with everything it keeps on disk. The command line and the app both start here. */
-export function openRoom({ repo, tool, onEvent, onPlan, ...options }: OpenOptions): OpenRoom {
+export function openRoom({ repo, tool, onEvent, onPlan, onBuilds, onBuildsEnd, runInTerminal, ...options }: OpenOptions): OpenRoom {
   const id = randomUUID();
   const worktrees = join(folder, "worktrees");
   const write = openLog(logFile);
@@ -53,14 +60,31 @@ export function openRoom({ repo, tool, onEvent, onPlan, ...options }: OpenOption
       onEvent(entry);
     },
   });
-  const autopilot = new Autopilot(room, { onChange: onPlan });
+  const builds = new BuildWatch(repo, {
+    onChange: onBuilds,
+    onEnd(ended) {
+      if (room.coordinator) room.notice(room.coordinator, outcomeOf(ended));
+      onBuildsEnd?.(ended);
+      autopilot.look();
+    },
+  });
+  const autopilot = new Autopilot(room, {
+    onChange: onPlan,
+    urgent: () => (builds.broken.length > 0 ? { title: `Fix what failed: ${namesOf(builds.broken)}`, order: () => builds.askToFix() } : undefined),
+    isAwaiting: () => builds.isRunning,
+  });
   /** What earlier runs left behind here. Leaves out this one, and those that are still open in another window. */
   const earlier = async (): Promise<EarlierRoom[]> => {
     const rooms = readRecords(worktrees, await commonDirOf(repo));
     const inUse = await Promise.all(rooms.map((room) => room.id === id || isOpen(folder, room.id)));
     return rooms.filter((_, index) => !inUse[index]);
   };
-  return { room, autopilot, console: createConsole(room, { repo, tool, logFile, autopilot, earlier }), close: markOpen(folder, id) };
+  const unmark = markOpen(folder, id);
+  const close = () => {
+    builds.close();
+    unmark();
+  };
+  return { room, autopilot, builds, console: createConsole(room, { repo, tool, logFile, autopilot, builds, earlier, runInTerminal }), close };
 }
 
 /** Linux needs two packages, and Ubuntu a setting as well, before a program can make a sandbox. */
