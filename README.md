@@ -183,6 +183,7 @@ Agents download public packages by themselves. That works for npm, pnpm, Yarn, B
 
 - The walls around an agent are the sandboxes of Claude Code and Codex, and the containers of Windows 11. They stop mistakes and most attacks, but their makers don't promise that they stop everything.
 - On Windows, agents need Windows 11 from version 24H2 on, with all of its updates, to work on their own. On an older Windows, they ask before every command, and autopilot gets little done without you. In [WSL](https://learn.microsoft.com/windows/wsl/), they work as on Linux.
+- On Windows 11, installs with pnpm, and of projects that are made of several packages, make links between folders. Agents of Claude Code can do that by themselves if you turn on Developer Mode in the settings of Windows. If it is off, they ask you before such an install. With Bun, they always ask.
 - What an agent reads goes to its provider's model, as in the provider's own app.
 - A package can hold harmful code. In an agent's copy the sandbox holds it, but not once you install it yourself. When a job changes your packages, what GitHub runs, or a Git hook, `/changes` and the app tell you where to look before you merge.
 - Treat an agent's copy like a download: look at its changes before you run them or open the folder in an editor.

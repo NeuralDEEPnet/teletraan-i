@@ -91,10 +91,8 @@ function pnpmLocks(): string[] {
   return found?.isDirectory() && found.uid === user ? [folder] : [];
 }
 
-/** Has programs find the gate, and accept what comes from it. On Windows, Cargo would ask whether its certificate still counts. */
-const throughGate = (file: string, env: NodeJS.ProcessEnv) => ({
-  ...Object.fromEntries(trustNames.map((name) => [name, file])), ...plainlyForGo(env), NODE_USE_ENV_PROXY: "1", CARGO_HTTP_CHECK_REVOKE: "false",
-});
+/** Has programs accept what comes through the gate. Node only looks for a proxy if it is told to. */
+const trust = (file: string) => ({ NODE_USE_ENV_PROXY: "1", ...Object.fromEntries(trustNames.map((name) => [name, file])) });
 
 const ownEnv = (env = process.env) => agentEnv(env, /^(ANTHROPIC|CLAUDE)_/);
 
@@ -163,14 +161,14 @@ export const claude: Provider = {
       const isIn = (folders: string[]) => folders.map((folder) => realTarget(folder)).some((folder) => folder === place || isInside(folder, place));
       return isIn(opened) || (isIn([...systemFolders(env), "/tmp"]) && !isIn(closed));
     };
-    const stores = packages && storesIn(packages.folder, env);
-    const forCommands = { ...stores, ...(gate && throughGate(gate.certificates, { ...env, ...stores })) };
+    const forCommands = { ...env, ...(packages && storesIn(packages.folder, env)), ...(gate && trust(gate.certificates)) };
     // There are no packages where commands ask first, because they then run without a sandbox.
     const walls: Walls | undefined = isWindows && packages && gate ? {
       cwd: options.cwd,
       read: [...systemFolders(env), ...opened.filter((place) => place !== options.cwd && place !== packages.folder)],
       write: [options.cwd, packages.folder],
-      env: { ...commandEnv({ ...env, ...forCommands }), TEMP: packages.folder, TMP: packages.folder },
+      // Cargo would ask whether the certificate of the gate still counts.
+      env: { ...commandEnv(forCommands), ...plainlyForGo(forCommands), CARGO_HTTP_CHECK_REVOKE: "false", TEMP: packages.folder, TMP: packages.folder },
       notes: packages.notes,
       gate: gate.port,
     } : undefined;
@@ -199,7 +197,7 @@ export const claude: Provider = {
         abortController: abort,
         pathToClaudeCodeExecutable: options.executable ?? findExecutable("claude", pathOf(env)),
         // Without background work, the first result means that the agent and its subagents are finished.
-        env: { ...env, ...forCommands, ...(walls && { CLAUDE_CODE_USE_POWERSHELL_TOOL: "1" }), CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" },
+        env: { ...forCommands, ...(walls && { CLAUDE_CODE_USE_POWERSHELL_TOOL: "1" }), CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" },
         spawnClaudeCodeProcess: ({ command, args, cwd, env, signal }) => {
           const started = launch(command, args, cwd ?? options.cwd, env);
           signal.addEventListener("abort", () => killTree(started), { once: true });

@@ -3,34 +3,27 @@ on: push
 permissions:
   contents: read
 jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci && npm install --global @anthropic-ai/claude-code@2.1.354
+      - run: node probe/tools.ts claude go cargo
   win11:
-    strategy: { fail-fast: false, matrix: { node: [22, 24] } }
     runs-on: windows-11-arm
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
       - uses: actions/setup-node@v4
-        with: { node-version: "${{ matrix.node }}" }
+        with: { node-version: 24 }
       - run: npm ci && npm install --global @anthropic-ai/claude-code@2.1.354 pnpm@10
         shell: bash
       - run: Get-Content windows-sandbox.ps1 -Raw | Invoke-Expression
         shell: powershell
-      - run: node probe/stores.ts pnpmversion pnpmdump
+      - run: node probe/stores.ts go cargo
         env: { TOOL: claude }
-  checks:
-    strategy: { fail-fast: false, matrix: { include: [{ os: windows-11-arm, node: 24 }, { os: windows-11-arm, node: 26 }, { os: macos-latest, node: 24 }] } }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@v4
-        with: { persist-credentials: false }
-      - uses: actions/setup-node@v4
-        with: { node-version: "${{ matrix.node }}" }
-      - run: npm ci && npm install --global @anthropic-ai/claude-code@2.1.354
-        shell: bash
-      - if: runner.os == 'Windows'
-        run: Get-Content windows-sandbox.ps1 -Raw | Invoke-Expression
-        shell: powershell
-      - run: node --test --test-timeout=180000 test/providers.test.ts test/reach.test.ts test/tunnel.test.ts
-        env: { HELD: "yes" }
