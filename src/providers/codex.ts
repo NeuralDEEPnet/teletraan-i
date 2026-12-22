@@ -42,6 +42,9 @@ const packages = {
   },
 };
 
+// In a container of Windows 11, its gate only works together with allow_local_binding.
+const canDownload = process.platform !== "win32";
+
 const tooOld = "Codex did not accept Teletraan I's safety limits, so nothing was run. Update Codex, then try again.";
 
 /** Has Codex keep to the rules above. Without it, or in a version that doesn't know it, commands get the whole network. */
@@ -189,6 +192,7 @@ export const codex: Provider = {
   // Without this setting, it asks whether to start Codex right away.
   installer: { posix: "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh", windows: "$env:CODEX_NON_INTERACTIVE=1; irm https://chatgpt.com/codex/install.ps1 | iex" },
   signIn: ["login"],
+  canDownload,
 
   async check(from): Promise<Readiness> {
     const env = ownEnv(from);
@@ -318,7 +322,7 @@ export const codex: Provider = {
       if (!(await server.signedIn())) return finish("failed", "Codex is not signed in. To sign in, type: /login codex");
       // Without a folder, this leaves out the repo's own settings, which we don't load either.
       const { config } = await server.call("config/read", { includeLayers: false });
-      const hasGate = options.packages?.gate !== undefined && (await server.isOn(gateFeature).catch(() => undefined)) !== undefined;
+      const hasGate = canDownload && options.packages?.gate !== undefined && (await server.isOn(gateFeature).catch(() => undefined)) !== undefined;
       const started = await server.call(options.resume ? "thread/resume" : "thread/start", {
         threadId: options.resume,
         cwd: options.cwd,

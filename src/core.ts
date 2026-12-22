@@ -85,8 +85,8 @@ export const lookAt = (providers: Provider[]): Promise<Tool[]> =>
   }));
 
 let gate: Promise<Gate> | undefined;
-const packagesFor = async (workspace: Workspace): Promise<Packages> =>
-  placeForPackages(workspace, process.platform === "win32" ? undefined : await (gate ??= openGate()));
+const packagesFor = async (workspace: Workspace, canDownload: boolean): Promise<Packages> =>
+  placeForPackages(workspace, canDownload ? await (gate ??= openGate()) : undefined);
 
 type Finished = Extract<AgentEvent, { type: "finished" }>;
 
@@ -424,8 +424,9 @@ export class ControlRoom {
       this.#record(job, { type: "working", path, branch });
       const provider = this.#provider(agent.provider);
       const asksFirst = (agent.asksFirst = (await provider.asksFirst?.()) ?? false);
-      const role = agent.coordinates ? await this.#lead(job, asksFirst) : { instructions: forAgent(asksFirst) };
-      const packages = asksFirst ? undefined : await packagesFor(agent.workspace!);
+      const { canDownload = true } = provider;
+      const role = agent.coordinates ? await this.#lead(job, asksFirst, canDownload) : { instructions: forAgent(asksFirst, canDownload) };
+      const packages = asksFirst ? undefined : await packagesFor(agent.workspace!, canDownload);
       // Nothing may wait from here to the start, or a stop or a message in between would get lost.
       if (!job.stopping) {
         const isKnown = agent.sessionId || job.talk.length <= job.inbox.length + 1;
@@ -483,9 +484,9 @@ export class ControlRoom {
   }
 
   /** What makes an agent the coordinator. */
-  async #lead(job: Job, asksFirst: boolean): Promise<Pick<RunOptions, "instructions" | "tools">> {
+  async #lead(job: Job, asksFirst: boolean, canDownload: boolean): Promise<Pick<RunOptions, "instructions" | "tools">> {
     const ready = (await this.tools()).filter(({ readiness }) => readiness.state === "ready").map(({ provider }) => provider.id);
-    return { instructions: forCoordinator(asksFirst, ready), tools: teamTools(this.#team(job), this.#options.providers.map(({ id }) => id)) };
+    return { instructions: forCoordinator(asksFirst, canDownload, ready), tools: teamTools(this.#team(job), this.#options.providers.map(({ id }) => id)) };
   }
 
   #team(lead: Job): Team {

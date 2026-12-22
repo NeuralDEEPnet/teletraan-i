@@ -1,12 +1,15 @@
 import type { ChildProcess } from "node:child_process";
 import { lstatSync, mkdirSync } from "node:fs";
 import { resolve } from "node:path";
-import { createSdkMcpServer, query, resolveSettings, tool, USAGE_LIMIT_ERROR_PREFIXES } from "@anthropic-ai/claude-agent-sdk";
+import { createSdkMcpServer, query, resolveSettings, tool, USAGE_LIMIT_ERROR_PREFIXES, type HookCallback, type PreToolUseHookInput } from "@anthropic-ai/claude-agent-sdk";
+import { contain, hasContainers, type Walls } from "../container.ts";
 import { trustNames } from "../gate.ts";
 import { endTree, killTree, launch, outputOf } from "../process.ts";
-import { homeOf, isInside, pathOf, realTarget, secretNames, storesIn, systemFolders, toolFolders, agentEnv } from "../reach.ts";
+import { commandEnv, homeOf, isInside, pathOf, realTarget, secretNames, storesIn, systemFolders, toolFolders, agentEnv } from "../reach.ts";
 import { ask, type AgentRun, type HostTool, type Limit, type Outcome, type Provider, type Readiness, type RunOptions, type UsedUp } from "../types.ts";
 import { commandFor, findExecutable } from "../which.ts";
+
+const isWindows = process.platform === "win32";
 
 // Only these, so that an update to Claude Code can't quietly add a tool that reaches outside.
 const tools = [
@@ -27,8 +30,22 @@ function describe({ command, file_path, description, dangerouslyDisableSandbox, 
 
 /** Options of a command that say nothing about its limits. Any other one, now or in a later version, could open the sandbox. */
 const plainOptions = ["command", "description", "timeout", "run_in_background"];
-const staysInSandbox = (name: string, input: Record<string, unknown>) =>
-  name === "Bash" && process.platform !== "win32" && Object.entries(input).every(([option, value]) => plainOptions.includes(option) || value === false);
+const staysInSandbox = (input: Record<string, unknown>) => Object.entries(input).every(([option, value]) => plainOptions.includes(option) || value === false);
+
+/**
+ * Has each command run in a container of Windows 11, where Claude Code has no sandbox of its own. That also holds the ones
+ * of subagents, and those that Claude Code finds harmless and wouldn't ask about.
+ */
+const putIntoContainer = (walls: Walls): HookCallback => async (call) => {
+  const input = (call as PreToolUseHookInput).tool_input as Record<string, unknown>;
+  const decide = (permissionDecision: "allow" | "ask" | "deny", more?: object) => ({ hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision, ...more } });
+  if (!staysInSandbox(input)) return decide("ask");
+  try {
+    return decide("allow", { updatedInput: { ...input, command: await contain(String(input.command), walls) } });
+  } catch (error) {
+    return decide("deny", { permissionDecisionReason: `The sandbox for this command could not be made: ${(error as Error).message}` });
+  }
+};
 
 /** The place that one of its reading tools looks at. Undefined for other tools, and where the pattern could lead somewhere else. */
 function looksAt(name: string, { file_path, path, pattern }: Record<string, unknown>, cwd: string): string | undefined {
@@ -52,8 +69,12 @@ const hostServer = (tools: HostTool[]) =>
       tool(name, description, input, async (given) => ({ content: [{ type: "text", text: await run(given) }] }))),
   });
 
-// Its sandbox on Linux puts empty files in the way of ones that could run programs later.
-const aboutSandbox = "- Git can list files that you didn't make, such as .bashrc and .vscode. They belong to your sandbox and are not really there, so ignore them.";
+const aboutSandbox: { [system in NodeJS.Platform]?: string } = {
+  // The sandbox puts empty files in the way of ones that could run programs later.
+  linux: "- Git can list files that you didn't make, such as .bashrc and .vscode. They belong to your sandbox and are not really there, so ignore them.",
+  // Claude Code only tells the model about its own sandbox.
+  win32: "- Each command starts in this folder, in a sandbox. To run one outside it, set dangerouslyDisableSandbox to true. The person is then asked, and sees your description.",
+};
 
 /** pnpm 12 insists on a lock in this folder. It has to be there before the sandbox starts, and to be no link to another place. */
 function pnpmLocks(): string[] {
@@ -93,8 +114,9 @@ export const claude: Provider = {
     }
   },
 
-  // Its sandbox needs macOS or Linux.
-  asksFirst: async () => process.platform === "win32",
+  // It has no sandbox of its own on Windows.
+  asksFirst: async () => isWindows && !(await hasContainers()),
+  canDownload: !isWindows,
 
   async limits(from): Promise<Limit[]> {
     const env = ownEnv(from);
@@ -138,6 +160,15 @@ export const claude: Provider = {
       const isIn = (folders: string[]) => folders.map((folder) => realTarget(folder)).some((folder) => folder === place || isInside(folder, place));
       return isIn(opened) || (isIn([...systemFolders(env), "/tmp"]) && !isIn(closed));
     };
+    const forCommands = { ...(packages && storesIn(packages.folder, env)), ...(gate && trust(gate.certificates)) };
+    // There are no packages where commands ask first, because they then run without a sandbox.
+    const walls: Walls | undefined = isWindows && packages ? {
+      cwd: options.cwd,
+      read: [...systemFolders(env), ...opened.filter((place) => place !== options.cwd && place !== packages.folder)],
+      write: [options.cwd, packages.folder],
+      env: { ...commandEnv({ ...env, ...forCommands }), TEMP: packages.folder, TMP: packages.folder },
+      notes: packages.notes,
+    } : undefined;
     const abort = new AbortController();
     let child: ChildProcess | undefined;
     let stopping = false;
@@ -163,7 +194,7 @@ export const claude: Provider = {
         abortController: abort,
         pathToClaudeCodeExecutable: options.executable ?? findExecutable("claude", pathOf(env)),
         // Without background work, the first result means that the agent and its subagents are finished.
-        env: { ...env, ...(packages && storesIn(packages.folder, env)), ...(gate && trust(gate.certificates)), CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" },
+        env: { ...env, ...forCommands, ...(walls && { CLAUDE_CODE_USE_POWERSHELL_TOOL: "1" }), CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" },
         spawnClaudeCodeProcess: ({ command, args, cwd, env, signal }) => {
           const started = launch(command, args, cwd ?? options.cwd, env);
           signal.addEventListener("abort", () => killTree(started), { once: true });
@@ -171,8 +202,10 @@ export const claude: Provider = {
           started.stderr.resume();
           return (child = started);
         },
-        systemPrompt: { type: "preset", preset: "claude_code", append: [options.instructions, ...(process.platform === "linux" ? [aboutSandbox] : [])].filter(Boolean).join("\n") },
-        tools,
+        systemPrompt: { type: "preset", preset: "claude_code", append: [options.instructions, packages && aboutSandbox[process.platform]].filter(Boolean).join("\n") },
+        // Git Bash can't start in a container.
+        tools: walls ? tools.filter((name) => name !== "Bash") : tools,
+        hooks: walls && { PreToolUse: [{ matcher: "PowerShell", hooks: [putIntoContainer(walls)] }] },
         mcpServers: options.tools && { teletraan: hostServer(options.tools) },
         // No settings files and no other MCP servers. A repo's own could run programs, and the user's could open the sandbox.
         settingSources: [],
@@ -182,8 +215,8 @@ export const claude: Provider = {
           disableClaudeAiConnectors: true,
           sandbox: {
             enabled: true,
-            // Better no work than work without limits. Windows has no sandbox for Claude Code, so it asks before each command there.
-            failIfUnavailable: process.platform !== "win32",
+            // Better no work than work without limits. On Windows, a command goes into a container, or it asks first.
+            failIfUnavailable: !isWindows,
             autoAllowBashIfSandboxed: true,
             filesystem: {
               denyRead: closed,
@@ -200,7 +233,7 @@ export const claude: Provider = {
         canUseTool: async (name, toolInput, { signal, blockedPath }) => {
           if (name.startsWith(hostPrefix)) return { behavior: "allow", updatedInput: toolInput };
           // Claude Code also asks when it can't follow a command, such as a loop. The sandbox holds that one just as well.
-          if (staysInSandbox(name, toolInput) && (await isWithoutPolicy())) return { behavior: "allow", updatedInput: toolInput };
+          if (name === "Bash" && !isWindows && staysInSandbox(toolInput) && (await isWithoutPolicy())) return { behavior: "allow", updatedInput: toolInput };
           const place = looksAt(name, toolInput, options.cwd);
           if (place && isOpen(place)) return { behavior: "allow", updatedInput: toolInput };
           const detail = describe(toolInput);

@@ -79,12 +79,12 @@ const forHelper = "You are the helper.";
 let lastId = 0;
 
 /** What Claude Code's model would send to take an action. */
-function claudeTool(action: Doing): [name: string, input: object] {
+function claudeTool(action: Doing, shell: string): [name: string, input: object] {
   if ("helper" in action) return ["Agent", { description: "Get help", prompt: forHelper, subagent_type: "general-purpose" }];
   if ("use" in action) return [`mcp__teletraan__${action.use}`, action.with];
   if ("write" in action) return ["Write", { file_path: action.write, content: action.content }];
   if ("read" in action) return ["Read", { file_path: action.read }];
-  return ["Bash", { command: action.run, description: action.leave ?? "Test command", ...(action.leave ? { dangerouslyDisableSandbox: true } : {}) }];
+  return [shell, { command: action.run, description: action.leave ?? "Test command", ...(action.leave ? { dangerouslyDisableSandbox: true } : {}) }];
 }
 
 export const fakeAnthropic = (script: Script) =>
@@ -108,8 +108,10 @@ export const fakeAnthropic = (script: Script) =>
     });
     if (action === "hang") return;
     const mine = "helper" in action && JSON.stringify(body.messages[0]).includes(forHelper) ? action.helper : action;
-    const [name, input] = claudeTool(mine as Doing);
-    const canAct = body.tools?.some((tool: any) => tool.name === name);
+    const has = (name: string) => body.tools?.some((tool: any) => tool.name === name);
+    // It has no Bash in a container of Windows.
+    const [name, input] = claudeTool(mine as Doing, has("Bash") ? "Bash" : "PowerShell");
+    const canAct = has(name);
     const block = isAnswer || !canAct ? { type: "text", text: "" } : { type: "tool_use", id: `toolu_${++lastId}`, name, input: {} };
     const delta =
       block.type === "text"

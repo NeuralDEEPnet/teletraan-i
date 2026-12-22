@@ -471,7 +471,7 @@ describe("codex only", { concurrency: 4 }, () => {
     const events: AgentEvent[] = [];
     const env = { ...cleanEnv(home), CODEX_HOME: join(home, ".codex") };
     putFiles(home, { ".codex/config.toml": "" });
-    const packages = { folder: join(home, "packages"), gate: { certificates: join(home, "all.pem"), yarn: join(home, ".yarnrc.yml"), port: 1 } };
+    const packages = { folder: join(home, "packages"), notes: join(home, "notes"), gate: { certificates: join(home, "all.pem"), yarn: join(home, ".yarnrc.yml"), port: 1 } };
     const run = codex.start({ prompt: "Hello", cwd: repo, readOnly: [], packages, approve: async () => no, onEvent: (event) => events.push(event), executable, env });
     return { run, events, repo };
   };
