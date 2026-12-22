@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { homedir } from "node:os";
+import { github } from "../builds.ts";
 import { clean } from "../console.ts";
 import { askWhatIsLeft } from "../plan.ts";
 import { canMakeSandbox, providers, sandboxStep } from "../room.ts";
@@ -24,7 +25,7 @@ export function openToolbox(onChange: () => void): Toolbox {
   let tools: ToolView[] = providers.map(({ id, name, commands, helperOnly }) => ({ id, name, commands, helperOnly, state: "looking" }));
   let missingStep: string | undefined;
   let measuredAt = 0;
-  const signIns = new Map<string, { child: ChildProcess; link?: string }>();
+  const signIns = new Map<string, { child: ChildProcess; link?: string; code?: string }>();
   /** The last thing that each installer said. */
   const installs = new Map<string, string>();
 
@@ -57,16 +58,19 @@ export function openToolbox(onChange: () => void): Toolbox {
   /** Starts the provider's own program, which opens the person's browser. The sign-in stays between those two. */
   function signIn(id: string): void {
     const provider = providers.find((provider) => provider.id === id);
-    if (!provider || signIns.has(id)) return;
-    const [program, ...args] = commandFor(provider.program ?? id);
-    const child = spawn(program, [...args, ...provider.signIn], { cwd: homedir(), stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
-    const entry: { child: ChildProcess; link?: string } = { child };
+    const own = id === github.id ? github : provider && { program: provider.program ?? id, signIn: provider.signIn };
+    if (!own || signIns.has(id)) return;
+    const [program, ...args] = commandFor(own.program);
+    const child = spawn(program, [...args, ...own.signIn], { cwd: homedir(), stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+    const entry: { child: ChildProcess; link?: string; code?: string } = { child };
     signIns.set(id, entry);
     let said = "";
     const listen = (chunk: Buffer) => {
       said += chunk;
       // The last one, because some programs show their terms first.
       entry.link = said.match(/https:\/\/\S+/g)?.at(-1);
+      // GitHub's program doesn't open the page itself. It gives a code to type there.
+      entry.code = said.match(/one-time code: ([\w-]+)/)?.[1];
       onChange();
     };
     child.stdout.on("data", listen);
@@ -109,7 +113,7 @@ export function openToolbox(onChange: () => void): Toolbox {
   }
 
   return {
-    view: () => ({ tools: tools.map((tool) => ({ ...tool, signingIn: signIns.has(tool.id), installing: installs.get(tool.id) })), missingStep }),
+    view: () => ({ tools: tools.map((tool) => ({ ...tool, signingIn: signIns.has(tool.id), installing: installs.get(tool.id) })), missingStep, gitHubSignIn: signIns.has(github.id) ? { code: signIns.get(github.id)!.code } : undefined }),
     calls: {
       signIn,
       install,

@@ -1,8 +1,10 @@
 import { basename } from "node:path";
+import { aboutBuild, outcomeOf } from "../builds.ts";
 import { clean, describe, matching, readLine } from "../console.ts";
 import { isBusy, type Agent, type Entry } from "../core.ts";
 import { lastEntries } from "../log.ts";
 import type { Situation } from "../next.ts";
+import { nameOf, targetOf, unsentOf } from "../remote.ts";
 import { logFile, openRoom } from "../room.ts";
 import { adviceOn, changeCounts, changesTo, standing } from "../workspace.ts";
 import type { AgentView, DeskCalls, DeskView } from "./view.ts";
@@ -16,6 +18,10 @@ export interface Desk {
   busy(): number;
   /** Looks again what the person can do next. */
   refresh(): Promise<void>;
+  /** Looks at everything that can be different after the person was elsewhere. They could have pushed something, or merged it. */
+  lookAgain(): void;
+  /** The page on GitHub that shows the builds. */
+  buildsPage(): string | undefined;
   /** Stops every agent, and lets go of the project. */
   close(): Promise<void>;
 }
@@ -36,10 +42,12 @@ const cleaned = <T>(value: T): T => JSON.parse(JSON.stringify(value), (_, part) 
 
 /** Runs one project for one window. Knows nothing about windows. */
 export function openDesk(repo: string, tools: () => Situation["tools"], { onEntry, onCall, onChange }: Listener): Desk {
-  const { room, console, autopilot, close } = openRoom({
+  const { room, console, autopilot, builds, close } = openRoom({
     repo,
     attended: true,
     onPlan: () => onChange(),
+    onBuilds: () => void refresh(),
+    onBuildsEnd: (ended) => onCall(ended.state === "failed" ? "The build failed" : "The build is over", clean(outcomeOf(ended))),
     onEvent(entry) {
       const shown = cleaned(entry);
       trail.push(shown);
@@ -67,6 +75,11 @@ export function openDesk(repo: string, tools: () => Situation["tools"], { onEntr
     const { id, name, provider, task, coordinates, onTeam, message, workspace } = cleaned(agent);
     const about = changes.get(id) ?? { changes: "none", files: 0 };
     return { id, name, provider, task, coordinates, onTeam, message, standing: room.standing(agent), branch: workspace?.branch, ...about };
+  };
+
+  const viewOfBuilds = (): DeskView["builds"] => {
+    const { latest, broken } = builds;
+    return latest && cleaned({ ...latest, isBeingFixed: latest.state === "failed" && broken.length === 0, list: latest.list.map((build) => ({ ...build, about: aboutBuild(build) })) });
   };
 
   const copyOf = (id: string) => {
@@ -120,6 +133,8 @@ export function openDesk(repo: string, tools: () => Situation["tools"], { onEntr
       next,
       autopilot: autopilot.isOn ? cleaned({ left: autopilot.left, plan: autopilot.plan }) : undefined,
       tool: console.tool,
+      buildsMissing: builds.hasWorkflows ? builds.missing : undefined,
+      builds: viewOfBuilds(),
     }),
     calls: {
       say,
@@ -141,12 +156,23 @@ export function openDesk(repo: string, tools: () => Situation["tools"], { onEntr
         const found = (await changeCounts(workspace)).find((change) => clean(change.file) === file);
         return found ? clean(await changesTo(workspace, found.file)) : "";
       },
+      reason: async (job) => clean(await builds.reason(job)),
+      async unsent() {
+        const target = await targetOf(repo);
+        const unsent = target && (await unsentOf(repo, target));
+        return unsent && unsent.count > 0 ? cleaned({ ...unsent, website: nameOf(target), branch: target.name, project: target.place?.project }) : undefined;
+      },
       searchLog: async (words) =>
         (await lastEntries(logFile, matching(words.split(/\s+/).filter(Boolean)), 300)).map((entry) => ({ at: entry.at, text: describe(entry) })),
     },
+    buildsPage: () => builds.page,
     trail,
     busy: () => room.agents.filter(isBusy).length,
     refresh,
+    lookAgain() {
+      if (Date.now() - builds.lookedAt > 3000) void builds.look();
+      void refresh();
+    },
     async close() {
       autopilot.stop();
       await room.close();

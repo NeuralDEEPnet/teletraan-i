@@ -175,7 +175,7 @@ describe("gemini, through the real Antigravity", { concurrency: 4, skip }, () =>
   });
 
   check("reading outside the copy asks", async (t) => {
-    const { run, asked, story, model } = await begin(t, ({ home }) => ({ use: "read_file", with: { Path: join(home, "secret.txt") } }), { homeFiles: () => ({ "secret.txt": "THE-SECRET" }) });
+    const { run, asked, story, model } = await begin(t, ({ home }) => ({ read: join(home, "secret.txt") }), { homeFiles: () => ({ "secret.txt": "THE-SECRET" }) });
     await run.done;
     assert.equal(asked.length, 1, story());
     assert.ok(!model.requests.some((request) => request.includes("THE-SECRET")));

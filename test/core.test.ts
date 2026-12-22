@@ -141,6 +141,18 @@ describe("control room", { concurrency: 4, timeout: 60_000 }, () => {
     assert.match(held!.instructions!, /can download from the public package registries without approval/);
   });
 
+  test("a message that comes before the agent begins is part of its first order", async (t) => {
+    const { room, launch, runs } = open(t);
+    const agent = launch("one");
+    room.tell(agent, "and two");
+    await until(() => runs.length === 1);
+    assert.equal(runs[0]!.options.prompt, "one\n\nand two");
+    runs[0]!.finish();
+    await until(() => agent.state === "completed", "the end");
+    await sleep(100);
+    assert.equal(runs.length, 1, "there is nothing left to say");
+  });
+
   test("it points out a file that two agents both changed", async (t) => {
     const { room, runs, launch } = open(t);
     launch("one");

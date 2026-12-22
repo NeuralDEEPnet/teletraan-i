@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import type { Gate } from "./gate.ts";
 import { homeOf, isInside } from "./reach.ts";
 import type { Packages } from "./types.ts";
+import { gitProgram } from "./which.ts";
 
 export interface Workspace {
   path: string;
@@ -33,9 +34,9 @@ export async function placeForPackages(workspace: Workspace, { port, authorities
   return { folder, certificates, yarn, port };
 }
 
-async function git(args: string[], env?: NodeJS.ProcessEnv): Promise<string> {
+export async function git(args: string[], env?: NodeJS.ProcessEnv): Promise<string> {
   try {
-    const { stdout } = await promisify(execFile)("git", args, { maxBuffer: 256 * 1024 * 1024, env: { ...process.env, ...env } });
+    const { stdout } = await promisify(execFile)(gitProgram(), args, { maxBuffer: 256 * 1024 * 1024, env: { ...process.env, ...env }, windowsHide: true });
     return stdout;
   } catch (error) {
     throw new Error((error as { stderr?: string }).stderr?.trim() || String(error));
@@ -85,13 +86,22 @@ export const changedFiles = async (workspace: Workspace) => (await diff(workspac
 export const changeSummary = (workspace: Workspace) => diff(workspace, "--stat");
 export const changesTo = (workspace: Workspace, file: string) => diff(workspace, "--", `:(top,literal)${file}`);
 
-const packageLists = /(^|\/)(package(-lock)?\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|pyproject\.toml|requirements[^/]*\.txt|(uv|poetry)\.lock|Cargo\.(toml|lock)|go\.mod|Gemfile(\.lock)?)$/;
+/** Files that bring something to life which no sandbox holds, and what to know about them. */
+const lively: [files: RegExp, why: string][] = [
+  [/(^|\/)(package(-lock)?\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|pyproject\.toml|requirements[^/]*\.txt|(uv|poetry)\.lock|Cargo\.(toml|lock)|go\.mod|Gemfile(\.lock)?)$/,
+    "That is where new packages come in, and they run with your own rights once you install them."],
+  [/^\.github\/(workflows|actions)\/|^\.gitlab-ci\.yml$|^\.circleci\/|^(azure|bitbucket)-pipelines\.yml$|^Jenkinsfile$/, "Once you push, that runs with the keys of your project."],
+  [/^\.(husky|githooks)\/|^\.?lefthook\.ya?ml$|^\.pre-commit-config\.yaml$/, "Git runs that with your own rights, such as when you commit."],
+];
 
-/** What to look at before a merge. A package is held by the sandbox in an agent's copy, but not once the person installs it. */
+/** What to look at before a merge. */
 export function adviceOn(files: string[]): string | undefined {
-  const lists = files.filter((file) => packageLists.test(file));
-  const shown = lists.length > 3 ? [...lists.slice(0, 2), `${lists.length - 2} more like that`] : lists;
-  return lists.length > 0 ? `Look at ${new Intl.ListFormat("en").format(shown)} before you merge. That is where new packages come in, and they run with your own rights once you install them.` : undefined;
+  const advice = lively.flatMap(([sign, why]) => {
+    const found = files.filter((file) => sign.test(file));
+    const shown = found.length > 3 ? [...found.slice(0, 2), `${found.length - 2} more like that`] : found;
+    return found.length > 0 ? `Look at ${new Intl.ListFormat("en").format(shown)} before you merge. ${why}` : [];
+  });
+  return advice.join("\n") || undefined;
 }
 
 /** How many lines changed in each file. Git doesn't count them in a file that isn't text. */
@@ -150,16 +160,19 @@ export const commonDirOf = async (repo: string) => resolve((await git(["-C", rep
 /** The branch that the person is on, if any. */
 export const branchOf = async (repo: string) => (await git(["-C", repo, "branch", "--show-current"])).trim() || undefined;
 
+/** The person's last commit. */
+export const headOf = async (repo: string) => (await git(["-C", repo, "rev-parse", "HEAD"])).trim();
+
 /** How many files in the person's own checkout have changes that no copy gets, because they are not committed. */
 export const countUncommitted = async (repo: string) => (await git(["-C", repo, "status", "--porcelain"])).split("\n").filter(Boolean).length;
 
 const isClean = async (workspace: Workspace) => (await safeGit(workspace, ["status", "--porcelain", "--ignore-submodules=dirty"])) === "";
-const headOf = async (workspace: Workspace) => (await safeGit(workspace, ["rev-parse", "HEAD"])).trim();
+const lastCommit = async (workspace: Workspace) => (await safeGit(workspace, ["rev-parse", "HEAD"])).trim();
 
 /** Moves a copy on to the person's last commit, if everything in it is part of that already. Returns whether that brought something new. */
 export async function catchUp(workspace: Workspace, repo: string): Promise<boolean> {
-  const last = (await git(["-C", repo, "rev-parse", "HEAD"])).trim();
-  const head = await headOf(workspace);
+  const last = await headOf(repo);
+  const head = await lastCommit(workspace);
   if (!(await isClean(workspace)) || (await safeGit(workspace, ["merge-base", head, last])).trim() !== head) return false;
   if (head !== last) await safeGit(workspace, ["merge", "--ff-only", "--quiet", last]);
   // From here on, its changes are what comes after this.
@@ -170,7 +183,7 @@ export async function catchUp(workspace: Workspace, repo: string): Promise<boole
 /** Where the work in a copy also is, and so what would be lost without the copy. */
 export async function standing(workspace: Workspace): Promise<"only here" | "on its branch" | "merged" | "no changes"> {
   if (!(await isClean(workspace))) return "only here";
-  const head = await headOf(workspace);
+  const head = await lastCommit(workspace);
   if (head === workspace.base) return "no changes";
   const branches = await safeGit(workspace, ["for-each-ref", "--format=%(refname:short)", "--contains", head, "refs/heads", "refs/remotes"]);
   return branches.split(/\r?\n/).some((name) => name !== "" && name !== workspace.branch) ? "merged" : "on its branch";

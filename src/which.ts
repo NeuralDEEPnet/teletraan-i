@@ -17,6 +17,9 @@ export function findExecutable(name: string, path = process.env.PATH ?? ""): str
   throw new Error(`${name} is not installed or not on PATH`);
 }
 
+/** Git, as a program to start. Windows would look for it in the folder that we are in first, and a project can hold a program of that name. */
+export const gitProgram = (): string => (process.platform === "win32" ? findExecutable("git") : "git");
+
 /** The program and first arguments that start an installed tool. */
 export function commandFor(name: string, path?: string): [program: string, ...args: string[]] {
   const file = isAbsolute(name) ? name : findExecutable(name, path);
@@ -28,7 +31,8 @@ export function commandFor(name: string, path?: string): [program: string, ...ar
 /** How to run an installer that is one line for the shell of each system. */
 export function installWith({ posix, windows }: { posix: string; windows: string }): { line: string; command: [program: string, ...args: string[]] } {
   if (process.platform !== "win32") return { line: posix, command: ["sh", "-c", posix] };
-  return { line: windows, command: ["powershell", "-NoProfile", "-ExecutionPolicy", "ByPass", "-Command", windows] };
+  const powershell = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  return { line: windows, command: [powershell, "-NoProfile", "-ExecutionPolicy", "ByPass", "-Command", windows] };
 }
 
 /** Also looks where the makers' own installers put their tools. What was open before such an installer ran doesn't know these places. */

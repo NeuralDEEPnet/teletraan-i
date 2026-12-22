@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { delimiter, join, resolve } from "node:path";
 import { describe, test, type TestContext } from "node:test";
 import { _electron, type ElectronApplication, type Page } from "playwright-core";
+import { FakeGitHub, putOnGitHub } from "./fake-github.ts";
 import { fakeAnthropic, fakeOpenAI, type Script } from "./fake-models.ts";
 import { cleanEnv, git, putFiles, setup, until } from "./setup.ts";
 
@@ -25,7 +26,7 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
     });
     const screen = Object.fromEntries(["DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR"].map((name) => [name, process.env[name]]));
     const env = {
-      ...cleanEnv(home), ...(isLinux ? screen : {}), PATH: [resolve("node_modules/.bin"), process.env.PATH].join(delimiter), CODEX_HOME: join(home, ".codex"),
+      ...cleanEnv(home), ...(isLinux ? screen : {}), PATH: [join(home, "github"), resolve("node_modules/.bin"), process.env.PATH].join(delimiter), CODEX_HOME: join(home, ".codex"),
       ANTHROPIC_BASE_URL: anthropic.url, ANTHROPIC_API_KEY: "test-only", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
     };
     const start = async (...args: string[]) => {
@@ -120,6 +121,57 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
     await pressFirst();
     await page.getByText("Merged into your branch.").waitFor();
     assert.match(text(), /new/);
+  });
+
+  test("a failed build shows why, and its repair can be pushed after a look at what goes out", async (t) => {
+    const { start, home, repo } = await open(t, { run: "echo new> page.txt", leave: "To mend it" });
+    putFiles(repo, { ".github/workflows/ci.yml": "on: push\n" });
+    const github = new FakeGitHub(home, { isSignedIn: false });
+    const bare = putOnGitHub(home, repo);
+    const [windows, linux] = [{ name: "test (windows-latest)", on: "windows-latest" }, { name: "test (ubuntu-latest)" }];
+    github.show("main", git(repo, "rev-parse", "HEAD"), [{ jobs: [{ ...windows, ends: "failure", log: "fine\nnot ok 1 - <b>it</b> adds" }, { ...linux, ends: "success" }] }]);
+    const { app, page } = await start(repo);
+    const [lead, board] = [page.locator(".lead"), page.locator(".board")];
+
+    // The person signs in on GitHub's own page.
+    await app.evaluate(({ shell }) => void (shell.openExternal = async (page) => void Object.assign(globalThis, { page })));
+    await board.getByRole("button", { name: "Sign in to GitHub" }).click();
+    await board.getByText("ABCD-1234").waitFor();
+    await board.getByRole("button", { name: "Copy it, and open GitHub" }).click();
+    await until(async () => (await app.evaluate(() => (globalThis as { page?: string }).page)) === "https://github.com/login/device", "GitHub's page");
+    github.signIn();
+
+    await page.locator(".board.failed").waitFor();
+    assert.deepEqual(await page.locator(".lamps small").allInnerTexts(), ["", "Windows", "Linux"]);
+    assert.deepEqual(await page.locator(".lamps .lamp").evaluateAll((lamps) => lamps.map(({ className }) => className)), ["lamp failed", "lamp passed"]);
+    await page.keyboard.press("b");
+    await page.locator(".build-list pre", { hasText: "not ok 1 - <b>it</b> adds" }).waitFor();
+    await page.getByRole("button", { name: "Fix it" }).click();
+    await page.getByRole("button", { name: "Approve once" }).click();
+    await lead.getByRole("button", { name: "See what changed" }).waitFor();
+    await page.getByRole("tab", { name: "Changes" }).click();
+    await page.getByRole("button", { name: "Merge into my branch" }).click();
+
+    // A second press that comes too fast must not push.
+    await page.evaluate(() => {
+      const watcher = new MutationObserver(() => {
+        const button = document.querySelector<HTMLElement>("dialog .go");
+        if (button) (watcher.disconnect(), button.click());
+      });
+      watcher.observe(document.body, { childList: true, subtree: true });
+    });
+    const there = () => git(repo, "--git-dir", bare, "rev-parse", "main");
+    const before = there();
+    await lead.getByRole("button", { name: "Push main to GitHub" }).click();
+    await page.locator("dialog li", { hasText: "Fix what failed on GitHub: test (windows-latest)" }).waitFor();
+    await page.waitForTimeout(1000);
+    assert.equal(there(), before);
+    await page.locator("dialog").getByRole("button", { name: "Push" }).click();
+    await board.getByText("GitHub is about to start them.").waitFor();
+    const head = git(repo, "rev-parse", "HEAD");
+    assert.equal(there(), head);
+    github.show("main", head, [{ jobs: [windows, linux].map((job) => ({ ...job, ends: "success" })) }]);
+    await page.locator(".board.passed").waitFor();
   });
 
   test("what looks hard to undo takes two presses, and a no takes a reason along", async (t) => {

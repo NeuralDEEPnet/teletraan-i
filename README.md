@@ -2,7 +2,7 @@
 
 A control room for coding agents. Say what you want done, and Teletraan I plans it, runs Claude Code and Codex agents side by side, checks their work and brings it together for you to review. Every agent works freely inside its own copy of your repo, and anything that would leave that copy asks you first.
 
-![The control room. In the middle is the main display, with a big number 1 for the one agent that needs you. On the left are four agents. On the right, one of them asks to run "git push", and there are buttons to approve and refuse.](docs/app.webp)
+![The control room. In the middle is the main display, with a big number 1 for the one agent that needs you. On the left are four agents, and below them a board of lamps for the builds on Windows, macOS and Linux. On the right, one of them asks to run "git push", and there are buttons to approve and refuse.](docs/app.webp)
 
 **Status: early, but it does real work.** It has a desktop app and a command line, for Windows, macOS and Linux.
 
@@ -63,6 +63,7 @@ Each project gets a window of its own.
 
 - **The main display** shows every agent. The closer one is to the middle, the more it needs you. The rim shows how much is left of your plan with each tool.
 - **The panel on the right** shows what the open agent does, what it changed and what it may do. You can write to it there. At first, that is Teletraan I itself.
+- **The lamps under the agents** show the builds of your branch on GitHub, with a column each for Windows, macOS and Linux. A ring around a lamp fills up while a build runs. Click them to read why one failed.
 - **The desk** below says what to do first, with a button for it. Everything has a key on your keyboard too: `1` to `9` do one of the next steps, `A` approves, `R` refuses, `P` turns on autopilot and `Shift S` stops everyone. Press `?` to see them all.
 - **Voice** says out loud when an agent needs you, is stuck or is finished, so that you can look away. It is off until you press it, and uses your computer's own voice.
 - **Merge** brings the result into your own branch. Nothing of yours changes before that.
@@ -103,7 +104,7 @@ You can write to Teletraan I at any time, also while it works.
 
 ### What comes next
 
-After each job you get a list like the one above, in the app and in the terminal. First come the things that are waiting for you, such as changes to look at. Then come up to three ideas that Teletraan I had while it worked on your project. Press the number, and it does that.
+After each job you get a list like the one above, in the app and in the terminal. First come the things that are waiting for you, such as changes to look at, a merge that you can push, or a build that failed. Then come up to three ideas that Teletraan I had while it worked on your project. Press the number, and it does that.
 
 ### Autopilot
 
@@ -111,8 +112,16 @@ With autopilot, Teletraan I goes on by itself with its own best idea each time i
 
 - It takes 5 steps, or as many as you say. Before each one it tells you what comes next and waits 10 seconds, so that you can stop it or pick something else.
 - Every step gets a commit of its own, on Teletraan I's own branch. Nothing gets into yours before you merge.
-- It never approves anything. A request that waits for 5 minutes is refused. Teletraan I then goes on without it, and tells you what it left for you.
+- When a build fails on GitHub, it sees to that first. While one runs, it waits for the result before it ends.
+- It never approves, merges or pushes anything. A request that waits for 5 minutes is refused. Teletraan I then goes on without it, and tells you what it left for you.
 - When the plan of one tool is used up, it goes on with the other tool, or waits until there is something left again.
+
+### Builds and pushing
+
+If your project is on GitHub, Teletraan I shows what GitHub Actions and other services run for your branch, and tells you when something fails. It asks through [GitHub's own program](https://cli.github.com), `gh`. You sign in to that one once, also from the app, and Teletraan I never sees the login.
+
+- **Fix it** hands what failed to Teletraan I. The logs go into a file that it can read, so it can look for the reason in all of them and not only in the last lines.
+- **Push** first shows which commits go out, and says so if they change what GitHub runs with the keys of your project. Then you press once more. It works like your own `git push`, with your own sign-in and your own hooks. It also works for projects that are not on GitHub.
 
 ### Commands
 
@@ -128,6 +137,9 @@ Anything that starts with a slash is a command. The app has them too, under **Co
 | `/changes [name] [file]` | What Teletraan I changed, or another agent |
 | `/merge [name]` | Brings those changes into the branch you are on |
 | `/keep [name]` | Only commits them, to a branch of their own |
+| `/push` | Shows what a push of your branch would send. `/push --yes` sends it. |
+| `/builds` | What GitHub runs for your branch, and how it went |
+| `/fix` | Has Teletraan I fix what failed there |
 | `/show [name]` | One agent, and what it did last |
 | `/tell <name> <message>` | Writes to one of the agents yourself |
 | `/stop <name>` or `/stop all` | Stops now, and keeps the files. Stopping Teletraan also stops its agents. |
@@ -138,7 +150,7 @@ Anything that starts with a slash is a command. The app has them too, under **Co
 | `/tools` | Which tools are installed, what each is signed in with, and how much is left of your plan |
 | `/use <tool>` | Runs Teletraan I and new agents on this tool. What it is working on goes along. |
 | `/install [tool]` | Gets a tool, with its maker's own installer |
-| `/login [tool]` | Signs in, in each tool's own program |
+| `/login [tool]` | Signs in, in each tool's own program. `/login github` is for your builds. |
 | `/begin` | Gets a folder ready for agents, if Git doesn't keep it yet |
 
 You can also give a goal or a command straight away, such as `teletraan "Fix the failing tests"` or `teletraan log npm`.
@@ -174,7 +186,7 @@ On macOS and Linux, agents on Claude Code and Codex download public packages by 
 - The walls around an agent are the sandboxes of Claude Code and Codex. They stop mistakes and most attacks, but their makers don't promise that they stop everything.
 - On Windows, neither tool can keep a command inside these limits, so agents ask before every command there, and autopilot gets little done without you. In [WSL](https://learn.microsoft.com/windows/wsl/) they work as on Linux.
 - What an agent reads goes to its provider's model, as in the provider's own app.
-- A package can hold harmful code. In an agent's copy the sandbox holds it, but not once you install it yourself. When a job changes your packages, `/changes` and the app tell you where to look before you merge.
+- A package can hold harmful code. In an agent's copy the sandbox holds it, but not once you install it yourself. When a job changes your packages, what GitHub runs, or a Git hook, `/changes` and the app tell you where to look before you merge.
 - Treat an agent's copy like a download: look at its changes before you run them or open the folder in an editor.
 
 The design is in [docs/spec.md](docs/spec.md).

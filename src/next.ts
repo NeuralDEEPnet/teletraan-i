@@ -19,12 +19,19 @@ export interface Lead extends Pick<Agent, "name" | "provider" | "coordinates" | 
 export interface Situation {
   /** Whether Git doesn't keep this folder yet. */
   isNew?: boolean;
-  tools: { id: string; name: string; state: Readiness["state"]; canInstall?: boolean; helperOnly?: boolean }[];
+  /** An extra one is of use, but no agent runs on it. */
+  tools: { id: string; name: string; state: Readiness["state"]; canInstall?: boolean; helperOnly?: boolean; isExtra?: boolean }[];
   leads: Lead[];
   /** What the last run here was about, if it left something to carry on with. */
   lastTime?: string;
   /** The branch that the person is on, if any. */
   branch?: string;
+  /** Where that branch goes, if it holds merged work that is not there yet. */
+  pushesTo?: string;
+  /** Whether the person looked at what goes out, as it is now. */
+  hasSeenPush?: boolean;
+  /** What failed on GitHub, in a few words, as long as nobody works on it. */
+  broken?: string;
 }
 
 const lookAround: Step = {
@@ -33,29 +40,37 @@ const lookAround: Step = {
 };
 
 /** What the person can do next, the most useful first. Empty while there is nothing to do but wait. */
-export function nextSteps({ isNew, tools, leads, lastTime, branch = "your branch" }: Situation): Step[] {
+export function nextSteps({ isNew, tools, leads, lastTime, branch = "your branch", pushesTo, hasSeenPush, broken }: Situation): Step[] {
   if (isNew) return [{ title: "Get this folder ready for agents", does: { command: ["begin"] } }];
   // Teletraan can't run on a tool that only helps, so that is nothing to start with or to go on with.
   const main = tools.filter(({ helperOnly }) => !helperOnly);
-  const signIns = (from: Situation["tools"]) => from.filter(({ state }) => state === "signed out").map(({ id, name }): Step => ({ title: `Sign in to ${name}`, does: { command: ["login", id] } }));
+  const signIns = (from: Situation["tools"]) => from.filter(({ state }) => state === "signed out").map(({ id, name, isExtra }): Step => ({ title: `Sign in to ${name}${isExtra ? ", to see your builds" : ""}`, does: { command: ["login", id] } }));
   const ready = main.filter(({ state }) => state === "ready");
   const installs = main.filter(({ state, canInstall }) => state === "not installed" && canInstall).map(({ id, name }): Step => ({ title: `Install ${name}`, does: { command: ["install", id] } }));
   if (ready.length === 0) return [...signIns(main), ...installs];
-  if (leads.length === 0) return [...(lastTime ? [{ title: `Carry on with: ${lastTime}`, does: { command: ["resume"] } }] : []), lookAround, ...signIns(tools)];
+  // Going ahead takes a look at what goes out first.
+  const push: Step = hasSeenPush ? { title: `Yes, push it to ${pushesTo}`, does: { command: ["push", "--yes"] } } : { title: `Push ${branch} to ${pushesTo}`, does: { command: ["push"] } };
+  const repairs: Step[] = broken ? [{ title: `Fix what failed: ${broken}`, does: { command: ["fix"] } }] : [];
+  if (leads.length === 0) return [...(hasSeenPush ? [push] : []), ...(lastTime ? [{ title: `Carry on with: ${lastTime}`, does: { command: ["resume"] } }] : []), ...repairs, lookAround, ...signIns(tools)];
 
-  const steps = leads.flatMap(({ name, provider, coordinates, usedUp, ideas = [], standing, changes }): Step[] => {
+  const open = leads.flatMap(({ name, provider, coordinates, usedUp, standing, changes }): Step[] => {
     const word = coordinates ? [] : [name.toLowerCase()];
     const tell = (text: string) => (coordinates ? { message: text } : { command: ["tell", ...word, text] });
     const see: Step = { title: coordinates ? "See what changed" : `See what ${name} changed`, does: { command: ["changes", ...word] } };
     const merge: Step = { title: coordinates ? `Merge it into ${branch}` : `Merge what ${name} did into ${branch}`, does: { command: ["merge", ...word] } };
     const review = { "none": [], "new": [see, merge], "looked at": [merge, see] }[changes];
-    if (standing === "finished") return [...review, ...ideas.map((idea) => ({ title: idea, does: { message: idea } }))];
+    if (standing === "finished") return review;
     if (standing === "stopped") return [{ title: coordinates ? "Go on where it stopped" : `Have ${name} go on`, does: tell("Go on where you stopped.") }, ...review];
     if (standing !== "stuck") return [];
     const again: Step = { title: coordinates ? "Try again" : `Have ${name} try again`, does: tell("Try again.") };
     const others = ready.filter(({ id }) => coordinates && id !== provider).map(({ id, name }): Step => ({ title: `Go on with ${name}`, does: { command: ["use", id] } }));
     return usedUp ? [...others, again] : [again, ...others];
   });
+  const isLeadBusy = leads.some(({ coordinates, standing }) => coordinates && !["finished", "stopped", "stuck"].includes(standing));
+  // Once everything is merged. Before that, a push would leave out what the person is about to merge.
+  const pushes = pushesTo && open.length === 0 ? [push] : [];
+  const ideas = leads.flatMap(({ standing, ideas = [] }) => (standing === "finished" ? ideas : [])).map((idea): Step => ({ title: idea, does: { message: idea } }));
+  const steps = isLeadBusy ? open : [...open, ...pushes, ...repairs, ...ideas];
   if (steps.length > 0) return steps.slice(0, 9);
   return leads.every(({ standing }) => standing === "finished") ? [lookAround] : [];
 }

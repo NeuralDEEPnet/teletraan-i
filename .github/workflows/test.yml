@@ -70,4 +70,8 @@ jobs:
       - run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
         shell: bash
       - run: teletraan help
+      - name: Update to the same version, as the README says
+        run: teletraan update && teletraan help
+        env:
+          TELETRAAN_FROM: ${{ runner.os == 'Windows' && 'program.tar.gz' || format('file://{0}/program.tar.gz', github.workspace) }}
       - run: ${{ runner.os == 'Linux' && 'xvfb-run -a teletraan app .' || 'teletraan app .' }}

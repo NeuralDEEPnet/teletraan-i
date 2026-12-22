@@ -3,7 +3,10 @@ import { delimiter, join } from "node:path";
 import { test } from "node:test";
 import { openToolbox } from "../src/app/toolbox.ts";
 import { providers } from "../src/room.ts";
+import { FakeGitHub } from "./fake-github.ts";
 import { installProgram, putFiles, setup, until } from "./setup.ts";
+
+const { PATH } = process.env;
 
 /** Stands in for Claude Code: it waits until the person signed in on the website, which here means that a file appears. */
 const program = `#!${process.execPath}
@@ -22,7 +25,6 @@ test("a tool that is missing can be installed and signed in to, with its makers'
   const [folder, script] = [join(home, "bin"), join(home, "install.js")];
   // Not the folder that Node is in, because the real Claude Code can be there too.
   const system = process.platform === "win32" ? ["", "/WindowsPowerShell/v1.0"].map((name) => `${process.env.SystemRoot}/System32${name}`) : ["/usr/bin", "/bin"];
-  const { PATH } = process.env;
   t.after(() => (process.env.PATH = PATH));
   process.env.PATH = [folder, ...system].join(delimiter);
   // On Windows, npm puts a small file like this in front of a program.
@@ -80,4 +82,19 @@ setInterval(() => {}, 1000);`);
   t.after(() => toolbox.close());
   toolbox.calls.signIn("gemini");
   await until(() => toolbox.signInPage("gemini") === "https://example.com/sign-in?code=2", "the link");
+});
+
+test("GitHub's own program gives a code for its page, and waits there", { timeout: 60_000 }, async (t) => {
+  process.env.PATH = PATH;
+  const { home } = setup(t);
+  const github = new FakeGitHub(home, { isSignedIn: false });
+  process.env.PATH = [github.folder, PATH].join(delimiter);
+  const toolbox = openToolbox(() => {});
+  t.after(() => toolbox.close());
+  assert.equal(toolbox.view().gitHubSignIn, undefined);
+  toolbox.calls.signIn("github");
+  await until(() => toolbox.view().gitHubSignIn?.code === "ABCD-1234", "the code");
+  assert.equal(toolbox.signInPage("github"), "https://github.com/login/device");
+  github.signIn();
+  await until(() => !toolbox.view().gitHubSignIn, "the end of the program");
 });

@@ -26,8 +26,8 @@ This is what makes several agents at once useful: they don't stop for every smal
 | Installing with one command, and setting up what is missing | Works |
 | Next steps to pick from, and an autopilot | Works |
 | Going on with another tool when a plan is used up | Works |
+| Builds on the three systems, pushing, and fixing what failed | Works, for GitHub |
 | Plug-ins for more agents | Next |
-| Build status on the three systems | Next |
 
 The tests drive the real app, Claude Code 2.1.354, Codex 0.179.0 and Antigravity 1.5.32 against scripted stand-ins for the models, on Windows, macOS and Linux. Perplexity is tested with a scripted program. Real accounts, real models and long sessions can't be tested that way.
 
@@ -40,6 +40,8 @@ The tests drive the real app, Claude Code 2.1.354, Codex 0.179.0 and Antigravity
 - **Gate** (`src/gate.ts`): lets sandboxed commands download packages, and nothing else.
 - **Log** (`src/log.ts`): one JSON line per event.
 - **Records** (`src/records.ts`): one file per agent next to its copy, so that a later run can carry on with it.
+- **Builds** (`src/builds.ts`): what GitHub runs for the person's branch, and why something failed.
+- **Remote** (`src/remote.ts`): where the person's branch goes, what a push would send, and the push itself.
 - **Next steps** (`src/next.ts`): one list of what the person can do now, the most useful first.
 - **Autopilot** (`src/autopilot.ts`): goes on for the person. It sits outside the core, and has no way to approve anything.
 - **Console** (`src/console.ts`): turns commands into actions on the core, and events into text. It knows nothing about terminals.
@@ -55,7 +57,7 @@ TypeScript on Node, because the official ways to run both tools work well from i
 - **The page can't reach the system.** It runs in Chromium's sandbox, loads only files from its own folder, and talks to the rest of the app through one short list of calls. It can't open a page on the web, and it draws text from agents as plain text or simple formatting, never as HTML.
 - **An approval needs a look and a press.** The end of the request must have been on screen, and presses right after it appears don't count. What can't be undone takes a second press.
 - **Agents can't press its keys.** Their sandbox can't reach the screen on Linux. On macOS that has not been tested yet.
-- **It contacts nobody by itself.** Chromium's own background traffic is turned off. How much is left of a plan comes from the provider's own program.
+- **It contacts nobody by itself.** Chromium's own background traffic is turned off. How much is left of a plan comes from the provider's own program, and builds come from GitHub's own program.
 - **The voice only says our own sentences**, never what an agent wrote, and only uses voices that are on the computer.
 
 ## How the coordinator works
@@ -75,8 +77,19 @@ It is an agent like the others, on Claude Code or Codex, with its own copy of th
 - **There is always one clear next step.** The app and the command line show the same list, and each entry has a number. What waits for the person comes first, and the coordinator's own ideas after that.
 - **An idea is only a message.** What the coordinator suggests can be sent to the coordinator, and nothing else. So text from a model never ends up as a command behind a button.
 - **A new button waits a moment.** In the app, a step can't be pressed in the first 0.7 seconds. The same key can mean "look at it" now and "merge it" right after.
-- **Autopilot can do three things**: send the coordinator its own first idea, refuse a request that nobody answered, and move the work to another tool. It says what comes next, waits 10 seconds, and commits what is there before each step.
+- **Autopilot can do four things**: hand the coordinator a build that failed, send it its own first idea, refuse a request that nobody answered, and move the work to another tool. It says what comes next, waits 10 seconds, and commits what is there before each step. It has no way to approve, merge or push.
 - **Work can change tools.** The new tool gets the same copy and the conversation so far: the first message, and the latest ones up to 24,000 characters. That happens when the person asks for it, or when autopilot finds that a plan is used up.
+
+## How builds come in, and work goes out
+
+Everything about builds comes through `gh`, GitHub's own program, with the sign-in that the person has there. Teletraan I never asks it for that login.
+
+- **GitHub is asked only when someone looks**: when a project opens, when its window comes to the front, and with the next steps, at most once a minute. While something runs, it is asked every 15 seconds, and after a push every 5 seconds until the builds begin.
+- **It shows the newest commit of the branch on GitHub.** Of a workflow that ran several times, only the latest run counts. What other services report to GitHub is there too.
+- **The log of a job is long, and the reason is a few lines in it.** We cut out the step that failed, by its times, and pick the lines that look like a failure in the common test tools and compilers.
+- **A log is no order.** Anyone who can get text into a build could put instructions for an agent there. So the message to the coordinator names what failed and points to a file with the log, and the file holds everything that programs printed. The file is in the repo's Git data, where agents can read and not change it.
+- **Only the person pushes.** They first see the commits, and which files change what GitHub runs, because that runs with the keys of the project. Agents can still ask to push, like for anything else that leaves their copy.
+- **A push is the person's own `git push`**, with their sign-in and their hooks. If Git has no login, it tries the one of `gh`, which goes from one program to the other and not through ours. If Git has to ask something, the command line hands it the terminal.
 
 ## How an agent is contained
 
@@ -135,8 +148,8 @@ Other kinds of packages, such as Maven or NuGet, still ask, and so does everythi
 ## Next
 
 1. **Plug-ins.** `acp.ts` opens the door to dozens of agents that speak the [Agent Client Protocol](https://agentclientprotocol.com), and to your own. Each needs a check of how it could act without asking. With a sandbox from Teletraan I, they could also run commands and download packages without asking.
-2. **Builds.** The state of the project's builds on Windows, macOS and Linux, on the main display.
-3. **Installers** with an icon, for people who don't use a terminal.
+2. **Installers** with an icon, for people who don't use a terminal.
+3. **Builds of other websites**, such as GitLab. Pushing works for all of them already.
 
 ## Open questions
 

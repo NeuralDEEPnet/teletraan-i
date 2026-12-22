@@ -63,7 +63,7 @@ export function cleanEnv(home: string): NodeJS.ProcessEnv {
 
 export async function until(isTrue: () => unknown, what = String(isTrue)): Promise<void> {
   const deadline = Date.now() + 30_000;
-  while (!isTrue()) {
+  while (!(await isTrue())) {
     assert.ok(Date.now() < deadline, `waited too long for ${what}`);
     await sleep(10);
   }

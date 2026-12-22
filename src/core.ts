@@ -116,6 +116,8 @@ interface Job extends Saved {
   again?: boolean;
   /** The person wrote, so its copy should hold their last commit. */
   catchUp?: boolean;
+  /** What the last message is about, if that says it better than the message itself. */
+  title?: string;
   run?: AgentRun;
   /** Settles when the present run is over and recorded. */
   work?: Promise<void>;
@@ -169,15 +171,20 @@ export class ControlRoom {
     return ({ waiting: "in line", working: "working", completed: "finished", stopped: "stopped", failed: "stuck" } as const)[agent.state];
   }
 
-  /** Gives the coordinator a goal, or another message. The first one starts it. */
-  direct(text: string, options: LaunchOptions): Agent {
-    if (!this.coordinator) {
-      const provider = this.#provider(options.provider);
-      if (provider.helperOnly) throw new Error(cannotLead(provider));
-      return this.#add(text, { ...options, coordinates: true }).agent;
+  /**
+   * Gives the coordinator a goal, or another message. The first one starts it. A long one comes with a title, because
+   * a goal also names the commit in the end.
+   */
+  direct(text: string, options: LaunchOptions, title?: string): Agent {
+    if (this.coordinator) {
+      this.tell(this.coordinator, text, { title });
+      return this.coordinator;
     }
-    this.tell(this.coordinator, text);
-    return this.coordinator;
+    const provider = this.#provider(options.provider);
+    if (provider.helperOnly) throw new Error(cannotLead(provider));
+    const job = this.#add(title ?? text, { ...options, coordinates: true });
+    if (title) this.#tell(job, text);
+    return job.agent;
   }
 
   /** Starts an agent on a task, or lines it up when enough are working already. */
@@ -187,12 +194,14 @@ export class ControlRoom {
 
   /**
    * Sends an agent another message, from the person unless "by" says something else. It gets the message when it
-   * finishes what it is doing. A task given here becomes what it works on.
+   * finishes what it is doing. A task given here becomes what it works on. A title does so only when this begins
+   * something new.
    */
-  tell(agent: Agent, text: string, { by, task }: { by?: string; task?: string } = {}): void {
+  tell(agent: Agent, text: string, { by, task, title = task }: { by?: string; task?: string; title?: string } = {}): void {
     const job = this.#job(agent);
     job.steps = 0;
     job.catchUp = true;
+    job.title = title;
     if (task) agent.task = task;
     this.#tell(job, text, by);
     this.#queue(job);
@@ -376,6 +385,8 @@ export class ControlRoom {
       if (!job.stopping) {
         const isKnown = agent.sessionId || job.talk.length <= job.inbox.length + 1;
         const messages = [...(agent.sessionId ? [] : [agent.task]), ...job.inbox.splice(0)];
+        // It reads everything that arrived until now.
+        job.again = false;
         job.run = provider.start({
           prompt: [...(isKnown ? messages : [handOver(job.talk)]), ...news].join("\n\n"),
           resume: agent.sessionId,
@@ -413,7 +424,7 @@ export class ControlRoom {
     const teamIsBusy = agent.coordinates && this.busyTeam.length > 0;
     const { base } = agent.workspace;
     const moved = !isNew && job.catchUp && !teamIsBusy && (await catchUp(agent.workspace, agent.repo).catch(() => false));
-    const latest = job.inbox.at(-1)?.trim() ?? "";
+    const latest = (job.title ?? job.inbox.at(-1) ?? "").trim();
     // What came before is merged, so this is something new. Unless it is only a word or two, such as "yes, please".
     if (agent.workspace.base !== base && latest.split(/\s+/).length > 2) agent.task = latest;
     job.catchUp = false;
