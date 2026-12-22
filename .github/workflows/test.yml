@@ -5,8 +5,11 @@ permissions:
 jobs:
   tests:
     runs-on: macos-latest
-    timeout-minutes: 7
-    strategy: { fail-fast: false, matrix: { round: [1, 2, 3, 4, 5] } }
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        files: ["launcher", "app", "cli toolbox process", "console core workspace", "gate remote plan builds autopilot records providers"]
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
@@ -14,9 +17,19 @@ jobs:
         with: { node-version: 22 }
       - run: npm ci && npx install-electron && npm install --global @anthropic-ai/claude-code@2.1.354
       - run: |
-          mkdir -p shots
-          DEBUG=pw:api npm test > tap.log 2> err.log &
-          for i in $(seq 1 44); do sleep 5; if [ $((i % 4)) = 0 ]; then screencapture -x -t jpg "shots/at-$((i * 5)).jpg"; fi; kill -0 %1 2>/dev/null || break; done
-          echo "ended after about $((i * 5)) s"; kill %1 2>/dev/null || true; sleep 2
-          grep -E "^ *(not )?ok |^# (pass|fail|cancelled)" tap.log | cut -c1-160 | head -400 | grep -E "not ok|^# |^    ok . - (a job|what|a failed|from its|the page|closing)" 
-          if grep -q "not ok" tap.log; then grep -n "not ok" -A 14 tap.log | cut -c1-220 | head -60; echo =====; grep "pw:api" tap.log err.log | cut -c1-230 | tail -n 230; for f in shots/*.jpg; do sips -s format jpeg -s formatOptions 40 --resampleWidth 900 "$f" --out "$f" > /dev/null; done; bash probe/show.sh shots/*.jpg; fi
+          for f in ${{ matrix.files }}; do
+            began=$SECONDS
+            node --test --test-timeout=180000 "test/$f.test.ts" > tap.log 2> err.log & pid=$!
+            told=""
+            while kill -0 $pid 2>/dev/null; do
+              sleep 1
+              if [ -z "$told" ] && grep -q "duration_ms.*" tap.log && grep -q "^# duration_ms" tap.log; then told=$((SECONDS - began)); fi
+              if [ -n "$told" ] && [ $((SECONDS - began - told)) -gt 8 ]; then
+                echo "!!! $f: finished after $told s, but the program goes on"; ps -axo pid,ppid,pgid,etime,command | grep -vE "/System/|/usr/libexec|/usr/sbin|/Library/Apple" | tail -n 40 | cut -c1-250
+                echo "--- what it holds"; lsof -nP -p $pid | tail -n 25 | cut -c1-200
+                kill $pid; sleep 1; break
+              fi
+              if [ $((SECONDS - began)) -gt 170 ]; then echo "$f takes too long"; kill $pid; break; fi
+            done
+            echo "$f: $((SECONDS - began)) s, summary after ${told:-?} s"; grep -E "^# (pass|fail|cancelled)" tap.log | tr '\n' ' '; echo; grep -n "not ok" -A 12 tap.log | cut -c1-200 | head -30
+          done
