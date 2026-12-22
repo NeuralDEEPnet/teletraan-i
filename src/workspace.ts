@@ -4,7 +4,9 @@ import { cp, mkdir, rm, writeFile } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
+import type { Gate } from "./gate.ts";
 import { homeOf, isInside } from "./reach.ts";
+import type { Packages } from "./types.ts";
 
 export interface Workspace {
   path: string;
@@ -15,6 +17,20 @@ export interface Workspace {
   gitDir: string;
   /** Git's data for the whole repo, which the copy shares with the user's own checkout. */
   commonDir: string;
+}
+
+/** What an agent's commands need for packages. It is next to the copy, and goes with it. */
+const packagesOf = ({ path }: Workspace) => ({ folder: `${path}.packages`, certificates: `${path}.pem` });
+
+/** Makes a place for the packages that an agent's commands download. */
+export async function placeForPackages(workspace: Workspace, { port, authorities }: Gate): Promise<Packages> {
+  const { folder, certificates } = packagesOf(workspace);
+  await mkdir(folder, { recursive: true });
+  await writeFile(certificates, authorities);
+  // Yarn also reads the settings in the folders above.
+  const yarn = join(dirname(workspace.path), ".yarnrc.yml");
+  await writeFile(yarn, 'httpProxy: "${HTTP_PROXY-}"\nhttpsProxy: "${HTTPS_PROXY-}"\n');
+  return { folder, certificates, yarn, port };
 }
 
 async function git(args: string[], env?: NodeJS.ProcessEnv): Promise<string> {
@@ -68,6 +84,15 @@ const diff = (workspace: Workspace, ...options: string[]) =>
 export const changedFiles = async (workspace: Workspace) => (await diff(workspace, "--name-only", "-z")).split("\0").filter(Boolean);
 export const changeSummary = (workspace: Workspace) => diff(workspace, "--stat");
 export const changesTo = (workspace: Workspace, file: string) => diff(workspace, "--", `:(top,literal)${file}`);
+
+const packageLists = /(^|\/)(package(-lock)?\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|pyproject\.toml|requirements[^/]*\.txt|(uv|poetry)\.lock|Cargo\.(toml|lock)|go\.mod|Gemfile(\.lock)?)$/;
+
+/** What to look at before a merge. A package is held by the sandbox in an agent's copy, but not once the person installs it. */
+export function adviceOn(files: string[]): string | undefined {
+  const lists = files.filter((file) => packageLists.test(file));
+  const shown = lists.length > 3 ? [...lists.slice(0, 2), `${lists.length - 2} more like that`] : lists;
+  return lists.length > 0 ? `Look at ${new Intl.ListFormat("en").format(shown)} before you merge. That is where new packages come in, and they run with your own rights once you install them.` : undefined;
+}
 
 /** How many lines changed in each file. Git doesn't count them in a file that isn't text. */
 export async function changeCounts(workspace: Workspace): Promise<{ file: string; added?: number; removed?: number }[]> {
@@ -155,6 +180,7 @@ export async function standing(workspace: Workspace): Promise<"only here" | "on 
 export async function removeWorkspace(workspace: Workspace, keepBranch: boolean): Promise<void> {
   const { commonDir, path, branch } = workspace;
   await git(["--git-dir", commonDir, ...noPrograms, "worktree", "remove", "--force", path]);
+  for (const place of Object.values(packagesOf(workspace))) await rm(place, { recursive: true, force: true });
   if (!keepBranch) await git(["--git-dir", commonDir, "branch", "--quiet", "-D", branch]);
 }
 

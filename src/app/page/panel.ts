@@ -172,6 +172,7 @@ function changesTab(agent: AgentView): ComponentChild {
   }[agent.changes];
   return h("div", { class: "changes" },
     h("p", { class: "quiet" }, about),
+    agent.changes !== "merged" && found.advice && h("p", { class: "advice" }, found.advice),
     found.files.map(({ file, added, removed }) =>
       h("details", { key: file, onToggle: (event: Event) => (event.currentTarget as HTMLDetailsElement).open && !diffs.has(file) && void loadDiff(agent.id, file) },
         h("summary", null, h("code", null, file), h("span", null, added === undefined ? "not text" : `+${added} −${removed}`)),
@@ -183,16 +184,41 @@ function changesTab(agent: AgentView): ComponentChild {
 
 // ---------- What it may do ----------
 
+const ownCopy = "Read and change the files in its own copy of the project";
+const othersKeys = "See the keys of other services";
+
+const limitsOf = {
+  sandbox: {
+    may: [ownCopy, "Run commands in there", "Download public packages, such as with npm", "Read your development tools and downloaded packages"],
+    asks: ["Uses the network for anything else", "Does anything outside its copy"],
+    cant: ["Change your own files or your Git branches", "Look into the rest of your home folder", othersKeys],
+  },
+  windows: {
+    may: [ownCopy, "Read files on this computer"],
+    asks: ["Runs any command", "Uses the network", "Does anything outside its copy"],
+    cant: ["Change your own files or your Git branches", othersKeys],
+  },
+  // A command that the person approves has all of their rights.
+  ask: {
+    may: ["Read the files in its own copy of the project, and change all but hidden ones", "Search the web"],
+    asks: ["Runs any command, which then has your own rights", "Downloads packages", "Reads or changes anything outside its copy"],
+    cant: [othersKeys],
+  },
+  elsewhere: {
+    may: ["Work on a question that you approved, in its maker’s cloud"],
+    asks: ["Gets a question, because each one leaves this computer and uses your plan or credits"],
+    cant: ["Read or change anything on this computer", othersKeys],
+  },
+} satisfies Record<string, { may: string[]; asks: string[]; cant: string[] }>;
+
 function limitsTab(agent: AgentView): ComponentChild {
-  const isWindows = navigator.userAgent.includes("Windows");
-  const detail = view.tools.find(({ id }) => id === agent.provider)?.detail;
+  const { detail, commands } = view.tools.find(({ id }) => id === agent.provider) ?? {};
+  const { may, asks, cant } = limitsOf[commands ?? (navigator.userAgent.includes("Windows") ? "windows" : "sandbox")];
+  const list = (title: string, items: string[]) => [h("h4", null, title), h("ul", null, items.map((item) => h("li", null, item)))];
   return h("div", { class: "limits" },
-    h("h4", null, "It may, without asking"),
-    h("ul", null, h("li", null, "Read and change the files in its own copy of the project"), h("li", null, isWindows ? "Read files on this computer" : "Run commands in there, without the network"), !isWindows && h("li", null, "Read your development tools and downloaded packages")),
-    h("h4", null, "It must ask you before it"),
-    h("ul", null, isWindows && h("li", null, "Runs any command"), h("li", null, "Uses the network"), h("li", null, "Does anything outside its copy")),
-    h("h4", null, "It can’t"),
-    h("ul", null, h("li", null, "Change your own files or your Git branches"), !isWindows && h("li", null, "Look into the rest of your home folder"), h("li", null, "See the keys of other services")),
+    list("It may, without asking", may),
+    list("It must ask you before it", asks),
+    list("It can’t", cant),
     h("h4", null, "Sign-in"),
     h("p", null, `It uses your own ${toolName(agent.provider)}${detail ? ` (${detail})` : ""}. Teletraan I never sees the password.`));
 }

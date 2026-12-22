@@ -18,6 +18,7 @@ export const perplexity: Provider = {
   website: "https://github.com/perplexityai/perplexity",
   installer: { posix: "curl -fsSL https://releases.perplexity.ai/install.sh | sh", windows: "irm https://releases.perplexity.ai/install.ps1 | iex" },
   signIn: ["login", "--account-only"],
+  commands: "elsewhere",
   helperOnly: true,
   about: "web research with sources. It can't see the repository, so put what it needs in the task. The person must approve each use, because it can cost credits",
 

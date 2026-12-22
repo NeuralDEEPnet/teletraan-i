@@ -1,9 +1,10 @@
 import { randomBytes } from "node:crypto";
 import { forAgent, forCoordinator, handOver, report, type Line, type Report } from "./briefing.ts";
 import { teamTools, type Team } from "./coordinator.ts";
+import { openGate, type Gate } from "./gate.ts";
 import { risks, type Risk } from "./risk.ts";
-import type { AgentEvent, AgentRun, Answer, ApprovalRequest, Outcome, Provider, Readiness, RunOptions, UsedUp } from "./types.ts";
-import { catchUp, changedFiles, changeSummary, countUncommitted, createWorkspace, takeSnapshot, type Workspace } from "./workspace.ts";
+import type { AgentEvent, AgentRun, Answer, ApprovalRequest, Outcome, Packages, Provider, Readiness, RunOptions, UsedUp } from "./types.ts";
+import { catchUp, changedFiles, changeSummary, countUncommitted, createWorkspace, placeForPackages, takeSnapshot, type Workspace } from "./workspace.ts";
 
 const names = [
   "Heron", "Swift", "Plover", "Merlin", "Kestrel", "Tern", "Curlew", "Avocet", "Dunlin", "Fulmar", "Lapwing", "Petrel",
@@ -54,6 +55,10 @@ export const isBusy = (agent: Agent): boolean => agent.state === "waiting" || ag
 const closed = "Teletraan I was closed.";
 /** Whether it still had work to do when Teletraan I ended. */
 export const isCutOff = (agent: Agent): boolean => isBusy(agent) || agent.message === closed;
+
+let gate: Promise<Gate> | undefined;
+const packagesFor = async (workspace: Workspace): Promise<Packages | undefined> =>
+  process.platform === "win32" ? undefined : placeForPackages(workspace, await (gate ??= openGate()));
 
 type Finished = Extract<AgentEvent, { type: "finished" }>;
 
@@ -363,16 +368,21 @@ export class ControlRoom {
       const news = await this.#prepareCopy(job);
       const { path, branch, commonDir } = agent.workspace!;
       this.#record(job, { type: "working", path, branch });
-      const role = agent.coordinates ? await this.#lead(job) : { instructions: forAgent };
+      const provider = this.#provider(agent.provider);
+      const role = agent.coordinates ? await this.#lead(job, provider) : { instructions: forAgent(provider) };
+      // Only a sandbox keeps commands from going around the gate.
+      const packages = provider.commands ? undefined : await packagesFor(agent.workspace!);
+      // Nothing may wait from here to the start, or a stop or a message in between would get lost.
       if (!job.stopping) {
         const isKnown = agent.sessionId || job.talk.length <= job.inbox.length + 1;
         const messages = [...(agent.sessionId ? [] : [agent.task]), ...job.inbox.splice(0)];
-        job.run = this.#provider(agent.provider).start({
+        job.run = provider.start({
           prompt: [...(isKnown ? messages : [handOver(job.talk)]), ...news].join("\n\n"),
           resume: agent.sessionId,
           ...role,
           cwd: path,
           readOnly: [commonDir],
+          packages,
           model: agent.model,
           approve: (request, signal) => this.#ask(job, request, signal),
           onEvent: (event) => (event.type === "finished" ? (end = event) : this.#record(job, event)),
@@ -414,9 +424,9 @@ export class ControlRoom {
   }
 
   /** What makes an agent the coordinator. */
-  async #lead(job: Job): Promise<Pick<RunOptions, "instructions" | "tools">> {
+  async #lead(job: Job, tool: Provider): Promise<Pick<RunOptions, "instructions" | "tools">> {
     const ready = (await this.tools()).filter(({ readiness }) => readiness.state === "ready").map(({ provider: { id, about } }) => (about ? `${id} (${about})` : id));
-    return { instructions: forCoordinator(ready), tools: teamTools(this.#team(job), this.#options.providers.map(({ id }) => id)) };
+    return { instructions: forCoordinator(tool, ready), tools: teamTools(this.#team(job), this.#options.providers.map(({ id }) => id)) };
   }
 
   #team(lead: Job): Team {

@@ -64,7 +64,7 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
     }, [key, selector, words]);
 
   test("a job from the goal to the merge", async (t) => {
-    const { start, repo } = await open(t, { run: "echo new> page.txt", leave: "I <b>need</b> this" });
+    const { start, repo } = await open(t, { run: "echo new> page.txt; echo {}> package.json", leave: "I <b>need</b> this" });
     const { app, page } = await start(repo);
     await page.getByRole("heading", { name: "What do you want done?" }).waitFor();
     assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.getTitle()), "repo - Teletraan I");
@@ -76,6 +76,7 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
     await page.locator(".lead", { hasText: "Teletraan is finished" }).waitFor();
     await page.getByRole("tab", { name: "Changes" }).click();
     await page.getByText("Only in its own copy so far.").waitFor();
+    await page.getByText("Look at package.json before you merge.").waitFor();
     await page.locator("summary", { hasText: "page.txt" }).click();
     await page.locator(".diff .added", { hasText: "new" }).waitFor();
     assert.equal(readFileSync(join(repo, "page.txt"), "utf8"), "old\n");

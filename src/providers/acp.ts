@@ -115,6 +115,8 @@ export function acpProvider(tool: AcpProgram): Provider {
     website: tool.website,
     installer: tool.installer,
     signIn: tool.signIn,
+    about: "the person must approve each command it runs, so give it work that needs few of them",
+    commands: "ask",
     helperOnly: true,
 
     async check(from): Promise<Readiness> {

@@ -32,7 +32,7 @@ What the official programs don't allow either: taking their sign-in and using it
 
 - **It uses the same sign-in as Antigravity itself.** So if you use that already, there should be nothing left to do.
 - **Edits in its own copy** need no approval. We decide that ourselves, after following links. Hidden files and `_agents` folders are left out, because they can make Antigravity start programs.
-- **Everything else asks**: every command, every edit and read outside the copy, and every script that runs other agents.
+- **Everything else asks**: every command, also to download packages, every edit and read outside the copy, and every script that runs other agents.
 - **Approve a command as if it runs with your own rights.** Antigravity has [a sandbox](https://antigravity.google/docs/sandbox?tab=cli) and we turn it on, but it switches itself off, without a word, where the system doesn't allow one. We saw that on Ubuntu 24.04 as GitHub sets it up. Where it is on, a request to leave it says `BypassSandbox: true`.
 - **Your own Antigravity permissions don't count here.** It gets settings of its own, because we found that "always proceed" in your settings would otherwise apply here too.
 - **A repo that makes Antigravity start programs** (`.agents/hooks.json` and the like) is shown to you in full before anything runs.

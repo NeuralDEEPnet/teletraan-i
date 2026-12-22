@@ -21,7 +21,7 @@ export interface Toolbox {
 
 /** Shows which tools can be used, and helps the person sign in to them. All windows share one. */
 export function openToolbox(onChange: () => void): Toolbox {
-  let tools: ToolView[] = providers.map(({ id, name, helperOnly }) => ({ id, name, helperOnly, state: "looking" }));
+  let tools: ToolView[] = providers.map(({ id, name, commands, helperOnly }) => ({ id, name, commands, helperOnly, state: "looking" }));
   let missingStep: string | undefined;
   let measuredAt = 0;
   const signIns = new Map<string, { child: ChildProcess; link?: string }>();
@@ -32,9 +32,10 @@ export function openToolbox(onChange: () => void): Toolbox {
 
   async function look(): Promise<void> {
     tools = await Promise.all(providers.map(async (provider) => {
+      const { id, name, commands, helperOnly } = provider;
       const { state, detail } = await provider.check();
       const installLine = state === "not installed" && provider.installer ? installWith(provider.installer).line : undefined;
-      return { id: provider.id, name: provider.name, helperOnly: provider.helperOnly, state, installLine, detail: detail && clean(detail), left: state === "ready" ? toolOf(provider.id)?.left : undefined };
+      return { id, name, commands, helperOnly, state, installLine, detail: detail && clean(detail), left: state === "ready" ? toolOf(id)?.left : undefined };
     }));
     missingStep = (await canMakeSandbox()) ? undefined : sandboxStep;
     onChange();

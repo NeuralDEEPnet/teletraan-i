@@ -5,7 +5,7 @@ import { lastEntries } from "./log.ts";
 import { askWhatIsLeft } from "./plan.ts";
 import { nextSteps, type Lead, type Situation, type Step } from "./next.ts";
 import { removeRecord, type EarlierRoom } from "./records.ts";
-import { beginProject, branchOf, changesTo, changeSummary, keepChanges, mergeBranch, problemWith, removeWorkspace, standing, type Workspace } from "./workspace.ts";
+import { adviceOn, beginProject, branchOf, changedFiles, changesTo, changeSummary, keepChanges, mergeBranch, problemWith, removeWorkspace, standing, type Workspace } from "./workspace.ts";
 
 export const help = `/next                      what you can do now. To do one of these, type its number
 /approve <number> [--yes]  allow one request, once
@@ -306,7 +306,8 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
       const { agent, workspace } = withCopy(name);
       seen.add(agent);
       if (file) return clean(await changesTo(workspace, file)).trimEnd() || `${agent.name} did not change ${file}.`;
-      return clean(await changeSummary(workspace)).trimEnd() || `${agent.name} has not changed anything.`;
+      const advice = adviceOn(await changedFiles(workspace));
+      return clean([await changeSummary(workspace), advice].filter(Boolean).join("\n")).trimEnd() || `${agent.name} has not changed anything.`;
     },
 
     async keep([name]) {

@@ -4,7 +4,7 @@ import { isBusy, type Agent, type Entry } from "../core.ts";
 import { lastEntries } from "../log.ts";
 import type { Situation } from "../next.ts";
 import { logFile, openRoom } from "../room.ts";
-import { changeCounts, changesTo, standing } from "../workspace.ts";
+import { adviceOn, changeCounts, changesTo, standing } from "../workspace.ts";
 import type { AgentView, DeskCalls, DeskView } from "./view.ts";
 
 export interface Desk {
@@ -132,7 +132,8 @@ export function openDesk(repo: string, tools: () => Situation["tools"], { onEntr
         const workspace = copyOf(id);
         console.look(room.agents.find((agent) => agent.id === id)!);
         void refresh();
-        return { branch: workspace.branch, files: cleaned(await changeCounts(workspace)) };
+        const files = await changeCounts(workspace);
+        return cleaned({ branch: workspace.branch, files, advice: adviceOn(files.map(({ file }) => file)) });
       },
       async diff(id, file) {
         const workspace = copyOf(id);

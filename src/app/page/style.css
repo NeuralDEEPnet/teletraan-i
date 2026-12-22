@@ -216,6 +216,7 @@ textarea { padding: 9px 12px; resize: none; field-sizing: content; line-height: 
 .message textarea { flex: 1; max-height: 30vh; }
 
 .changes { display: grid; gap: 4px; }
+.changes .advice { padding: 7px 12px; border-left: 3px solid var(--ink); font-size: 14px; }
 .changes details { border-bottom: 1.5px solid #2c6fa5; }
 .changes summary { justify-content: space-between; align-items: center; min-height: 40px; }
 .changes summary code { flex: 1; background: none; padding: 0; }

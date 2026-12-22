@@ -15,6 +15,8 @@ export interface ToolsView {
 export interface ToolView {
   id: string;
   name: string;
+  /** Set when its commands don't run in a sandbox that we can check. */
+  commands?: "ask" | "elsewhere";
   /** Set when it can work for Teletraan I, but not run it. */
   helperOnly?: true;
   state: Readiness["state"] | "looking";
@@ -66,6 +68,8 @@ export interface RequestView extends ApprovalRequest, Pick<Pending, "number" | "
 export interface ChangeView {
   branch: string;
   files: { file: string; added?: number; removed?: number }[];
+  /** What to look at before a merge. */
+  advice?: string;
 }
 
 /** What a window shows. */

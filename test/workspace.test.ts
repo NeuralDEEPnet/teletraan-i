@@ -3,7 +3,7 @@ import { chmodSync, existsSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, test, type TestContext } from "node:test";
-import { beginProject, changeCounts, changedFiles, changesTo, changeSummary, createWorkspace, keepChanges, mergeBranch, problemWith } from "../src/workspace.ts";
+import { adviceOn, beginProject, changeCounts, changedFiles, changesTo, changeSummary, createWorkspace, keepChanges, mergeBranch, placeForPackages, problemWith, removeWorkspace } from "../src/workspace.ts";
 import { git, putFiles, setup } from "./setup.ts";
 
 describe("an agent's copy", { concurrency: 4, timeout: 60_000 }, () => {
@@ -80,6 +80,23 @@ describe("an agent's copy", { concurrency: 4, timeout: 60_000 }, () => {
       { file: "picture.png" },
       { file: "sub/new file.txt", added: 1, removed: 0 },
     ]);
+  });
+
+  test("changes that bring in packages are pointed out", () => {
+    assert.equal(adviceOn(["src/a.ts", "docs/requirements.md", "go.modest"]), undefined);
+    assert.match(adviceOn(["a.ts", "package.json", "package-lock.json"])!, /^Look at package\.json and package-lock\.json before you merge\./);
+    assert.match(adviceOn(["api/pyproject.toml"])!, /^Look at api\/pyproject\.toml before/);
+    assert.match(adviceOn(["a/go.mod", "b/go.mod", "c/go.mod", "d/go.mod"])!, /^Look at a\/go\.mod, b\/go\.mod, and 2 more like that before/);
+  });
+
+  test("its packages have a place of their own, which goes when it goes", async (t) => {
+    const { workspace } = await open(t, { "a.txt": "a\n" });
+    const packages = await placeForPackages(workspace, { port: 1, authorities: "trust me" });
+    putFiles(packages.folder, { "npm/oil.tgz": "oil" });
+    assert.equal(readFileSync(packages.certificates, "utf8"), "trust me");
+    assert.deepEqual(await changedFiles(workspace), [], "they are not a change");
+    await removeWorkspace(workspace, false);
+    for (const place of [workspace.path, packages.folder, packages.certificates]) assert.ok(!existsSync(place), place);
   });
 
   test("a merge brings its branch into the person's, next to what they did meanwhile", async (t) => {

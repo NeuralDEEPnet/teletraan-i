@@ -41,6 +41,18 @@ export interface HostTool {
   run(input: any): Promise<string>;
 }
 
+/** What lets sandboxed commands download packages, and nothing else. */
+export interface Packages {
+  /** Where they may keep what they download. Next to the copy, so that it doesn't count as a change. */
+  folder: string;
+  /** The gate that they come through. A proxy on this computer. */
+  port: number;
+  /** A file with the certificate authorities that they should trust. */
+  certificates: string;
+  /** Settings for newer versions of Yarn, which don't look for a proxy where all others do. It finds them by itself. */
+  yarn: string;
+}
+
 export interface RunOptions {
   prompt: string;
   /** Carries on with this earlier session. */
@@ -52,6 +64,8 @@ export interface RunOptions {
   /** Paths outside the copy that its commands may read, but never change. */
   readOnly: string[];
   tools?: HostTool[];
+  /** Not on Windows. Commands ask first there, and then run without a sandbox. */
+  packages?: Packages;
   approve: Approver;
   onEvent: (event: AgentEvent) => void;
   model?: string;
@@ -91,6 +105,11 @@ export interface Provider {
   program?: string;
   /** What the coordinator must know before it gives this tool a task. */
   about?: string;
+  /**
+   * Set when its commands don't run in a sandbox that we can check. "ask": each one needs a yes first. "elsewhere": they
+   * run in its maker's cloud, and reach nothing on this computer.
+   */
+  commands?: "ask" | "elsewhere";
   /** Set when it can work for the coordinator, but can't be it. */
   helperOnly?: true;
   /** Where the person gets the provider's own program. */

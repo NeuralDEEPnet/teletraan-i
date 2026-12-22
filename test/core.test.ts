@@ -127,6 +127,20 @@ describe("control room", { concurrency: 4, timeout: 60_000 }, () => {
     await until(() => runs.length === 3);
   });
 
+  test("a tool without a sandbox gets no way to download packages, and is told that its commands ask", async (t) => {
+    const { provider, runs } = puppet();
+    const { room, repo } = open(t, { providers: [provider, { ...provider, id: "free", commands: "ask" }] });
+    room.launch("held", { provider: "puppet", repo });
+    room.launch("free", { provider: "free", repo });
+    await until(() => runs.length === 2);
+    const [held, free] = ["held", "free"].map((task) => runs.find(({ options }) => options.prompt === task)!.options);
+    assert.equal(free!.packages, undefined);
+    assert.match(free!.instructions!, /Every command needs the person's approval/);
+    if (process.platform === "win32") return;
+    assert.ok(held!.packages);
+    assert.match(held!.instructions!, /can download from the public package registries without approval/);
+  });
+
   test("it points out a file that two agents both changed", async (t) => {
     const { room, runs, launch } = open(t);
     launch("one");
