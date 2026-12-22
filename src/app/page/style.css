@@ -78,7 +78,8 @@ main { display: grid; grid-template-columns: minmax(320px, .9fr) minmax(0, 1.46f
 .tile .top { display: flex; align-items: baseline; justify-content: space-between; gap: 7px; }
 .tile b { font: 700 16px/1.35 var(--title); }
 .tile small { font-size: 13px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tile .top small { font-size: 12px; }
+.tile .top b { overflow: hidden; text-overflow: ellipsis; }
+.tile .top small { flex-shrink: 99; font-size: 12px; }
 .tile .now { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .tile .icon { width: 12px; height: 12px; }
 .tile canvas { flex: 1; width: 0; height: 18px; color: var(--work); }
@@ -275,6 +276,7 @@ textarea { padding: 9px 12px; resize: none; field-sizing: content; line-height: 
 .examples button:hover { background: #0f4273; }
 .card { padding: 12px 14px 13px; border-radius: 10px; corner-shape: bevel; background: var(--pane); }
 .tools-list { display: grid; gap: 10px; margin-top: 8px; }
+.asking { display: flex; align-items: center; gap: 12px; font-size: 14px; color: var(--dim); }
 .tool { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 9px 0 10px; border-bottom: 1.5px solid #2c6fa5; }
 .tool > div { flex: 1 1 130px; line-height: 1.3; }
 .tool b { font-family: var(--title); font-size: 16px; }

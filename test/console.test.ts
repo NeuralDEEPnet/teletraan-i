@@ -50,7 +50,7 @@ describe("console", { concurrency: 4, timeout: 60_000 }, () => {
     const asked = runs[0]!.ask("npm install", "I need the packages");
     const status = await type("/status");
     assert.match(status, /Heron +needs you/);
-    assert.match(status, /#1 Heron asks for a command outside its limits\n {2}\| npm install\n {2}It says: I need the packages\n {2}\/approve 1 +or +\/refuse 1 <why>/);
+    assert.match(status, /#1 Heron asks for a command.*\n {2}\| npm install\n {2}It says: I need the packages\n {2}\/approve 1 +or +\/refuse 1 <why>/);
     assert.equal(await type("/approve 1"), "");
     assert.deepEqual(await asked, { allow: true });
 
@@ -279,7 +279,7 @@ describe("console", { concurrency: 4, timeout: 60_000 }, () => {
     assert.deepEqual(screen.filter(Boolean).map((line) => line.split("\n")[line.startsWith("\n") ? 1 : 0]), [
       "Teletraan is on it, with puppet.",
       "Teletraan starts Heron (puppet): Write the page",
-      "#1 Heron asks for a command outside its limits",
+      `#1 Heron asks for a command${process.platform === "win32" ? "" : " outside its limits"}`,
       "Heron's request was approved: npm install",
       "Teletraan waits for Heron.",
       "Teletraan waits for Heron.",

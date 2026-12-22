@@ -3,24 +3,10 @@ on: push
 permissions:
   contents: read
 jobs:
-  paint:
-    runs-on: macos-latest
-    timeout-minutes: 6
-    steps:
-      - uses: actions/checkout@v4
-        with: { persist-credentials: false }
-      - uses: actions/setup-node@v4
-        with: { node-version: 22 }
-      - run: git archive --format=tar.gz --prefix=teletraan-i/ --output=program.tar.gz HEAD
-      - run: TELETRAAN_FROM="file://$PWD/program.tar.gz" sh install.sh
-      - run: npm install --global @anthropic-ai/claude-code@2.1.354 && npm ci --ignore-scripts
-      - run: node probe/paint.ts
-      - if: always()
-        run: mkdir -p small; for f in shots/*.jpg; do sips -s format jpeg -s formatOptions 40 --resampleWidth 500 "$f" --out "small/$(basename "$f")" > /dev/null; done; bash probe/show.sh small/*.jpg
   tests:
     runs-on: macos-latest
     timeout-minutes: 7
-    strategy: { fail-fast: false, matrix: { round: [1, 2] } }
+    strategy: { fail-fast: false, matrix: { round: [1, 2, 3, 4, 5] } }
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
@@ -28,8 +14,9 @@ jobs:
         with: { node-version: 22 }
       - run: npm ci && npx install-electron && npm install --global @anthropic-ai/claude-code@2.1.354
       - run: |
-          (DEBUG=pw:api node --test --test-timeout=170000 --test-reporter=tap test/app.test.ts > tap.log 2> pw.log) & sleep 185; kill %1 2>/dev/null || true
-          grep -E "^ *(not )?ok |error:|duration_ms" tap.log | cut -c1-200; wc -l pw.log
-          for i in 100 120 140 150 160 165; do :; done
-          tail -n 45 tap.log | cut -c1-220
-          echo ======; cut -c1-260 pw.log | tail -n 160
+          mkdir -p shots
+          DEBUG=pw:api npm test > tap.log 2> err.log &
+          for i in $(seq 1 44); do sleep 5; if [ $((i % 4)) = 0 ]; then screencapture -x -t jpg "shots/at-$((i * 5)).jpg"; fi; kill -0 %1 2>/dev/null || break; done
+          echo "ended after about $((i * 5)) s"; kill %1 2>/dev/null || true; sleep 2
+          grep -E "^ *(not )?ok |^# (pass|fail|cancelled)" tap.log | cut -c1-160 | head -400 | grep -E "not ok|^# |^    ok . - (a job|what|a failed|from its|the page|closing)" 
+          if grep -q "not ok" tap.log; then grep -n "not ok" -A 14 tap.log | cut -c1-220 | head -60; echo =====; grep "pw:api" tap.log err.log | cut -c1-230 | tail -n 230; for f in shots/*.jpg; do sips -s format jpeg -s formatOptions 40 --resampleWidth 900 "$f" --out "$f" > /dev/null; done; bash probe/show.sh shots/*.jpg; fi

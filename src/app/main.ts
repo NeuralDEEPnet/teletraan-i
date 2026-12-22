@@ -252,7 +252,7 @@ function openWindow(repo?: string): void {
         sendAll();
       },
       openPage(about, tool) {
-        const page = { get: [...providers, github].find(({ id }) => id === tool)?.website, "sign in": toolbox.signInPage(tool ?? ""), builds: open.desk?.buildsPage() }[about];
+        const page = { get: [...providers, github].find(({ id }) => id === tool)?.website, "sign in": toolbox.signInPage(tool ?? ""), builds: open.desk?.buildsPage(), wsl: "https://learn.microsoft.com/windows/wsl/install" }[about];
         if (page?.startsWith("https://")) void shell.openExternal(page);
       },
     },

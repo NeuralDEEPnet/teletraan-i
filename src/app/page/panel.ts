@@ -57,7 +57,7 @@ export function refuse(request: RequestView): void {
   change({ armed: undefined });
 }
 
-const wants: Record<string, string> = { "command": "wants to run a command outside its limits", "file change": "wants to change a file outside its copy", "plan": "has a plan, and waits for your word" };
+const wants: Record<string, string> = { "command": "wants to run a command", "file change": "wants to change a file outside its copy", "plan": "has a plan, and waits for your word" };
 
 /** Letters that can pass for Latin ones. The odd parts after a split are these letters. */
 const lookAlikes = /([\p{Script=Cyrillic}\p{Script=Greek}]+)/u;
@@ -68,7 +68,7 @@ function requestCard(request: RequestView, more: number): ComponentChild {
   return h("section", { class: "ask", key: number, "aria-labelledby": "asks" },
     h("div", null,
       risks.length > 0 && h("p", { class: "risks" }, risks.map((risk) => h("span", null, icon(risk), risk[0]!.toUpperCase() + risk.slice(1)))),
-      h("h3", { id: "asks" }, `${nameOf(agent)} ${wants[action] ?? `wants to use ${action}`}`),
+      h("h3", { id: "asks" }, `${nameOf(agent)} ${wants[action] ?? `wants to use ${action}`}${action === "command" && !view.aboutAsking ? " outside its limits" : ""}`),
       h("pre", null, detail.split(lookAlikes).map((part, index) => (index % 2 ? h("mark", null, part) : part))),
       h("i", { "data-end": number, ref: watch }),
       reason && h("p", null, h("b", null, "It says: "), reason),
