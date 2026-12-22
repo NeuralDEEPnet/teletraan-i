@@ -15,7 +15,10 @@ import { terminalMark, terminalSettings } from "./terminal.ts";
 import { openToolbox, type Toolbox } from "./toolbox.ts";
 import type { News, WindowCalls } from "./view.ts";
 
-const address = "teletraan://app/";
+/** Where the page of a window is. Each has a place of its own, because Chromium keeps one size of letters for all pages of a place. */
+const addressOf = (window: number) => `teletraan://window-${window}/`;
+/** With less room than this, the page would no longer show everything. */
+const enough = { width: 1120, height: 700 };
 const inPage = (name: string) => fileURLToPath(new URL(`page/${name}`, import.meta.url));
 
 interface Open {
@@ -24,6 +27,8 @@ interface Open {
   /** The project that it is about to show. */
   opening?: string;
   calls: WindowCalls;
+  /** Makes everything as big as the person wants it, or as the window can hold. */
+  fit(): void;
   /** Tells the page what is different. */
   send(): void;
 }
@@ -40,12 +45,14 @@ const settings = {
   speaks: false,
   /** Where the last window was. */
   place: undefined as (Rectangle & { isMaximized: boolean }) | undefined,
+  /** How big the person wants letters and everything else. */
+  size: 1,
 };
 const settingsFile = () => join(app.getPath("userData"), "settings.json");
 function recall(): void {
   try {
-    const { recent, speaks, place } = JSON.parse(readFileSync(settingsFile(), "utf8"));
-    Object.assign(settings, { recent: recent.filter(existsSync), speaks: speaks === true, place });
+    const { recent, speaks, place, size } = JSON.parse(readFileSync(settingsFile(), "utf8"));
+    Object.assign(settings, { recent: recent.filter(existsSync), speaks: speaks === true, place, size: size || 1 });
   } catch {
     // This is the first start.
   }
@@ -67,6 +74,17 @@ function offerRecent(): void {
   const quoted = (path: string) => `"${path.replace(/\\$/, "\\\\")}"`;
   const items = projects.map(({ path, name }) => ({ type: "task" as const, title: name, description: path, program: process.execPath, args: `${quoted(app.getAppPath())} ${quoted(path)}`, iconPath: iconFile("ico"), iconIndex: 0 }));
   app.setJumpList([{ type: "custom", name: "Projects", items }]);
+}
+
+const sizes = [0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
+/** Makes everything in all windows one step bigger or smaller than it is now. */
+function changeSize(step: "bigger" | "smaller"): void {
+  const now = BrowserWindow.getFocusedWindow()?.webContents.getZoomFactor() ?? settings.size;
+  setSize((step === "bigger" ? sizes.find((size) => size > now + 0.01) : sizes.findLast((size) => size < now - 0.01)) ?? now);
+}
+function setSize(size: number): void {
+  keep({ size });
+  windows.forEach(({ fit }) => fit());
 }
 
 /** Shows what is new, in all windows. */
@@ -117,7 +135,7 @@ function placeForWindow(): Partial<Rectangle> {
 function openWindow(repo?: string): void {
   const place = placeForWindow();
   const window = new BrowserWindow({
-    ...place, minWidth: 1120, minHeight: 700, show: false, title: "Teletraan I", backgroundColor: "#cc6c1c", autoHideMenuBar: true,
+    ...place, minWidth: 800, minHeight: 500, show: false, title: "Teletraan I", backgroundColor: "#cc6c1c", autoHideMenuBar: true,
     titleBarStyle: "hidden", titleBarOverlay: { color: "#00000000", symbolColor: "#2b1003", height: 62 }, trafficLightPosition: { x: 18, y: 24 },
     ...(process.platform === "darwin" ? {} : { icon: iconFile(process.platform === "win32" ? "ico" : "png") }),
     webPreferences: { preload: inPage("../preload.cjs"), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false },
@@ -128,6 +146,16 @@ function openWindow(repo?: string): void {
     window.show();
   });
   const id = window.webContents.id;
+  const fit = () => {
+    const [width, height] = window.getContentSize();
+    const size = Math.min(settings.size, width! / enough.width, height! / enough.height);
+    window.webContents.setZoomFactor(size);
+    // The system's own buttons are as high as the hood.
+    if (process.platform === "darwin") window.setWindowButtonPosition({ x: 18, y: Math.round(31 * size) - 7 });
+    else window.setTitleBarOverlay({ height: Math.round(62 * size) });
+  };
+  window.on("resize", fit);
+  window.webContents.on("dom-ready", fit);
   let fresh: Entry[] = [];
   let [isSending, isNewTrail, isLeaving] = [false, false, false];
 
@@ -206,6 +234,7 @@ function openWindow(repo?: string): void {
 
   const open: Open = {
     window,
+    fit,
     send,
     calls: {
       start() {
@@ -223,7 +252,7 @@ function openWindow(repo?: string): void {
         sendAll();
       },
       openPage(about, tool) {
-        const page = { get: [...providers, github].find(({ id }) => id === tool)?.website, "sign in": toolbox.signInPage(tool ?? ""), builds: open.desk?.buildsPage() }[about];
+        const page = { get: [...providers, github].find(({ id }) => id === tool)?.website, "sign in": toolbox.signInPage(tool ?? ""), builds: open.desk?.buildsPage(), wsl: "https://learn.microsoft.com/windows/wsl/install" }[about];
         if (page?.startsWith("https://")) void shell.openExternal(page);
       },
     },
@@ -273,7 +302,7 @@ function openWindow(repo?: string): void {
   window.webContents.on("render-process-gone", () => isLeaving || window.webContents.reload());
 
   open.opening = repo;
-  void window.loadURL(address);
+  void window.loadURL(addressOf(id));
   if (repo) void useProject(repo).catch(({ message }: Error) => message).then((problem) => {
     open.opening = undefined;
     send();
@@ -313,7 +342,7 @@ async function serve({ url }: Request): Promise<Response> {
 /** Does what the page asks for. An error comes back as text for the person. */
 async function onCall(event: IpcMainInvokeEvent, name: string, args: unknown[]): Promise<{ value?: unknown; problem?: string }> {
   const open = windows.get(event.sender.id);
-  if (!open || event.senderFrame?.parent !== null || !event.senderFrame.url.startsWith(address)) throw new Error("Only the app's own page can ask for something");
+  if (!open || event.senderFrame?.parent !== null || !event.senderFrame.url.startsWith(addressOf(event.sender.id))) throw new Error("Only the app's own page can ask for something");
   const calls: Record<string, (...args: any[]) => unknown> = { ...open.calls, ...toolbox.calls, ...open.desk?.calls };
   if (!Object.hasOwn(calls, name)) throw new Error(`There is no call ${name}`);
   try {
@@ -381,7 +410,19 @@ else {
     Menu.setApplicationMenu(Menu.buildFromTemplate([
       ...(process.platform === "darwin" ? [{ role: "appMenu" as const }] : []),
       { label: "File", submenu: [{ label: "New window", accelerator: "CmdOrCtrl+N", click: () => openWindow() }, { role: "close" }] },
-      { role: "editMenu" }, { role: "viewMenu" }, { role: "windowMenu" },
+      { role: "editMenu" },
+      {
+        label: "View",
+        submenu: [
+          { label: "Bigger", accelerator: "CmdOrCtrl+Plus", click: () => changeSize("bigger") },
+          // The same key without Shift.
+          { label: "Bigger", accelerator: "CmdOrCtrl+=", visible: false, click: () => changeSize("bigger") },
+          { label: "Smaller", accelerator: "CmdOrCtrl+-", click: () => changeSize("smaller") },
+          { label: "Normal size", accelerator: "CmdOrCtrl+0", click: () => setSize(1) },
+          { type: "separator" }, { role: "togglefullscreen" }, { role: "toggleDevTools" },
+        ],
+      },
+      { role: "windowMenu" },
     ]));
     recall();
     toolbox = openToolbox(() => {

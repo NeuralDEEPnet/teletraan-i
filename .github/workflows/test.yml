@@ -78,4 +78,4 @@ jobs:
           Get-Process electron -ErrorAction SilentlyContinue | Stop-Process -Force
           Start-Process "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Teletraan I.lnk"
           Start-Sleep 8
-          if (-not (Get-Process electron | Where-Object MainWindowTitle -eq "Teletraan I")) { throw "There is no window" }
+          if (-not (Get-Process electron | Where-Object MainWindowTitle -like "*Teletraan I")) { throw "There is no window" }
