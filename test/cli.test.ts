@@ -1,0 +1,51 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { text } from "node:stream/consumers";
+import { describe, test, type TestContext } from "node:test";
+import { fakeAnthropic } from "./fake-models.ts";
+import { cleanEnv, setup } from "./setup.ts";
+
+describe("command line, without a terminal", { concurrency: 4, timeout: 60_000 }, () => {
+  const run = async (t: TestContext, args: string[], extra: NodeJS.ProcessEnv = {}) => {
+    const { repo, home } = setup(t, { "page.txt": "old\n" });
+    const child = spawn(process.execPath, [resolve("src/cli.ts"), "--repo", repo, ...args], { env: { ...cleanEnv(home), ...extra }, stdio: ["ignore", "pipe", "pipe"] });
+    const [out, err, code] = await Promise.all([text(child.stdout), text(child.stderr), new Promise((done) => child.on("close", done))]);
+    return { out, err, code, home };
+  };
+
+  test("help explains every command", async (t) => {
+    for (const args of [["help"], ["--help"]]) {
+      const { out, code } = await run(t, args);
+      assert.match(out, /^Usage: teletraan[^]*launch <task>[^]*approve <number>/);
+      assert.equal(code, 0);
+    }
+  });
+
+  test("a wrong option or no command does nothing and explains", async (t) => {
+    for (const args of [["--wrong", "status"], ["--agents", "none", "status"], []]) {
+      const { err, code, home } = await run(t, args);
+      assert.match(err, /Usage: teletraan/);
+      assert.equal(code, 2);
+      assert.ok(!existsSync(join(home, ".teletraan")));
+    }
+  });
+
+  test("an agent works to the end, but nobody can approve anything", async (t) => {
+    const model = await fakeAnthropic({ run: "npm publish", leave: "The release needs it" });
+    t.after(() => model.close());
+    const env = { ANTHROPIC_BASE_URL: model.url, ANTHROPIC_API_KEY: "test-only", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", PATH: process.env.PATH };
+    const { out, err, code } = await run(t, ["launch", "Publish it"], env);
+    assert.equal(code, 0, out + err);
+    assert.match(out, /Heron's request was refused: npm publish/);
+    assert.match(out, /Heron \| All done\.\nHeron is finished\./);
+    assert.ok(model.requests.at(-1)!.includes("Nobody is here to approve this."));
+  });
+
+  test("a launch that can't work ends with a failure", async (t) => {
+    const { out, code } = await run(t, ["launch", "--tool", "nothing", "Fix it"]);
+    assert.match(out, /There is no tool called nothing/);
+    assert.equal(code, 1);
+  });
+});

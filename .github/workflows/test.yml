@@ -25,8 +25,21 @@ jobs:
       - run: npm run typecheck
       - name: Install what the sandboxes need on Linux
         if: runner.os == 'Linux'
+        # The profile is the one from https://code.claude.com/docs/en/sandbox-troubleshooting
         run: |
           sudo apt-get update
           sudo apt-get install --yes bubblewrap socat
-          sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
+          lsb_release -d; ls /etc/apparmor.d | grep -i bwrap; sudo aa-status | grep -i bwrap; sysctl kernel.apparmor_restrict_unprivileged_userns
+          sudo tee /etc/apparmor.d/bwrap > /dev/null <<'EOF'
+          abi <abi/4.0>,
+          include <tunables/global>
+
+          profile bwrap /usr/bin/bwrap flags=(unconfined) {
+            userns,
+            include if exists <local/bwrap>
+          }
+          EOF
+          sudo systemctl reload apparmor
+          sudo aa-status | grep -i bwrap
+          bwrap --ro-bind / / --unshare-user unshare --user --map-root-user echo nested namespaces work || true
       - run: npm test

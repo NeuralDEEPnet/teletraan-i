@@ -24,6 +24,7 @@ const options = {
   repo: { type: "string", default: "." },
   agents: { type: "string", default: "4" },
   minutes: { type: "string", default: "60" },
+  help: { type: "boolean", short: "h", default: false },
 } as const;
 
 /** Our own options come first. Everything from the first plain word on is a command. */
@@ -33,7 +34,7 @@ function readArguments() {
   const { values } = parseArgs({ args: args.slice(0, start), options });
   const [maxAgents, maxMinutes] = [Number(values.agents), Number(values.minutes)];
   if (!(maxAgents >= 1 && maxMinutes > 0)) throw new Error("--agents and --minutes need a number above zero");
-  return { repo: resolve(values.repo), maxAgents, maxMinutes, command: args.slice(start) };
+  return { repo: resolve(values.repo), maxAgents, maxMinutes, command: values.help ? ["help"] : args.slice(start) };
 }
 
 let given: ReturnType<typeof readArguments>;
@@ -46,8 +47,12 @@ try {
 }
 
 const { repo, maxAgents, maxMinutes, command } = given;
+if (command[0] === "help") {
+  console.log(usage);
+  process.exit(0);
+}
 const logFile = join(homedir(), ".teletraan", "audit.jsonl");
-const lookupOnly = command[0] === "log" || command[0] === "help";
+const lookupOnly = command[0] === "log";
 // Only a person at a real terminal can approve anything.
 const terminal = process.stdin.isTTY && !lookupOnly ? createInterface({ input: process.stdin, output: process.stdout, prompt: "> " }) : undefined;
 
