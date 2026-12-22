@@ -79,10 +79,14 @@ export interface GateOptions {
 export const trustNames = ["NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE", "PIP_CERT", "CARGO_HTTP_CAINFO", "GIT_SSL_CAINFO"];
 
 /**
- * On Windows and macOS, Go only trusts what the system trusts, and that is not this gate. So it can come here without
- * encryption. That stays on this computer, and the gate itself always fetches with encryption.
+ * Settings for Go. On Windows, it only trusts what the system trusts, and that is not our gate. So it asks us without
+ * encryption, which never leaves this computer. The gate itself always fetches with encryption.
  */
-export const goPlainly = "http://proxy.golang.org";
+export const plainlyForGo = ({ GOPROXY = "", GOSUMDB }: NodeJS.ProcessEnv) => ({
+  GOPROXY: GOPROXY.replace("https://proxy.golang.org", "http://proxy.golang.org"),
+  GOSUMDB: GOSUMDB ?? "sum.golang.org http://sum.golang.org",
+});
+const plainGo = /^http:\/\/((?:proxy|sum)\.golang\.org)(\/.*)$/;
 
 /** A proxy on this computer that sandboxed commands can use. It fetches packages, and lets nothing out. */
 export async function openGate({ env = process.env }: GateOptions = {}): Promise<Gate> {
@@ -106,9 +110,10 @@ export async function openGate({ env = process.env }: GateOptions = {}): Promise
   };
   const inside = createSecureServer({ key, cert: certificate + authority }, fetchPackage);
   const door = createServer((request, response) => {
-    if (!request.url!.startsWith(goPlainly)) return refuse(response);
-    request.url = request.url!.slice(goPlainly.length);
-    request.headers.host = "proxy.golang.org";
+    const [, host, path] = plainGo.exec(request.url!) ?? [];
+    if (!path) return refuse(response);
+    request.headers.host = host;
+    request.url = path;
     fetchPackage(request, response);
   });
   door.on("connect", ({ url = "" }, socket, head) => {

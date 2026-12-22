@@ -3,7 +3,7 @@ import { lstatSync, mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { createSdkMcpServer, query, resolveSettings, tool, USAGE_LIMIT_ERROR_PREFIXES, type HookCallback, type PreToolUseHookInput } from "@anthropic-ai/claude-agent-sdk";
 import { contain, hasContainers, type Walls } from "../container.ts";
-import { goPlainly, trustNames } from "../gate.ts";
+import { plainlyForGo, trustNames } from "../gate.ts";
 import { endTree, killTree, launch, outputOf } from "../process.ts";
 import { commandEnv, homeOf, isInside, pathOf, realTarget, secretNames, storesIn, systemFolders, toolFolders, agentEnv } from "../reach.ts";
 import { ask, type AgentRun, type HostTool, type Limit, type Outcome, type Provider, type Readiness, type RunOptions, type UsedUp } from "../types.ts";
@@ -92,9 +92,8 @@ function pnpmLocks(): string[] {
 }
 
 /** Has programs find the gate, and accept what comes from it. On Windows, Cargo would ask whether its certificate still counts. */
-const throughGate = (file: string, { GOPROXY }: NodeJS.ProcessEnv) => ({
-  ...Object.fromEntries(trustNames.map((name) => [name, file])),
-  NODE_USE_ENV_PROXY: "1", CARGO_HTTP_CHECK_REVOKE: "false", GOPROXY: GOPROXY?.replace("https://proxy.golang.org", goPlainly),
+const throughGate = (file: string, env: NodeJS.ProcessEnv) => ({
+  ...Object.fromEntries(trustNames.map((name) => [name, file])), ...plainlyForGo(env), NODE_USE_ENV_PROXY: "1", CARGO_HTTP_CHECK_REVOKE: "false",
 });
 
 const ownEnv = (env = process.env) => agentEnv(env, /^(ANTHROPIC|CLAUDE)_/);
@@ -165,7 +164,7 @@ export const claude: Provider = {
       return isIn(opened) || (isIn([...systemFolders(env), "/tmp"]) && !isIn(closed));
     };
     const stores = packages && storesIn(packages.folder, env);
-    const forCommands = { ...stores, ...(stores && gate && throughGate(gate.certificates, stores)) };
+    const forCommands = { ...stores, ...(gate && throughGate(gate.certificates, { ...env, ...stores })) };
     // There are no packages where commands ask first, because they then run without a sandbox.
     const walls: Walls | undefined = isWindows && packages && gate ? {
       cwd: options.cwd,

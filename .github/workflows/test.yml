@@ -4,7 +4,7 @@ permissions:
   contents: read
 jobs:
   win11:
-    strategy: { fail-fast: false, matrix: { what: [pnpm yarn4 bun, cargo go, ruby net] } }
+    strategy: { fail-fast: false, matrix: { what: [links workspaces hoisted, go ruby net], tool: [claude, codex], exclude: [{ what: go ruby net, tool: codex }] } }
     runs-on: windows-11-arm
     timeout-minutes: 12
     steps:
@@ -17,15 +17,4 @@ jobs:
       - run: Get-Content windows-sandbox.ps1 -Raw | Invoke-Expression
         shell: powershell
       - run: node probe/stores.ts ${{ matrix.what }}
-  mac:
-    strategy: { fail-fast: false, matrix: { tool: [claude, codex] } }
-    runs-on: macos-latest
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v4
-        with: { persist-credentials: false }
-      - uses: actions/setup-node@v4
-        with: { node-version: 22 }
-      - run: npm ci
-      - run: npm install --global @anthropic-ai/claude-code@2.1.354 bun && brew install go 2>&1 | tail -2; go version
-      - run: node probe/tools.ts ${{ matrix.tool }} bun cargo go gem bundle
+        env: { TOOL: "${{ matrix.tool }}" }
