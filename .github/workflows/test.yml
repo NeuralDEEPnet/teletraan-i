@@ -3,18 +3,14 @@ on: push
 permissions:
   contents: read
 jobs:
-  copies:
-    strategy: { fail-fast: false, matrix: { os: [macos-latest, windows-latest] } }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+  wxc:
+    runs-on: windows-11-arm
+    timeout-minutes: 12
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
         with: { node-version: 24 }
-      - shell: bash
-        run: |
-          # Says when it had to try again.
-          sed -i.bak 's/    await sleep(100);/    console.log("AGAIN"); await sleep(100);/' src/workspace.ts
-          git --version; grep -c AGAIN src/workspace.ts
-          node probe/copies.ts 200 > plain.log 2>&1; sort plain.log | uniq -c | tail -8
-          node probe/copies.ts 60 branch.autoSetupMerge=always > always.log 2>&1; sort always.log | uniq -c | tail -8
+      - run: npm ci
+      - run: npm install --prefix sdk --ignore-scripts --no-save @microsoft/mxc-sdk@1.3.0
+      - run: node probe/wxc.ts sdk/node_modules/@microsoft/mxc-sdk/bin/arm64/wxc-exec.exe
