@@ -1,7 +1,7 @@
 import type { ChildProcess } from "node:child_process";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { endTree, killTree, launch, outputOf } from "../process.ts";
-import { homeOf, secretNames, toolFolders, withoutSecrets } from "../reach.ts";
+import { homeOf, pathOf, secretNames, toolFolders, withoutSecrets } from "../reach.ts";
 import { ask, type AgentRun, type Outcome, type Provider, type Readiness, type RunOptions } from "../types.ts";
 import { commandFor, findExecutable } from "../which.ts";
 
@@ -33,7 +33,7 @@ export const claude: Provider = {
   async check(from): Promise<Readiness> {
     const env = ownEnv(from);
     try {
-      const { text } = await outputOf([...commandFor("claude", env.PATH), "auth", "status", "--json"], env);
+      const { text } = await outputOf([...commandFor("claude", pathOf(env)), "auth", "status", "--json"], env);
       const { loggedIn, subscriptionType, authMethod } = JSON.parse(text);
       if (!loggedIn) return { state: "signed out" };
       return { state: "ready", detail: subscriptionType ? `${subscriptionType} plan` : authMethod };
@@ -67,7 +67,7 @@ export const claude: Provider = {
         model: options.model,
         resume: options.resume,
         abortController: abort,
-        pathToClaudeCodeExecutable: options.executable ?? findExecutable("claude", env.PATH),
+        pathToClaudeCodeExecutable: options.executable ?? findExecutable("claude", pathOf(env)),
         // Without background work, the first result means that the agent and its subagents are finished.
         env: { ...env, CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" },
         spawnClaudeCodeProcess: ({ command, args, cwd, env, signal }) => {
@@ -142,7 +142,7 @@ export const claude: Provider = {
             const ok = item.subtype === "success" && !item.is_error;
             outcome = ok ? "completed" : "failed";
             if (!ok) message = item.subtype === "success" ? item.result : item.errors.join("\n").replace(/ Set sandbox\.failIfUnavailable=false.*/, "");
-            if (message?.startsWith("Not logged in")) message = "Claude Code is not signed in.";
+            if (message?.startsWith("Not logged in")) message = "Claude Code is not signed in. To sign in, type: login claude";
             break;
           }
         }

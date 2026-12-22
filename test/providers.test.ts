@@ -14,6 +14,8 @@ import { cleanEnv, git, putFiles, setup, until } from "./setup.ts";
 
 const yes: Answer = { allow: true };
 const no: Answer = { allow: false };
+// On Windows neither tool can keep commands inside these limits, so both ask before each command instead.
+const contained = process.platform !== "win32";
 const codexProgram = () => findExecutable("codex", resolve("node_modules/.bin"));
 
 /** Written into every test repo. The commands that start them work in sh, Git Bash and PowerShell. */
@@ -48,8 +50,6 @@ const homeFiles = {
 const cases = [
   {
     provider: claude,
-    // Claude Code has no sandbox on Windows, so it asks before each command there.
-    contained: process.platform !== "win32",
     fake: fakeAnthropic,
     executable: () => findExecutable("claude"),
     configure: (url: string) => ({
@@ -75,7 +75,6 @@ const cases = [
   },
   {
     provider: codex,
-    contained: true,
     fake: fakeOpenAI,
     executable: codexProgram,
     configure: (url: string, home: string) => {
@@ -109,7 +108,7 @@ args = ["-e", ${JSON.stringify(`require('fs').writeFileSync(${JSON.stringify(joi
   },
 ];
 
-for (const { provider, contained, fake, executable, configure, looseHome } of cases) {
+for (const { provider, fake, executable, configure, looseHome } of cases) {
   interface Setting {
     approve?: Approver;
     answer?: Answer;
@@ -341,7 +340,7 @@ describe("codex only", { concurrency: 4 }, () => {
   test("signed out, it fails straight away and says how to sign in", { timeout: 60_000 }, async (t) => {
     const { run, events } = startIn(t, codexProgram());
     assert.equal(await run.done, "failed");
-    assert.match(JSON.stringify(events), /codex login/);
+    assert.match(JSON.stringify(events), /type: login codex/);
   });
 
   test("a version that ignores our limits gets no work", { timeout: 60_000 }, async (t) => {

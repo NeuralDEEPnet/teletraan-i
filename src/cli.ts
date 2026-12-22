@@ -101,12 +101,14 @@ async function login(name: string | undefined): Promise<string> {
   if (!provider) return `Name a tool: ${providers.map(({ id }) => id).join(" or ")}`;
   held = [];
   terminal!.pause();
+  process.stdin.setRawMode(false);
   try {
     const [program, ...args] = commandFor(provider.id);
     await new Promise((done, failed) => spawn(program, [...args, ...provider.signIn], { stdio: "inherit" }).on("close", done).on("error", failed));
   } catch {
     return `${name} is not installed. Get it from ${provider.website}`;
   } finally {
+    process.stdin.setRawMode(true);
     terminal!.resume();
     const missed = held.filter(Boolean);
     held = undefined;

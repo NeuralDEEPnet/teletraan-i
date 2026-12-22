@@ -4,6 +4,9 @@ import { basename, delimiter, dirname, isAbsolute, join, relative, resolve } fro
 
 export const homeOf = (env: NodeJS.ProcessEnv): string => resolve(env.USERPROFILE ?? env.HOME ?? homedir());
 
+/** Windows calls it Path, and a copy of the environment is no longer blind to case. */
+export const pathOf = (env: NodeJS.ProcessEnv): string | undefined => env.PATH ?? env.Path;
+
 // Development tools and their downloaded packages, in the home folder. Leave out anything that can hold a sign-in,
 // such as .npmrc, .config/git/credentials, .cargo/credentials.toml, .m2/settings.xml and the shell's startup files.
 const known = [
@@ -51,7 +54,7 @@ export function showPath(path: string): string {
 export function toolFolders(env: NodeJS.ProcessEnv): string[] {
   const home = homeOf(env);
   // On Windows Subsystem for Linux, /mnt/c holds the Windows programs, which can't be used from inside a sandbox.
-  const onPath = (env.PATH ?? "").split(delimiter).filter((path) => isAbsolute(path) && !/^\/mnt\/[a-z]\//.test(path));
+  const onPath = (pathOf(env) ?? "").split(delimiter).filter((path) => isAbsolute(path) && !/^\/mnt\/[a-z]\//.test(path));
   const paths = [...onPath.flatMap((path) => [path, join(path, "../lib"), join(path, "../libexec")]), ...known.map((path) => join(home, path))];
   // Never the home folder itself, or a folder that holds it.
   return [...new Set(paths.map((path) => resolve(path)))].filter((path) => path !== home && !isInside(path, home) && existsSync(path));

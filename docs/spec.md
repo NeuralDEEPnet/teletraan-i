@@ -46,7 +46,8 @@ Teletraan I starts the provider's own, unmodified program and tells it which lim
 | Network, Docker, localhost | Blocked | Blocked |
 | Environment variables that look like keys | Removed | Removed |
 | Settings files | None are loaded | The user's, but with our limits, and without hooks, apps, plugins and MCP servers |
-| Where the limits come from | Its sandbox on macOS and Linux. On Windows it asks before every command | Its sandbox on all three systems |
+| What enforces this | Its sandbox on macOS and Linux | Its sandbox on macOS and Linux |
+| On Windows | No sandbox, so it asks before every command | Its older sandboxes can't limit what is read, so it asks before every command. Its newest one, MXC, can. We have not tested that yet |
 
 If Claude Code can't start its sandbox on macOS or Linux, or Codex does not confirm the limits, the agent does no work.
 
@@ -65,7 +66,7 @@ Git data is read-only, because a worktree shares it with the user's own checkout
 ## Decisions
 
 - **Build fresh.** [Orca](https://github.com/stablyai/orca) (MIT) also runs many agents side by side. Its default is to skip approvals, which is the part we most want to get right, and it has more than 4 million lines under `src`. The cost is that we build our own terminal and diff screens.
-- **One sign-in per provider, in that provider's program.** Providers don't allow other apps to offer their subscription sign-in. Teletraan I shows what is signed in, and tells you what to run when something isn't.
+- **One sign-in per provider, in that provider's program.** Providers don't allow other apps to offer their subscription sign-in. Teletraan I shows what is signed in, and starts the provider's own sign-in when something isn't.
 
 ## Next
 

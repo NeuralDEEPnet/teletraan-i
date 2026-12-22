@@ -6,7 +6,7 @@ A control room for coding agents. Run Claude Code and Codex side by side on your
 
 ## Start
 
-You need [Node](https://nodejs.org) 22.18 or later, Git, and [Claude Code](https://code.claude.com/docs/en/setup) or [Codex](https://learn.chatgpt.com/docs) (or both), installed and signed in. On Linux you also need the sandbox tools: `sudo apt install bubblewrap socat`.
+You need [Node](https://nodejs.org) 22.18 or later, Git, and [Claude Code](https://code.claude.com/docs/en/setup) or [Codex](https://learn.chatgpt.com/docs) (or both), installed.
 
 ```sh
 git clone https://github.com/NeuralDEEPnet/teletraan-i
@@ -21,6 +21,28 @@ Then open it in the repo you want to work on:
 cd /path/to/your/repo
 teletraan
 ```
+
+It shows which tools are ready. Type `login claude` or `login codex` once for each one that isn't signed in yet. The sign-in happens in the provider's own program, and Teletraan I never sees or stores it.
+
+<details>
+<summary>One more step on Linux</summary>
+
+Agents are kept inside their copy by a sandbox that needs two packages:
+
+```sh
+sudo apt install bubblewrap socat
+```
+
+Ubuntu 24.04 and later also stop programs from making sandboxes. This lifts that for bubblewrap only:
+
+```sh
+sudo ln -sf /etc/apparmor.d/bwrap-userns-restrict /etc/apparmor.d/disable/
+sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict
+printf 'abi <abi/4.0>,\nprofile bwrap /usr/bin/bwrap flags=(unconfined) { userns, }\n' | sudo tee /etc/apparmor.d/bwrap
+sudo apparmor_parser -r /etc/apparmor.d/bwrap
+```
+
+</details>
 
 ## A job from start to finish
 
@@ -49,6 +71,8 @@ Kept on branch teletraan/heron-1f0c52aa. To bring it into your own: git merge te
 
 | Command | What it does |
 | --- | --- |
+| `tools` | Which tools are installed and signed in |
+| `login <tool>` | Signs in to a tool, in its own program |
 | `launch <task>` | Starts an agent in its own copy of the repo. `--tool codex` picks the tool. |
 | `status` | Every agent, what needs you, and files that two agents both changed |
 | `show <name>` | One agent, and what it did last |
@@ -80,13 +104,10 @@ An agent's copy starts from your last commit, so commit first if it should see y
 - **Your own settings don't loosen this.** Your Claude Code settings, hooks, skills, plugins and MCP servers are not loaded, and neither are the repo's. For Codex, your model and sign-in settings count, but your approval, sandbox, hook and MCP settings don't.
 - **Everything is logged** in `~/.teletraan/audit.jsonl`, on your computer only. The log holds commands and answers in full, which can include secrets, so treat it as private.
 
-Teletraan I never asks for, reads or stores your sign-ins. It starts the provider's own program, and you sign in there.
-
 ### Limits to know about
 
 - The walls around an agent are the sandboxes of Claude Code and Codex. They stop mistakes and most attacks, but their makers don't promise that they stop everything.
-- Claude Code has no sandbox on Windows, so it asks before each command there. In [WSL](https://learn.microsoft.com/windows/wsl/) it works as on Linux.
-- Some Linux systems block sandboxes for all programs. If every command fails, see [Claude Code's fix](https://code.claude.com/docs/en/sandbox-troubleshooting).
+- On Windows, neither tool can keep a command inside these limits, so agents ask before every command there. In [WSL](https://learn.microsoft.com/windows/wsl/) they work as on Linux.
 - What an agent reads goes to its provider's model, as in the provider's own app.
 - Treat an agent's copy like a download: look at its changes before you run them or open the folder in an editor.
 

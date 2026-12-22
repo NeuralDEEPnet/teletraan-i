@@ -2,13 +2,13 @@ import { realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { endTree, launch, outputOf } from "../process.ts";
-import { homeOf, isInside, secretNames, showPath, toolFolders, withoutSecrets } from "../reach.ts";
+import { homeOf, isInside, pathOf, secretNames, showPath, toolFolders, withoutSecrets } from "../reach.ts";
 import { ask, type AgentRun, type ApprovalRequest, type Outcome, type Provider, type Readiness, type RunOptions } from "../types.ts";
 import { commandFor, findExecutable } from "../which.ts";
 
 type Message = { id?: number | string; method?: string; params?: any; result?: any; error?: { code?: number; message: string } };
 
-const system = [
+const system = (env: NodeJS.ProcessEnv): string[] => process.platform === "win32" ? [env.SystemRoot, env.ProgramFiles, env["ProgramFiles(x86)"], env.ProgramData].filter((path) => path !== undefined) : [
   "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/etc", "/opt", "/nix", "/snap", "/var/lib",
   "/System", "/Library", "/Applications", "/private/etc", "/private/var/db", "/private/var/select",
 ];
@@ -18,7 +18,7 @@ function readable(options: RunOptions, env: NodeJS.ProcessEnv, executable: strin
   const home = homeOf(env);
   // Codex tells the model about the user's own skills, so it must be able to read them.
   const skills = [join(env.CODEX_HOME ?? join(home, ".codex"), "skills"), join(home, ".agents", "skills")];
-  const paths = [...system, ...toolFolders(env), ...skills, ...options.readOnly, programFolder(executable)];
+  const paths = [...system(env), ...toolFolders(env), ...skills, ...options.readOnly, programFolder(executable)];
   return paths.filter((path) => !paths.some((other) => isInside(other, path)));
 }
 
@@ -81,7 +81,7 @@ export const codex: Provider = {
   async check(from): Promise<Readiness> {
     const env = ownEnv(from);
     try {
-      const { ok, text } = await outputOf([...commandFor("codex", env.PATH), "login", "status"], env);
+      const { ok, text } = await outputOf([...commandFor("codex", pathOf(env)), "login", "status"], env);
       return ok ? { state: "ready", detail: text.replace(/^Logged in using /i, "") } : { state: "signed out" };
     } catch (error) {
       return { state: "not installed", detail: (error as Error).message };
@@ -102,7 +102,7 @@ export const codex: Provider = {
     let settle!: (outcome: Outcome) => void;
     const done = new Promise<Outcome>((resolve) => (settle = resolve));
 
-    const executable = options.executable ?? findExecutable("codex", env.PATH);
+    const executable = options.executable ?? findExecutable("codex", pathOf(env));
     const [program, ...args] = commandFor(executable);
     const child = launch(program, [...args, "app-server"], options.cwd, env);
 
@@ -203,7 +203,7 @@ export const codex: Provider = {
       });
       send({ method: "initialized" });
       const { account, requiresOpenaiAuth } = await call("account/read", { refreshToken: false });
-      if (requiresOpenaiAuth && !account) return finish("failed", "Codex is not signed in.");
+      if (requiresOpenaiAuth && !account) return finish("failed", "Codex is not signed in. To sign in, type: login codex");
       // Without a folder, this leaves out the repo's own settings, which we don't load either.
       const { config } = await call("config/read", { includeLayers: false });
       const started = await call(options.resume ? "thread/resume" : "thread/start", {

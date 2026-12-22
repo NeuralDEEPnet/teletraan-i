@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { copyFile, mkdir, rm } from "node:fs/promises";
+import { cp, mkdir, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -46,7 +46,8 @@ async function diff(workspace: Workspace, ...options: string[]): Promise<string>
   const index = join(workspace.gitDir, `teletraan-${randomBytes(4).toString("hex")}`);
   const env = { GIT_INDEX_FILE: index };
   try {
-    await copyFile(join(workspace.gitDir, "index"), index);
+    // Git needs the time of its index to notice a file that changed within a second of its last look.
+    await cp(join(workspace.gitDir, "index"), index, { preserveTimestamps: true });
     await safeGit(workspace, ["add", "--all"], env);
     return await safeGit(workspace, ["diff", "--cached", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", workspace.base, ...options], env);
   } finally {

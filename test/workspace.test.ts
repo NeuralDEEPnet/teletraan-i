@@ -35,6 +35,12 @@ describe("an agent's copy", { concurrency: 4, timeout: 60_000 }, () => {
     assert.equal(readFileSync(join(repo, "old.txt"), "utf8").replaceAll("\r", ""), "one\n2\n");
   });
 
+  test("a quick change of the same length is noticed", async (t) => {
+    const { workspace } = await open(t, { "a.txt": "old\n" });
+    putFiles(workspace.path, { "a.txt": "new\n" });
+    assert.deepEqual(await changedFiles(workspace), ["a.txt"]);
+  });
+
   test("a program that an agent plants for Git to run is never run", async (t) => {
     const { home, repo } = setup(t, { "a.txt": "a\n" });
     // The repo has a submodule, so Git looks inside that folder, which an agent can fill with a repo of its own.
