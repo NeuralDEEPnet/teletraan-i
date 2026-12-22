@@ -12,8 +12,13 @@ export type Action =
   | { write: string; content: string }
   /** Start a subagent that does this. */
   | { helper: Action }
+  /** Use one of Teletraan I's own tools. */
+  | { use: string; with: object }
   /** Start a reply and never finish it. */
   | "hang";
+
+/** What to do, which can depend on the last message from the person. */
+export type Script = Action | ((prompt: string) => Action);
 
 export interface FakeModel {
   url: string;
@@ -63,11 +68,12 @@ let lastId = 0;
 /** What Claude Code's model would send to take an action. */
 function claudeTool(action: Exclude<Action, "hang">): [name: string, input: object] {
   if ("helper" in action) return ["Agent", { description: "Get help", prompt: forHelper, subagent_type: "general-purpose" }];
+  if ("use" in action) return [`mcp__teletraan__${action.use}`, action.with];
   if ("write" in action) return ["Write", { file_path: action.write, content: action.content }];
   return ["Bash", { command: action.run, description: action.leave ?? "Test command", ...(action.leave ? { dangerouslyDisableSandbox: true } : {}) }];
 }
 
-export const fakeAnthropic = (action: Action) =>
+export const fakeAnthropic = (script: Script) =>
   serve("/v1/messages", (body, response) => {
     event(response, {
       type: "message_start",
@@ -76,12 +82,15 @@ export const fakeAnthropic = (action: Action) =>
         stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 },
       },
     });
+    // Only what came after the last message from the person counts as an answer.
+    const texts = ({ content }: any): string[] => (typeof content === "string" ? [content] : content.flatMap((part: any) => part.text ?? []));
+    const isPrompt = (message: any) => message.role === "user" && texts(message).some((text) => !text.startsWith("<"));
+    const sincePrompt = body.messages.slice(body.messages.findLastIndex(isPrompt));
+    const isAnswer = JSON.stringify(sincePrompt).includes('"tool_result"');
+    const action = typeof script === "function" ? script(texts(sincePrompt[0]).join("\n")) : script;
     if (action === "hang") return;
     const mine = "helper" in action && JSON.stringify(body.messages[0]).includes(forHelper) ? action.helper : action;
     const [name, input] = claudeTool(mine as Exclude<Action, "hang">);
-    // Only what came after the last message from the person counts as an answer.
-    const isPrompt = (message: any) => message.role === "user" && message.content.some?.((part: any) => part.type === "text" && !part.text.startsWith("<"));
-    const isAnswer = JSON.stringify(body.messages.slice(body.messages.findLastIndex(isPrompt))).includes('"tool_result"');
     const canAct = body.tools?.some((tool: any) => tool.name === name);
     const block = isAnswer || !canAct ? { type: "text", text: "" } : { type: "tool_use", id: `toolu_${++lastId}`, name, input: {} };
     const delta =
@@ -109,6 +118,7 @@ function codexTool(action: Exclude<Action, "hang">, step: number): object | unde
     return [helper("spawn_agent", { task_name: "helper", message: forHelper }), helper("wait_agent", { timeout_ms: 20_000 })][step];
   }
   if (step > 0) return undefined;
+  if ("use" in action) return code(`text(await tools.${action.use}(${JSON.stringify(action.with)}))`);
   if ("write" in action) {
     const patch = `*** Begin Patch\n*** Add File: ${action.write}\n+${action.content}\n*** End Patch`;
     return code(`text(await tools.apply_patch(${JSON.stringify(patch)}))`);
@@ -117,20 +127,21 @@ function codexTool(action: Exclude<Action, "hang">, step: number): object | unde
   return code(`text(await tools.exec_command(${JSON.stringify({ cmd: action.run, ...leaving })}))`);
 }
 
-export function fakeOpenAI(action: Action) {
+export function fakeOpenAI(script: Script) {
   let mainThread: string | undefined;
   return serve("/v1/responses", (body, response) => {
     event(response, { type: "response.created", response: { id: "resp_1" } });
-    if (action === "hang") return;
-    const thread = JSON.parse(body.client_metadata["x-codex-turn-metadata"]).thread_id;
-    mainThread ??= thread;
-    const mine = "helper" in action && thread !== mainThread ? action.helper : action;
     // A helper also sees everything its parent did, up to its own task. The reason for a no is not a new task.
     const isPrompt = (item: any) => {
       const text = JSON.stringify(item);
       return (item.type === "message" && item.role === "user" && !text.includes("The person said no")) || text.includes("Message Type: NEW_TASK");
     };
     const sincePrompt = body.input.slice(body.input.findLastIndex(isPrompt));
+    const action = typeof script === "function" ? script(sincePrompt[0].content.map((part: any) => part.text).join("\n")) : script;
+    if (action === "hang") return;
+    const thread = JSON.parse(body.client_metadata["x-codex-turn-metadata"]).thread_id;
+    mainThread ??= thread;
+    const mine = "helper" in action && thread !== mainThread ? action.helper : action;
     const step = sincePrompt.filter((item: any) => /_call_output$/.test(item.type)).length;
     const item = codexTool(mine as Exclude<Action, "hang">, step) ?? {
       type: "message", id: `msg_${++lastId}`, role: "assistant", content: [{ type: "output_text", text: "All done." }],

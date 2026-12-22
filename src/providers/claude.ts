@@ -1,8 +1,8 @@
 import type { ChildProcess } from "node:child_process";
-import { query } from "@anthropic-ai/claude-agent-sdk";
+import { createSdkMcpServer, query, tool } from "@anthropic-ai/claude-agent-sdk";
 import { endTree, killTree, launch, outputOf } from "../process.ts";
 import { homeOf, pathOf, secretNames, toolFolders, withoutSecrets } from "../reach.ts";
-import { ask, type AgentRun, type Outcome, type Provider, type Readiness, type RunOptions } from "../types.ts";
+import { ask, type AgentRun, type HostTool, type Outcome, type Provider, type Readiness, type RunOptions } from "../types.ts";
 import { commandFor, findExecutable } from "../which.ts";
 
 // Only these, so that an update to Claude Code can't quietly add a tool that reaches outside.
@@ -21,6 +21,15 @@ function describe({ command, description, dangerouslyDisableSandbox, ...rest }: 
   const options = Object.entries(rest).map(([name, value]) => `${name}: ${typeof value === "string" ? value : JSON.stringify(value)}`);
   return [...(typeof command === "string" ? [command] : []), ...options].join("\n");
 }
+
+const hostPrefix = "mcp__teletraan__";
+const hostServer = (tools: HostTool[]) =>
+  createSdkMcpServer({
+    name: "teletraan",
+    alwaysLoad: true,
+    tools: tools.map(({ name, description, input, run }) =>
+      tool(name, description, input, async (given) => ({ content: [{ type: "text", text: await run(given) }] }))),
+  });
 
 const ownEnv = (env = process.env) => withoutSecrets(env, /^(ANTHROPIC|CLAUDE)_/);
 
@@ -82,7 +91,8 @@ export const claude: Provider = {
         },
         systemPrompt: { type: "preset", preset: "claude_code", append: options.instructions },
         tools,
-        // No settings files and no MCP servers. A repo's own could run programs, and the user's could open the sandbox.
+        mcpServers: options.tools && { teletraan: hostServer(options.tools) },
+        // No settings files and no other MCP servers. A repo's own could run programs, and the user's could open the sandbox.
         settingSources: [],
         strictMcpConfig: true,
         settingsDelivery: "initialize",
@@ -105,6 +115,7 @@ export const claude: Provider = {
         // File edits inside the copy don't ask. Everything the sandbox can't contain comes to canUseTool.
         permissionMode: "acceptEdits",
         canUseTool: async (name, toolInput, { signal, blockedPath }) => {
+          if (name.startsWith(hostPrefix)) return { behavior: "allow", updatedInput: toolInput };
           const detail = describe(toolInput);
           const request = {
             action: actions[name] ?? name,
@@ -134,7 +145,7 @@ export const claude: Provider = {
             for (const block of item.message.content) {
               // What a subagent says goes to the agent that started it.
               if (block.type === "text" && !item.parent_tool_use_id) options.onEvent({ type: "text", text: block.text });
-              if (block.type === "tool_use") {
+              if (block.type === "tool_use" && !block.name.startsWith(hostPrefix)) {
                 options.onEvent({ type: "tool", tool: actions[block.name] ?? block.name, detail: describe(block.input as Record<string, unknown>) });
               }
             }

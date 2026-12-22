@@ -25,39 +25,59 @@ async function git(args: string[], env?: NodeJS.ProcessEnv): Promise<string> {
   }
 }
 
-/** Gives an agent its own git worktree and branch, outside the user's checkout. */
-export async function createWorkspace(repo: string, id: string, root = join(homedir(), ".teletraan", "worktrees")): Promise<Workspace> {
+// A planted setting or hook could run a program with the user's rights.
+const noPrograms = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"];
+
+/** Gives an agent its own git worktree and branch, outside the user's checkout. It starts from another agent's snapshot if one is given. */
+export async function createWorkspace(repo: string, id: string, root = join(homedir(), ".teletraan", "worktrees"), snapshot?: string): Promise<Workspace> {
   const top = (await git(["-C", repo, "rev-parse", "--show-toplevel"])).trim();
   const branch = `teletraan/${id}`;
   const path = join(root, basename(top), id);
   await mkdir(dirname(path), { recursive: true });
-  await git(["-C", top, "worktree", "add", "-b", branch, path]);
+  // What an agent wrote must not choose where Git LFS connects to.
+  if (snapshot) await git(["-C", top, ...noPrograms, "worktree", "add", "-b", branch, path, snapshot], { GIT_LFS_SKIP_SMUDGE: "1" });
+  else await git(["-C", top, "worktree", "add", "-b", branch, path]);
   const facts = await git(["-C", path, "rev-parse", "HEAD", "--path-format=absolute", "--git-dir", "--git-common-dir"]);
   const [base, gitDir, commonDir] = facts.trim().split(/\r?\n/) as [string, string, string];
   return { path, branch, base, gitDir: resolve(gitDir), commonDir: resolve(commonDir) };
 }
 
-/** Runs Git on a copy without trusting what the agent left there. A planted setting or hook could run a program. */
+/** Runs Git on a copy without trusting what the agent left there. */
 const safeGit = ({ gitDir, path }: Workspace, args: string[], env?: NodeJS.ProcessEnv) =>
-  git(["--git-dir", gitDir, "--work-tree", path, "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", ...args], env);
+  git(["--git-dir", gitDir, "--work-tree", path, ...noPrograms, ...args], env);
 
-/** Everything the agent changed since it started, new files included. Leaves the copy as it was. */
-async function diff(workspace: Workspace, ...options: string[]): Promise<string> {
+/** Lets Git see the copy as it is now, new files included, and leaves the copy's own index alone. */
+async function withEverything<T>(workspace: Workspace, use: (env: NodeJS.ProcessEnv) => Promise<T>): Promise<T> {
   const index = join(workspace.gitDir, `teletraan-${randomBytes(4).toString("hex")}`);
   const env = { GIT_INDEX_FILE: index };
   try {
     // Git needs the time of its index to notice a file that changed within a second of its last look.
     await cp(join(workspace.gitDir, "index"), index, { preserveTimestamps: true });
     await safeGit(workspace, ["add", "--all"], env);
-    return await safeGit(workspace, ["diff", "--cached", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", workspace.base, ...options], env);
+    return await use(env);
   } finally {
     await rm(index, { force: true });
   }
 }
 
+/** Everything the agent changed since it started. */
+const diff = (workspace: Workspace, ...options: string[]) =>
+  withEverything(workspace, (env) => safeGit(workspace, ["diff", "--cached", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", workspace.base, ...options], env));
+
 export const changedFiles = async (workspace: Workspace) => (await diff(workspace, "--name-only", "-z")).split("\0").filter(Boolean);
 export const changeSummary = (workspace: Workspace) => diff(workspace, "--stat");
 export const changesTo = (workspace: Workspace, file: string) => diff(workspace, "--", `:(top,literal)${file}`);
+
+/** Saves the copy as it is now in a commit on no branch, so that other agents can read it or start from it. */
+export const takeSnapshot = (workspace: Workspace): Promise<string> =>
+  withEverything(workspace, async (env) => {
+    const tree = (await safeGit(workspace, ["write-tree"], env)).trim();
+    const [head, headTree] = (await safeGit(workspace, ["rev-parse", "HEAD", "HEAD^{tree}"])).trim().split(/\r?\n/) as [string, string];
+    if (tree === headTree) return head;
+    const [name, email] = ["Teletraan I", "teletraan@localhost"];
+    const author = { GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email };
+    return (await safeGit(workspace, ["commit-tree", tree, "-p", head, "-m", "Work in progress"], author)).trim();
+  });
 
 /** Commits the agent's changes to its branch. Returns false when there is nothing to commit. */
 export async function keepChanges(workspace: Workspace, message: string): Promise<boolean> {

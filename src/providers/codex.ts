@@ -1,6 +1,7 @@
 import { realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { z } from "zod";
 import { endTree, launch, outputOf } from "../process.ts";
 import { homeOf, isInside, pathOf, secretNames, showPath, toolFolders, withoutSecrets } from "../reach.ts";
 import { ask, type AgentRun, type ApprovalRequest, type Outcome, type Provider, type Readiness, type RunOptions } from "../types.ts";
@@ -132,7 +133,19 @@ export const codex: Provider = {
       settle(result);
     };
 
+    const runHostTool = async ({ tool: name, arguments: given }: any): Promise<{ success: boolean; text: string }> => {
+      const tool = options.tools?.find((tool) => tool.name === name);
+      if (!tool) return { success: false, text: `There is no tool called ${name}` };
+      const input = z.object(tool.input).safeParse(given);
+      if (!input.success) return { success: false, text: z.prettifyError(input.error) };
+      return tool.run(input.data).then((text) => ({ success: true, text }), (error: Error) => ({ success: false, text: error.message }));
+    };
+
     const handleRequest = async ({ id, method, params }: Message) => {
+      if (method === "item/tool/call") {
+        const { success, text } = await runHostTool(params);
+        return send({ id, result: { success, contentItems: [{ type: "inputText", text }] } });
+      }
       if (method !== "item/commandExecution/requestApproval" && method !== "item/fileChange/requestApproval") {
         // Anything we do not understand is refused, never waved through.
         return send({ id, error: { code: -32601, message: `Unsupported request: ${method}` } });
@@ -216,6 +229,7 @@ export const codex: Provider = {
         permissions: "teletraan",
         approvalPolicy: "on-request",
         approvalsReviewer: "user",
+        dynamicTools: options.tools?.map(({ name, description, input }) => ({ type: "function", name, description, inputSchema: z.toJSONSchema(z.object(input)) })),
         config: limits(options, env, executable, config),
       });
       // An older Codex ignores what it does not know, and would run with the user's own settings instead.

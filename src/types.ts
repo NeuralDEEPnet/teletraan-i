@@ -1,3 +1,5 @@
+import type { ZodRawShape } from "zod";
+
 /** What every provider plug-in reports, whatever tool it drives. */
 export type AgentEvent =
   | { type: "started"; sessionId: string }
@@ -25,6 +27,14 @@ export interface ApprovalRequest {
 
 export type Approver = (request: ApprovalRequest, signal: AbortSignal) => Promise<Answer>;
 
+/** Something Teletraan I does for an agent. It runs without asking the person, so it must not reach anything new. */
+export interface HostTool {
+  name: string;
+  description: string;
+  input: ZodRawShape;
+  run(input: any): Promise<string>;
+}
+
 export interface RunOptions {
   prompt: string;
   /** Carries on with this earlier session. */
@@ -35,6 +45,7 @@ export interface RunOptions {
   cwd: string;
   /** Paths outside the copy that its commands may read, but never change. */
   readOnly: string[];
+  tools?: HostTool[];
   approve: Approver;
   onEvent: (event: AgentEvent) => void;
   model?: string;

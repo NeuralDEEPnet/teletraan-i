@@ -15,10 +15,12 @@ describe("command line, without a terminal", { concurrency: 4, timeout: 60_000 }
     return { out, err, code, home };
   };
 
+  const useModel = (url: string) => ({ ANTHROPIC_BASE_URL: url, ANTHROPIC_API_KEY: "test-only", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" });
+
   test("help explains every command", async (t) => {
     for (const args of [["help"], ["--help"]]) {
       const { out, code } = await run(t, args);
-      assert.match(out, /^Usage: teletraan[^]*launch <task>[^]*approve <number>/);
+      assert.match(out, /^Usage: teletraan[^]*\/approve <number>[^]*\/launch <task>/);
       assert.equal(code, 0);
     }
   });
@@ -35,12 +37,23 @@ describe("command line, without a terminal", { concurrency: 4, timeout: 60_000 }
   test("an agent works to the end, but nobody can approve anything", async (t) => {
     const model = await fakeAnthropic({ run: "npm publish", leave: "The release needs it" });
     t.after(() => model.close());
-    const env = { ANTHROPIC_BASE_URL: model.url, ANTHROPIC_API_KEY: "test-only", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", PATH: process.env.PATH };
-    const { out, err, code } = await run(t, ["launch", "Publish it"], env);
+    const { out, err, code } = await run(t, ["launch", "Publish it"], useModel(model.url));
     assert.equal(code, 0, out + err);
     assert.match(out, /Heron's request was refused: npm publish/);
     assert.match(out, /Heron \| All done\.\nHeron is finished\./);
     assert.ok(model.requests.at(-1)!.includes("Nobody is here to approve this."));
+  });
+
+  test("a goal in plain words goes to the coordinator, which works on until its agents are finished", async (t) => {
+    const model = await fakeAnthropic((prompt) => {
+      if (prompt.includes("Say hello")) return { use: "start_agent", with: { task: "Write the file" } };
+      return prompt.includes("Write the file") ? { run: "echo hello > hello.txt" } : { run: prompt.match(/git diff --binary .*/)![0] };
+    });
+    t.after(() => model.close());
+    const { out, err, code } = await run(t, ["Say hello"], useModel(model.url));
+    assert.equal(code, 0, out + err);
+    assert.match(out, /Teletraan starts Heron \(claude\): Write the file/);
+    if (process.platform !== "win32") assert.match(out, /Teletraan is finished\. It changed 1 file\./);
   });
 
   test("a launch that can't work ends with a failure", async (t) => {

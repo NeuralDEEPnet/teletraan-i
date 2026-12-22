@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { existsSync, writeFileSync } from "node:fs";
+import { execSync } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -8,7 +9,7 @@ import { claude } from "../src/providers/claude.ts";
 import { codex } from "../src/providers/codex.ts";
 import type { Provider } from "../src/types.ts";
 import { findExecutable } from "../src/which.ts";
-import { fakeAnthropic, fakeOpenAI } from "./fake-models.ts";
+import { fakeAnthropic, fakeOpenAI, type Action, type Script } from "./fake-models.ts";
 import { cleanEnv, puppet, putFiles, setup, until } from "./setup.ts";
 
 const yes = { allow: true } as const;
@@ -143,11 +144,11 @@ describe("control room", { concurrency: 4, timeout: 60_000 }, () => {
     assert.throws(() => room.launch("three", { provider: "nothing", repo: home }), /no tool called nothing/);
   });
 
-  test("Claude Code and Codex work side by side, and one queue holds the requests of both", async (t) => {
+  /** A room with the real programs, each on its own stand-in model. */
+  const openReal = async (t: TestContext, scripts: { claude: Script; codex: Script }) => {
+    t.after(() => room.stopAll());
     const { repo, home, worktrees } = setup(t);
-    const [forClaude, forCodex] = [join(home, "claude.txt"), join(home, "codex.txt")];
-    const write = (file: string) => ({ run: `echo hi > "${file}"`, leave: "I need to write there" });
-    const [anthropic, openai] = [await fakeAnthropic(write(forClaude)), await fakeOpenAI(write(forCodex))];
+    const [anthropic, openai] = [await fakeAnthropic(scripts.claude), await fakeOpenAI(scripts.codex)];
     t.after(() => [anthropic, openai].forEach((model) => model.close()));
     putFiles(home, {
       ".codex/config.toml": `model = "gpt-6.1-sol"\nmodel_provider = "fake"\n[model_providers.fake]\nname = "Fake"\nbase_url = "${openai.url}/v1"\nwire_api = "responses"\n`,
@@ -156,16 +157,148 @@ describe("control room", { concurrency: 4, timeout: 60_000 }, () => {
       ...cleanEnv(home), CODEX_HOME: join(home, ".codex"),
       ANTHROPIC_BASE_URL: anthropic.url, ANTHROPIC_API_KEY: "test-only", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
     };
-    const using = (provider: Provider, executable: string): Provider => ({ ...provider, start: (options) => provider.start({ ...options, env, executable }) });
+    const using = (provider: Provider, executable: string): Provider => ({
+      ...provider, check: async () => ({ state: "ready" }), start: (options) => provider.start({ ...options, env, executable }),
+    });
+    const log: Entry[] = [];
     const room = new ControlRoom({
       providers: [using(claude, findExecutable("claude")), using(codex, findExecutable("codex", resolve("node_modules/.bin")))],
-      record() {}, attended: true, worktrees,
+      record: (entry) => log.push(entry), attended: true, worktrees,
     });
+    return { room, log, repo, home };
+  };
+
+  test("Claude Code and Codex work side by side, and one queue holds the requests of both", async (t) => {
+    const write = (name: string) => ({ run: `echo hi > "../../../../${name}"`, leave: "I need to write there" });
+    const { room, repo, home } = await openReal(t, { claude: write("claude.txt"), codex: write("codex.txt") });
     for (const provider of ["claude", "codex"]) room.launch("Write the file", { provider, repo });
     await until(() => room.pending.length === 2);
     for (const { number, agent } of room.pending) room.answer(number, { allow: agent.provider === "codex" }, true);
     await until(() => room.agents.every((agent) => agent.state === "completed"));
-    assert.ok(!existsSync(forClaude), "Claude Code was refused");
-    assert.ok(existsSync(forCodex), "Codex was approved");
+    assert.ok(!existsSync(join(home, "claude.txt")), "Claude Code was refused");
+    assert.ok(existsSync(join(home, "codex.txt")), "Codex was approved");
+  });
+
+  for (const [lead, helper] of [["claude", "codex"], ["codex", "claude"]] as const) {
+    test(`${lead} coordinates: it starts an agent on ${helper}, and takes over what that wrote`, async (t) => {
+      const script = (prompt: string): Action => {
+        if (prompt.includes("Say hello")) return { use: "start_agent", with: { task: "Write the file", tool: helper } };
+        if (prompt.includes("Write the file")) return { run: "echo hello > hello.txt" };
+        return { run: prompt.match(/git diff --binary .*/)![0] };
+      };
+      const { room, log, repo } = await openReal(t, { claude: script, codex: script });
+      const coordinator = room.direct("Say hello", { provider: lead, repo });
+      const allDone = () => room.agents.length === 2 && room.agents.every((agent) => agent.state === "completed") && log.some((entry) => entry.type === "told");
+      await until(() => {
+        // On Windows, agents ask before every command.
+        room.pending.forEach(({ number }) => room.answer(number, yes, true));
+        return allDone();
+      });
+      assert.match(readFileSync(join(coordinator.workspace!.path, "hello.txt"), "utf8"), /hello/, JSON.stringify(log, null, 1));
+      assert.equal(room.agents[1]!.provider, helper);
+    });
+  }
+});
+
+describe("coordinator", { concurrency: 4, timeout: 60_000 }, () => {
+  const open = (t: TestContext, options: Partial<RoomOptions> = {}) => {
+    t.after(() => room.stopAll());
+    const { repo, worktrees } = setup(t, { "page.txt": "old\n" });
+    const { provider, runs } = puppet();
+    const log: Entry[] = [];
+    const room = new ControlRoom({ providers: [provider, { ...provider, id: "other", check: async () => ({ state: "signed out" }) }], record: (entry) => log.push(entry), attended: true, worktrees, ...options });
+    const say = (text: string) => room.direct(text, { provider: "puppet", repo });
+    const run = async (number: number) => {
+      await until(() => runs.length >= number, `run ${number}`);
+      const { options, finish } = runs[number - 1]!;
+      const use = async (name: string, input: object) => options.tools!.find((tool) => tool.name === name)!.run(input);
+      return { options, finish, use };
+    };
+    return { room, log, runs, say, run, repo };
+  };
+
+  test("its agents start from its copy, and it takes over what they did", async (t) => {
+    const { room, say, run } = open(t);
+    const coordinator = say("Renew the page");
+    const first = await run(1);
+    putFiles(first.options.cwd, { "plan.txt": "the plan\n" });
+    assert.equal(await first.use("start_agent", { task: "Write the page" }), "Heron is working on it.");
+    const agent = await run(2);
+    assert.equal(agent.options.tools, undefined, "an agent has no team of its own");
+    assert.equal(readFileSync(join(agent.options.cwd, "plan.txt"), "utf8").trim(), "the plan");
+    first.finish();
+    await until(() => coordinator.state === "completed");
+
+    putFiles(agent.options.cwd, { "page.txt": "new\n", "more.txt": "more\n" });
+    agent.options.onEvent({ type: "text", text: "I renewed it." });
+    agent.finish();
+    const second = await run(3);
+    assert.equal(second.options.resume, "session-1");
+    assert.match(second.options.prompt, /^Heron is finished\.\n\nWhat it said last:\nI renewed it\.\n\nWhat it changed:\n[^]*page\.txt[^]*None of your agents is busy now\.$/);
+    assert.ok(!second.options.prompt.includes("plan.txt"), "the plan was there before");
+    execSync(second.options.prompt.match(/git diff --binary .*/)![0], { cwd: second.options.cwd });
+    assert.equal(readFileSync(join(second.options.cwd, "page.txt"), "utf8").trim(), "new");
+
+    // It can send the agent back to work, and hears what is new since then.
+    assert.equal(await second.use("message_agent", { name: "heron", message: "Add a title" }), "Heron is working on it.");
+    const again = await run(4);
+    assert.deepEqual([again.options.prompt, again.options.cwd], ["Add a title", agent.options.cwd]);
+    putFiles(again.options.cwd, { "title.txt": "title\n" });
+    again.finish();
+    second.finish();
+    const third = await run(5);
+    const newest = execSync(third.options.prompt.match(/since its last report: (git diff .*)/)![1]!, { cwd: third.options.cwd }).toString();
+    assert.match(newest, /title\.txt/);
+    assert.doesNotMatch(newest, /page\.txt/);
+    assert.equal(room.agents.length, 2);
+  });
+
+  test("the person can always reach it, and it can't reach the person's own agents", async (t) => {
+    const { room, say, run, repo } = open(t, { maxAgents: 1 });
+    room.launch("My own task", { provider: "puppet", repo });
+    await run(1);
+    say("Renew the page");
+    const { use, finish, options } = await run(2);
+    assert.equal(options.prompt, "Renew the page");
+    assert.equal(await use("start_agent", { task: "one" }), "Swift starts when another agent is finished.");
+    await assert.rejects(use("message_agent", { name: "Heron", message: "Stop that" }), /no agent called Heron/);
+    await assert.rejects(use("stop_agent", { name: "Teletraan" }), /no agent called Teletraan/);
+    await assert.rejects(use("start_agent", { task: "two", tool: "other" }), /other can't be used now: signed out/);
+    assert.equal(await use("stop_agent", { name: "Swift" }), "Swift was stopped.");
+    finish();
+    say("And the title");
+    assert.equal((await run(3)).options.prompt, "And the title", "what it stopped itself is no news");
+  });
+
+  test("a stop from the person holds until they write again", async (t) => {
+    const { room, say, run, runs } = open(t);
+    const coordinator = say("Renew the page");
+    const { use, finish } = await run(1);
+    await use("start_agent", { task: "one" });
+    await use("start_agent", { task: "two" });
+    await run(3);
+    finish();
+    await until(() => coordinator.state === "completed");
+    await room.stop(room.agents[1]!);
+    const woken = await run(4);
+    assert.match(woken.options.prompt, /The person stopped Heron[^]*Still busy: Swift/);
+    await room.stop(coordinator);
+    assert.deepEqual(room.agents.map((agent) => agent.state), ["stopped", "stopped", "stopped"]);
+    await sleep(300);
+    assert.equal(runs.length, 4);
+    say("Go on");
+    assert.match((await run(5)).options.prompt, /The person stopped Swift[^]*Go on$/);
+  });
+
+  test("it can't keep its agents busy for ever without the person", async (t) => {
+    const { say, run } = open(t, { maxSteps: 2 });
+    say("Renew the page");
+    const { use, finish } = await run(1);
+    await use("start_agent", { task: "one" });
+    await use("message_agent", { name: "Heron", message: "more" });
+    await assert.rejects(use("start_agent", { task: "two" }), /Tell the person what is done/);
+    say("Go on");
+    await use("start_agent", { task: "two" });
+    finish();
   });
 });
