@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { stripTypeScriptTypes } from "node:module";
 import { extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, powerSaveBlocker, protocol, shell, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, powerSaveBlocker, protocol, session, shell, type IpcMainInvokeEvent } from "electron";
 import type { Entry } from "../core.ts";
 import { outputOf } from "../process.ts";
 import { providers, sandboxHelp } from "../room.ts";
@@ -262,6 +262,9 @@ async function useShellPath(): Promise<void> {
   process.env.PATH = text.split(mark)[1] || process.env.PATH;
 }
 
+// Chromium would fetch updates and word lists from Google, and this app talks to nobody by itself.
+for (const service of ["disable-background-networking", "disable-component-update"]) app.commandLine.appendSwitch(service);
+
 let isQuitting = false;
 app.on("before-quit", () => (isQuitting = true));
 // Handled where each window closes, because a window first stops its agents.
@@ -285,6 +288,7 @@ else {
     // Not sooner, because Electron sets its own answer to these first, and that one asks the person.
     for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => void leaveNow());
     protocol.handle("teletraan", serve);
+    session.defaultSession.setSpellCheckerEnabled(false);
     ipcMain.handle("call", onCall);
     Menu.setApplicationMenu(Menu.buildFromTemplate([
       ...(process.platform === "darwin" ? [{ role: "appMenu" as const }] : []),

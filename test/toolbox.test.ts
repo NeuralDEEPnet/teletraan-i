@@ -45,7 +45,7 @@ test("signing in stays between the person and the tool's own program", { timeout
   await until(() => toolbox.signInPage("claude"), "the link");
   const before = changes;
   putFiles(folder, { "signed-in": "" });
-  await until(() => claude().state === "ready", "it to look again");
+  await until(() => claude().state === "ready" && !claude().signingIn, "it to look again");
   assert.deepEqual(claude(), { id: "claude", name: "Claude Code", state: "ready", detail: "test plan", signingIn: false });
   assert.ok(changes > before);
 });

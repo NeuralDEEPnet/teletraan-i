@@ -37,3 +37,34 @@ jobs:
           sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
       - run: ${{ runner.os == 'Linux' && 'xvfb-run -a npm test' || 'npm test' }}
         timeout-minutes: 8
+
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: git archive --format=tar.gz --prefix=teletraan-i/ --output=program.tar.gz HEAD
+      - name: Install on Linux or a Mac, as the README says
+        if: runner.os != 'Windows'
+        run: TELETRAAN_FROM="file://$PWD/program.tar.gz" sh install.sh
+      - name: Install on Windows, as the README says
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $env:TELETRAAN_FROM = "program.tar.gz"
+          Get-Content install.ps1 -Raw | Invoke-Expression
+          Add-Content $env:GITHUB_PATH "$env:APPDATA\npm"
+      - run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        shell: bash
+      - run: teletraan help
+      - run: teletraan app .
+        if: runner.os != 'Linux'

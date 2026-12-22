@@ -13,7 +13,8 @@ import { commonDirOf } from "./workspace.ts";
 
 export const providers: Provider[] = [claude, codex];
 
-const folder = join(homedir(), ".teletraan");
+/** What Teletraan I keeps on this computer. */
+export const folder = join(homedir(), ".teletraan");
 export const logFile = join(folder, "audit.jsonl");
 
 export interface OpenOptions extends Pick<RoomOptions, "attended" | "maxAgents" | "maxMinutes"> {

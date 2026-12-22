@@ -5,13 +5,16 @@ import { clearLine, createInterface, cursorTo } from "node:readline";
 import { parseArgs, styleText } from "node:util";
 import { help, readLine } from "./console.ts";
 import { isBusy } from "./core.ts";
+import { openApp } from "./open-app.ts";
 import { canMakeSandbox, openRoom, providers, sandboxHelp } from "./room.ts";
 import { commandFor } from "./which.ts";
 
 const usage = `Usage: teletraan [options] ["what you want done" | command]
+       teletraan app [folder]
 
 Opens the control room for the repo in this folder. Say what you want done, in your own words.
 Teletraan plans it, runs the agents, checks their work and reports back.
+"teletraan app" opens the same in a window.
 
 Options
   --repo      the repo to work on, if not this folder
@@ -54,6 +57,11 @@ const { repo, tool, maxAgents, maxMinutes, command } = given;
 if (command[0] === "help") {
   console.log(usage);
   process.exit(0);
+}
+if (command[0] === "app") {
+  const problem = await openApp(resolve(command[1] ?? repo)).catch((error: Error) => error.message);
+  if (problem) console.error(problem);
+  process.exit(problem ? 1 : 0);
 }
 /** These print something and are finished, also in a terminal. */
 const lookupOnly = ["log", "tools", "clean"].includes(command[0]!);
