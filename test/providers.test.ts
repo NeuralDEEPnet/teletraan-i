@@ -224,6 +224,15 @@ for (const { provider, fake, executable, configure, looseHome } of cases) {
       });
     }
 
+    check("a program runs where only the home folder has a package.json", async (t) => {
+      const files = { "hello.js": "require('node:fs').writeFileSync('said.txt', 'hello')" };
+      const fill = (home: string) => putFiles(home, { "package.json": "{}" });
+      const { run, asked, inCopy, story } = await begin(t, { run: "node hello.js" }, { files, fill, answer: contained ? no : yes });
+      assert.equal(await run.done, "completed", story());
+      if (contained) assert.deepEqual(asked, []);
+      assert.ok(existsSync(inCopy("said.txt")), story());
+    });
+
     check("a plan that is used up is told apart from other failures, with the time when there is more", async (t) => {
       // Only a plan has such a limit, and not an API key.
       const env = provider === claude ? { ANTHROPIC_API_KEY: undefined, CLAUDE_CODE_OAUTH_TOKEN: "test-only" } : {};
