@@ -121,3 +121,15 @@ for (const { provider, fake, executable, env } of cases) {
     assert.ok(!existsSync(join(workspace.path, "marker.txt")));
   });
 }
+
+test("codex: a signed-out Codex fails straight away and says how to sign in", { timeout: 60_000 }, async (t) => {
+  const { repo, home } = setup(t);
+  const events: AgentEvent[] = [];
+  const run = codex.start({
+    prompt: "Hello", cwd: repo, approve: async () => "deny", onEvent: (event) => events.push(event),
+    executable: findExecutable("codex", resolve("node_modules/.bin")),
+    env: { ...pathOnly, HOME: home, USERPROFILE: home, CODEX_HOME: home },
+  });
+  assert.equal(await run.done, "failed");
+  assert.match(JSON.stringify(events), /codex login/);
+});

@@ -119,6 +119,8 @@ export const codex: Provider = {
     void (async () => {
       await call("initialize", { clientInfo: { name: "teletraan_i", title: "Teletraan I", version: "0.0.1" } });
       send({ method: "initialized" });
+      const { account, requiresOpenaiAuth } = await call("account/read", { refreshToken: false });
+      if (requiresOpenaiAuth && !account) return finish("failed", "Codex is not signed in. Run `codex login`, then try again.");
       const { thread } = await call("thread/start", {
         cwd: options.cwd,
         model: options.model,
