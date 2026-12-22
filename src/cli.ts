@@ -10,6 +10,7 @@ import { ControlRoom, type Agent, type Entry } from "./core.ts";
 import { openLog } from "./log.ts";
 import { claude } from "./providers/claude.ts";
 import { codex } from "./providers/codex.ts";
+import { outputOf } from "./process.ts";
 import { isOpen, markOpen, readRecords, saveRecord, type EarlierRoom } from "./records.ts";
 import type { Provider } from "./types.ts";
 import { commandFor } from "./which.ts";
@@ -171,7 +172,15 @@ terminal?.on("line", async (line) => {
   print(await act(typed.command));
 });
 
+/** Linux needs two packages, and Ubuntu a setting as well, before a program can make a sandbox. */
+async function canMakeSandbox(): Promise<boolean> {
+  if (process.platform !== "linux") return true;
+  const tries = [["bwrap", "--unshare-all", "--ro-bind", "/", "/", "true"], ["socat", "-V"]].map((command) => outputOf(command, process.env));
+  return (await Promise.all(tries)).every(({ ok }) => ok);
+}
+
 if (terminal) {
+  void canMakeSandbox().then((can) => can || print("This computer doesn't let agents make their sandbox yet. The step that is missing: https://github.com/NeuralDEEPnet/teletraan-i#start"));
   print(`Teletraan I works on copies of ${repo}.\nSay what you want done, or type /help.`);
   void desk.welcome().then(print, () => print(`${repo} is not a Git repository. Teletraan I needs one to work on.`));
 }

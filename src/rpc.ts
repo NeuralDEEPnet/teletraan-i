@@ -8,6 +8,7 @@ export interface Request {
 }
 
 export interface Peer {
+  pid: number | undefined;
   call(method: string, params: unknown): Promise<any>;
   notify(method: string, params?: unknown): void;
   /** Settles with the reason once the program has ended. */
@@ -65,6 +66,7 @@ export function connect([program, ...args]: string[], cwd: string, env: NodeJS.P
   void ended.then((reason) => waiting.forEach(({ reject }) => reject(new Error(reason))));
 
   return {
+    pid: child.pid,
     call: (method, params) =>
       new Promise((resolve, reject) => {
         waiting.set(++lastId, { resolve, reject });

@@ -146,7 +146,6 @@ describe("console", { concurrency: 4, timeout: 60_000 }, () => {
     assert.deepEqual(screen.filter(Boolean).map((line) => line.split("\n")[line.startsWith("\n") ? 1 : 0]), [
       "Teletraan (puppet) takes the task: Renew the page and show me",
       `Teletraan is working in ${room.coordinator!.workspace!.path}`,
-      "You to Teletraan: status of the title?",
       "Teletraan starts Heron (puppet): Write the page",
       "#1 Heron asks for a command outside its limits",
       "Heron's request was approved: npm install",

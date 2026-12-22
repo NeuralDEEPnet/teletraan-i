@@ -277,8 +277,9 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, earlier 
 
     say: (text) =>
       orReason(async () => {
-        const agent = room.direct(text, { provider: room.coordinator?.provider ?? (await pickTool()), repo });
-        return agent.state === "working" && agent.sessionId ? `${agent.name} reads this when it finishes what it is doing.` : "";
+        const isBusy = room.coordinator?.state === "working";
+        const { name } = room.direct(text, { provider: room.coordinator?.provider ?? (await pickTool()), repo });
+        return isBusy ? `${name} reads this when it finishes what it is doing.` : "";
       }),
 
     async welcome() {
@@ -292,7 +293,8 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, earlier 
 
     headline(entry) {
       const agent = room.agents.find(({ id }) => id === entry.agent)!;
-      if (entry.type === "started") return "";
+      // The person just typed what they told an agent.
+      if (entry.type === "started" || (entry.type === "told" && !entry.by)) return "";
       if (entry.type === "asked") return `\n${needsYou(entry, entry.name)}`;
       // The details of what the coordinator's agents do are in the log, and under /show.
       if (agent.onTeam && ["working", "text", "tool"].includes(entry.type)) return "";

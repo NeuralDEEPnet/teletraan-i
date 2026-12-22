@@ -32,6 +32,7 @@ The tests drive the real Claude Code 2.1.354 and Codex 0.179.0 programs against 
 - **Providers** (`src/providers`): one plug-in per tool. Each one starts a run, reports events, asks for approval and stops. Each is under 250 lines.
 - **Copies** (`src/workspace.ts`): one Git worktree and branch per agent.
 - **Log** (`src/log.ts`): one JSON line per event.
+- **Records** (`src/records.ts`): one file per agent next to its copy, so that a later run can carry on with it.
 - **Console** (`src/console.ts`) and **command line** (`src/cli.ts`): thin layers over the core. The desktop app will be another one, so all of them show the same state.
 
 TypeScript on Node, because the official ways to run both tools work well from it, and Electron can use the same core unchanged.
@@ -82,12 +83,11 @@ Git data is read-only, because a worktree shares it with the user's own checkout
 
 ## Next
 
-1. **Pick up where you left off.** Closing the terminal stops the agents. Their copies and sessions stay, and Teletraan I should offer to carry on with them.
-2. **Plug-ins.** One plug-in for the [Agent Client Protocol](https://agentclientprotocol.com) opens the door to dozens of agents, and to your own. Those agents bring no sandbox of their own, so Teletraan I has to supply one.
-3. **The control room.** An orange metal console with glowing blue screens, all in original art. Status is never shown by color alone. Every agent and what needs you on one screen, with builds on the three systems.
+1. **Plug-ins.** One plug-in for the [Agent Client Protocol](https://agentclientprotocol.com) opens the door to dozens of agents, and to your own. Those agents bring no sandbox of their own, so Teletraan I has to supply one.
+2. **The control room.** An orange metal console with glowing blue screens, all in original art. Status is never shown by color alone. Every agent and what needs you on one screen, with builds on the three systems.
 
 ## Open questions
 
 1. **Claude subscriptions.** [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance) let people sign in to the unmodified Claude Code with their own subscription. They also tell developers of products, including those using the Agent SDK, to use API keys. We use the Agent SDK to run the user's own Claude Code, so which rule applies needs an answer from Anthropic before a public release. The fallback is to show Claude Code in a plain terminal.
 2. **Interface changes.** `codex app-server` is marked experimental. We check that it confirmed our limits, but an update can still break the plug-in.
-3. **Fresh copies have no packages installed.** Each agent asks once to install them. A setup command per repo, approved once by the person, would save those questions.
+3. **Tests that need localhost.** On macOS the sandboxes block it, because it would also open the way to the person's own databases and servers. Such tests ask each time.

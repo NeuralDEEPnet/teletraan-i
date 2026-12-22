@@ -31,6 +31,9 @@ const hostServer = (tools: HostTool[]) =>
       tool(name, description, input, async (given) => ({ content: [{ type: "text", text: await run(given) }] }))),
   });
 
+// Its sandbox on Linux puts empty files in the way of ones that could run programs later.
+const aboutSandbox = "- Git can list files that you didn't make, such as .bashrc and .vscode. They belong to your sandbox and are not really there, so ignore them.";
+
 const ownEnv = (env = process.env) => agentEnv(env, /^(ANTHROPIC|CLAUDE)_/);
 
 /** Drives the user's own, unmodified Claude Code. Sign-in stays inside Claude Code. */
@@ -89,7 +92,7 @@ export const claude: Provider = {
           });
           return (child = started);
         },
-        systemPrompt: { type: "preset", preset: "claude_code", append: options.instructions },
+        systemPrompt: { type: "preset", preset: "claude_code", append: [options.instructions, ...(process.platform === "linux" ? [aboutSandbox] : [])].filter(Boolean).join("\n") },
         tools,
         mcpServers: options.tools && { teletraan: hostServer(options.tools) },
         // No settings files and no other MCP servers. A repo's own could run programs, and the user's could open the sandbox.

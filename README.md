@@ -83,6 +83,8 @@ You can write to Teletraan I at any time, also while it works. Anything that sta
 | `/tell <name> <message>` | Writes to one of the agents yourself |
 | `/stop <name>` or `/stop all` | Stops now, and keeps the files. Stopping Teletraan also stops its agents. |
 | `/launch <task>` | Starts one agent yourself, without the coordinator. `--tool codex` picks the tool. |
+| `/resume` | Carries on with what you did here last time, also after a crash |
+| `/clean` | Deletes old copies whose changes you kept |
 | `/log [words]` | Searches everything that happened |
 | `/tools` | Which tools are installed, and what each is signed in with |
 | `/login [tool]` | Signs in, in each tool's own program |
@@ -91,7 +93,7 @@ You can also give a goal or a command straight away, such as `teletraan "Fix the
 
 Four agents work at once, and the rest wait in line. Each may work for an hour on one message, not counting the time it waits for you. Change this with `teletraan --agents 6 --minutes 90`. After 20 tasks and messages to its agents, Teletraan I stops handing out work until you write again, so it can't use up your plan by going in circles.
 
-An agent's copy starts from your last commit, so commit first if it should see your latest changes. When you are finished with a copy, remove it with `git worktree remove <path>`.
+A copy starts from your last commit, so commit first if an agent should see your latest changes. Once you have merged what Teletraan I made, its next job starts from your newest commit. Packages are installed from your own npm, pnpm or Cargo cache where that works, and an agent asks when it needs to download more.
 
 ## What an agent can do
 

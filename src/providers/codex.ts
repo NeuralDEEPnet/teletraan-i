@@ -1,5 +1,5 @@
-import { realpathSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { readFileSync, readlinkSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { z } from "zod";
 import { homeOf, isInside, pathOf, secretNames, showPath, toolFolders, agentEnv } from "../reach.ts";
 import { connect, type Handlers, type Request } from "../rpc.ts";
@@ -12,16 +12,16 @@ const system = (env: NodeJS.ProcessEnv): string[] => process.platform === "win32
 ];
 
 /** What commands may read. Leaves out folders inside another one on the list, which can break Codex's sandbox on Linux. */
-function readable(options: RunOptions, env: NodeJS.ProcessEnv, executable: string): string[] {
+function readable(options: RunOptions, env: NodeJS.ProcessEnv, programs: string[]): string[] {
   const home = homeOf(env);
   // Codex tells the model about the user's own skills, so it must be able to read them.
   const skills = [join(env.CODEX_HOME ?? join(home, ".codex"), "skills"), join(home, ".agents", "skills")];
-  const paths = [...system(env), ...toolFolders(env), ...skills, ...options.readOnly, programFolder(executable)];
+  const paths = [...system(env), ...toolFolders(env), ...skills, ...options.readOnly, ...programs];
   return paths.filter((path) => !paths.some((other) => isInside(other, path)));
 }
 
 /** What Codex may do without asking. These win over the user's own Codex settings. */
-const limits = (options: RunOptions, env: NodeJS.ProcessEnv, executable: string, userConfig: any) => ({
+const limits = (options: RunOptions, env: NodeJS.ProcessEnv, programs: string[], userConfig: any) => ({
   permissions: {
     teletraan: {
       // This lists what can be read, instead of what can't. After a "deny" entry, Codex would keep even
@@ -31,7 +31,7 @@ const limits = (options: RunOptions, env: NodeJS.ProcessEnv, executable: string,
         ":workspace_roots": { ".": "write", ".git": "read" },
         ":tmpdir": "write",
         ":slash_tmp": "write",
-        ...Object.fromEntries(readable(options, env, executable).map((path) => [path, "read"])),
+        ...Object.fromEntries(readable(options, env, programs).map((path) => [path, "read"])),
       },
       network: { enabled: false },
     },
@@ -46,10 +46,18 @@ const limits = (options: RunOptions, env: NodeJS.ProcessEnv, executable: string,
   shell_environment_policy: { ignore_default_excludes: false, exclude: secretNames(env) },
 });
 
-/** Codex starts itself again inside its sandbox. From npm, that program is in a package next to the one on the PATH. */
-function programFolder(executable: string): string {
-  const program = realpathSync(executable);
-  return program.endsWith(".js") ? resolve(program, "../../..") : dirname(program);
+/**
+ * The folders of the programs that are really running. Codex starts itself again inside its sandbox, and what is
+ * on the PATH can be a script or a link that leads to it.
+ */
+function programFolders(pid: number | undefined): string[] {
+  if (process.platform !== "linux") return [];
+  try {
+    const children = readFileSync(`/proc/${pid}/task/${pid}/children`, "utf8").trim().split(" ").filter(Boolean);
+    return [dirname(dirname(readlinkSync(`/proc/${pid}/exe`))), ...children.flatMap((child) => programFolders(Number(child)))].filter((folder) => folder !== "/");
+  } catch {
+    return [];
+  }
 }
 
 /** Says exactly what an approval covers, or returns undefined when Codex did not tell us. */
@@ -203,7 +211,7 @@ export const codex: Provider = {
         approvalPolicy: "on-request",
         approvalsReviewer: "user",
         dynamicTools: options.tools?.map(({ name, description, input }) => ({ type: "function", name, description, inputSchema: z.toJSONSchema(z.object(input)) })),
-        config: limits(options, env, executable, config),
+        config: limits(options, env, programFolders(server.pid), config),
       });
       // An older Codex ignores what it does not know, and would run with the user's own settings instead.
       if (started.activePermissionProfile?.id !== "teletraan" || started.approvalPolicy !== "on-request" || started.approvalsReviewer !== "user") {
