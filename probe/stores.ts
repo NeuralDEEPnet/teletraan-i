@@ -1,6 +1,7 @@
 // What downloads packages in a container of Windows 11, with Claude Code: npm, pnpm, both Yarns, Bun, pip, uv, Poetry, Cargo, Go, Ruby, .NET.
 import { execFileSync } from "node:child_process"; import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"; import { homedir } from "node:os"; import { dirname, join } from "node:path";
 import { claude } from "../src/providers/claude.ts"; import { createWorkspace, placeForPackages } from "../src/workspace.ts"; import { openGate } from "../src/gate.ts"; import { anthropic } from "./flex.ts"; import { findExecutable } from "../src/which.ts";
+for (const name of Object.keys(process.env)) if (/^(CI|GITHUB_|RUNNER_)/.test(name)) delete process.env[name];
 const base = mkdtempSync(join(homedir(), "stores-")); const repo = join(base, "repo"); const only = process.argv.slice(2);
 const js = (name: string, more = {}) => JSON.stringify({ name, version: "1.0.0", private: true, dependencies: { "is-number": "7.0.0", "is-odd": "3.0.1" }, ...more });
 const files: Record<string, string> = {
@@ -21,6 +22,6 @@ const wanted = Object.entries(all).filter(([name]) => only.length === 0 || only.
 for (const [name, command] of wanted) {
   const out = join(workspace.path, `${name}.txt`); const model = await anthropic(((_: unknown, step: number) => (step === 0 ? { run: `& { ${command} } *> ${out}; "ended $LASTEXITCODE" >> ${out}` } : { say: "done" })) as any); const t = Date.now();
   const agent = claude.start({ prompt: "x", cwd: workspace.path, readOnly: [workspace.commonDir], packages, approve: async ({ detail }) => (console.log("   ASKS:", detail.slice(0, 200)), { allow: false }), onEvent: () => {}, executable: findExecutable("claude", process.env.PATH ?? process.env.Path), env: { ...process.env, ANTHROPIC_BASE_URL: model.url, ANTHROPIC_API_KEY: "t", CLAUDE_CONFIG_DIR: home, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" } });
-  const how = await agent.done; model.close(); const text = existsSync(out) ? readFileSync(out, "utf8").replaceAll("\0", "").trim() : "nothing"; console.log(`== ${name}: ${how}, ${((Date.now() - t) / 1000).toFixed(1)} s\n${text.slice(-900)}`);
+  const how = await agent.done; model.close(); const text = existsSync(out) ? readFileSync(out, "utf8").replaceAll("\0", "").trim() : "nothing"; const clean = text.replace(/\(node:\d+\) \[UNDICI[^\n]*\n\(Use[^\n]*\n/g, ""); console.log(`== ${name}: ${how}, ${((Date.now() - t) / 1000).toFixed(1)} s\n${clean.length > 1500 ? clean.slice(0, 900) + "\n [...]\n" + clean.slice(-500) : clean}`);
 }
 process.exit();

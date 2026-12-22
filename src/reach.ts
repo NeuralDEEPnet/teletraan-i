@@ -117,7 +117,7 @@ const stores = {
   npm_config_cache: "npm", PNPM_HOME: "pnpm", YARN_GLOBAL_FOLDER: "yarn", BUN_INSTALL_CACHE_DIR: "bun", COREPACK_HOME: "corepack",
   PIP_CACHE_DIR: "pip", UV_CACHE_DIR: "uv", POETRY_CACHE_DIR: "poetry",
   CARGO_HOME: "cargo", GOPATH: "go", GOMODCACHE: "go/pkg/mod", GOCACHE: "go-build", GEM_HOME: "gems", GEM_SPEC_CACHE: "gem-list",
-  electron_config_cache: "electron", PUPPETEER_CACHE_DIR: "puppeteer",
+  electron_config_cache: "electron", PUPPETEER_CACHE_DIR: "puppeteer", BUN_TMPDIR: "bun-temp", DOTNET_CLI_HOME: "dotnet",
 };
 
 /** Has an agent's commands keep their packages in this folder. */
