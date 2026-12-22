@@ -3,22 +3,27 @@ on: push
 permissions:
   contents: read
 jobs:
-  tests:
-    runs-on: macos-latest
-    timeout-minutes: 6
-    strategy: { fail-fast: false, matrix: { round: [1, 2, 3, 4, 5, 6, 7, 8, 9] } }
+  again:
+    runs-on: windows-latest
+    timeout-minutes: 9
+    strategy: { fail-fast: false, matrix: { round: [1, 2] } }
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: npm ci && npx install-electron && npm install --global @anthropic-ai/claude-code@2.1.354
-      - run: |
-          set +e; mkdir -p shots; began=$SECONDS
-          DEBUG=pw:api,pw:browser npm test > tap.log 2> err.log & pid=$!
-          while kill -0 $pid 2>/dev/null; do
-            sleep 1; if [ $((SECONDS - began)) -eq 118 ]; then screencapture -x -t jpg shots/late.jpg; ps -axo pid,ppid,etime,command | grep -vE "/System/|/usr/libexec|/usr/sbin|/Library/Apple" | tail -n 60 | cut -c1-220 > ps.log; fi
-            if [ $((SECONDS - began)) -gt 165 ]; then echo "takes too long"; kill $pid; pkill -f "node --test"; sleep 2; break; fi
-          done
-          echo "ended after $((SECONDS - began)) s"; grep -E "^# (pass|fail|cancelled)" tap.log | tr '\n' ' '; echo; grep -n "not ok" -A 12 tap.log | cut -c1-200 | head -40
-          if [ $((SECONDS - began)) -gt 125 ]; then echo "=== ps"; cat ps.log; echo "=== pw"; grep -h "pw:" tap.log err.log | cut -c1-230 | tail -n 140; sips -s format jpeg -s formatOptions 40 --resampleWidth 900 shots/late.jpg --out shots/late.jpg > /dev/null; bash probe/show.sh shots/late.jpg; fi
+        shell: bash
+      - shell: bash
+        run: |
+          python - <<'P'
+          p='test/app.test.ts'; s=open(p,encoding='utf8').read()
+          a='    await again.locator(".next button", { hasText: "Carry on with: Renew the page" }).click();\n'
+          assert s.count(a)==1
+          s=s.replace(a,'''    for (const wait of [500, 1500, 3000, 5000]) { await again.waitForTimeout(wait); console.log("AFTER", wait, JSON.stringify((await again.locator("body").innerText()).replace(/\\\\s+/g, " ").slice(0, 700))); if (await again.locator(".next button", { hasText: "Carry on with" }).count()) break; }
+              console.log("RECORDS", execSync("find . -name '*.json' -path '*worktrees*' -maxdepth 6 | grep -v node_modules | head -5; cat $(find . -maxdepth 5 -name '*.json' -path '*worktrees*' | head -1) | head -c 1500", { cwd: join(repo, ".."), shell: "bash" }).toString());
+          '''+a)
+          s=s.replace('import { once } from "node:events";','import { once } from "node:events";\nimport { execSync } from "node:child_process";')
+          open(p,'w',encoding='utf8').write(s)
+          P
+          for i in 1 2 3 4; do node --test --test-reporter=tap --test-name-pattern "closing it asks" test/app.test.ts > tap.log 2>&1; grep -E "^ *(not )?ok |AFTER|RECORDS|error:" tap.log | cut -c1-900 | head -20; sed -n '/RECORDS/,/duration_ms/p' tap.log | head -60 | cut -c1-300; echo "== round $i"; done
