@@ -12,8 +12,6 @@ export interface ToolsView {
   tools: ToolView[];
   /** What the person still has to type in a terminal before agents can make their sandbox. */
   missingStep?: string;
-  /** Set where agents ask before every command, and says why. */
-  aboutAsking?: string;
   /** Set while the person signs in to GitHub. They type the code on GitHub's page. */
   gitHubSignIn?: { code?: string };
 }
@@ -147,7 +145,7 @@ export interface WindowCalls {
   /** Turns the voice on or off, in every window and from now on. */
   setVoice(speaks: boolean): void;
   /** Shows a page in the person's own browser: where to get a tool, where to sign in to it, or the builds on GitHub. */
-  openPage(about: "get" | "sign in" | "builds" | "wsl", tool?: string): void;
+  openPage(about: "get" | "sign in" | "builds", tool?: string): void;
 }
 
 export type Calls = DeskCalls & ToolCalls & WindowCalls;

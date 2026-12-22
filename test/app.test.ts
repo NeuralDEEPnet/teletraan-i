@@ -186,7 +186,7 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
       await page.locator("dialog").getByRole("button", { name: "Launch" }).click();
       await page.getByText("goes public").waitFor();
     };
-    const pressed = page.getByRole("button", { name: "Press again" });
+    const pressed = page.getByRole("button", { name: "Press again to approve" });
     await page.getByText("What do you want done?").first().waitFor();
     await pressTooEarly(page, "a", ".ask", "git push");
     await launch("Show the page");
@@ -248,7 +248,7 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
     });
     await page.evaluate(() => void (location.href = "https://example.com"));
     await page.waitForTimeout(300);
-    assert.deepEqual(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map(({ webContents }) => webContents.getURL())), ["teletraan://window-1/"]);
+    assert.deepEqual(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map(({ webContents }) => webContents.getURL())), ["teletraan://app/"]);
   });
 
   test("closing it asks while an agent works, and the next start offers to carry on", async (t) => {
@@ -257,17 +257,9 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
     await page.getByText("What do you want done?").first().waitFor();
     await say(page, "Renew the page");
     await page.locator(".tile", { hasText: "Working" }).waitFor();
-
-    const sizeOf = (app: ElectronApplication) => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.getZoomFactor().toFixed(2));
-    await app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.items.find(({ label }) => label === "View")!.submenu!.items.find(({ label }) => label === "Smaller")!.click());
-    assert.equal(await sizeOf(app), "0.90");
     const placeOf = (app: ElectronApplication) => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.getBounds());
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setBounds({ x: 30, y: 60, width: 900, height: 600 }));
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setBounds({ x: 30, y: 60, width: 1130, height: 710 }));
     const place = await placeOf(app);
-    await page.waitForFunction(() => innerWidth >= 1119);
-    const outside = await page.locator("button").evaluateAll((buttons) => buttons.filter((button) => button.getBoundingClientRect().right > innerWidth || button.getBoundingClientRect().bottom > innerHeight).map(({ textContent }) => textContent));
-    assert.deepEqual(outside, [], "a small window still shows everything");
-
     // On a Mac, an app stays open without a window, so this ends the app itself.
     const quit = () => app.evaluate(({ app }) => app.quit());
     await answer(app, 1);
@@ -280,7 +272,7 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
     assert.deepEqual(await ended, [0, null]);
 
     const { app: next, page: again } = await start();
-    assert.deepEqual([await placeOf(next), await sizeOf(next)], [place, "0.80"], "the window is as it was");
+    assert.deepEqual(await placeOf(next), place, "the window is where it was");
     await again.locator(".next button", { hasText: "Carry on with: Renew the page" }).click();
     await again.locator(".tile", { hasText: "Stopped" }).waitFor();
     assert.equal(await again.locator(".note").count(), 0);

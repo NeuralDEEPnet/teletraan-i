@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { github } from "../builds.ts";
 import { clean } from "../console.ts";
 import { askWhatIsLeft } from "../plan.ts";
-import { aboutAsking, asksFirst, canMakeSandbox, providers, sandboxStep } from "../room.ts";
+import { canMakeSandbox, providers, sandboxStep } from "../room.ts";
 import { commandFor, installWith } from "../which.ts";
 import type { ToolCalls, ToolsView, ToolView } from "./view.ts";
 
@@ -110,7 +110,7 @@ export function openToolbox(onChange: () => void): Toolbox {
   }
 
   return {
-    view: () => ({ tools: tools.map((tool) => ({ ...tool, signingIn: signIns.has(tool.id), installing: installs.get(tool.id) })), missingStep, aboutAsking: asksFirst ? aboutAsking : undefined, gitHubSignIn: signIns.has(github.id) ? { code: signIns.get(github.id)!.code } : undefined }),
+    view: () => ({ tools: tools.map((tool) => ({ ...tool, signingIn: signIns.has(tool.id), installing: installs.get(tool.id) })), missingStep, gitHubSignIn: signIns.has(github.id) ? { code: signIns.get(github.id)!.code } : undefined }),
     calls: {
       signIn,
       install,

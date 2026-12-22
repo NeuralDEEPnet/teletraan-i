@@ -96,9 +96,5 @@ export async function canMakeSandbox(): Promise<boolean> {
   return (await Promise.all(tries)).every(({ ok }) => ok);
 }
 
-/** On Windows, agents have no sandbox that can hold a command, so each one asks first. */
-export const asksFirst = process.platform === "win32";
-export const aboutAsking = "On Windows, agents ask you before every command, because they have no sandbox there. Inside WSL, they work on their own.";
-
 /** What the person types to give Linux what it needs for that. */
 export const sandboxStep = `sh ${fileURLToPath(new URL("../linux-sandbox.sh", import.meta.url))}`;

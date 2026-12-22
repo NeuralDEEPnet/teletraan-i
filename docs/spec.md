@@ -58,7 +58,6 @@ TypeScript on Node, because the official ways to run both tools work well from i
 - **Agents can't press its keys.** Their sandbox can't reach the screen on Linux. On macOS that has not been tested yet.
 - **It contacts nobody by itself.** Chromium's own background traffic is turned off. How much is left of a plan comes from the provider's own program, and builds come from GitHub's own program.
 - **The voice only says our own sentences**, never what an agent wrote, and only uses voices that are on the computer.
-- **A small window still shows everything.** The page is made for at least 1120 by 700, and gets smaller as a whole in less room.
 - **It opens like any other app.** The installer puts it into the Start menu, the Applications folder or the list of apps. On a Mac, that is a copy of Electron with our name and icon, and it loads everything else from the one place that an update renews. An app that opens from an icon doesn't get what the person set up for their terminal, such as their `PATH` or a proxy, so it asks their shell for that when it starts.
 
 ## How the coordinator works

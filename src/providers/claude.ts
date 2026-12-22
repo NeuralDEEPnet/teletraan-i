@@ -164,8 +164,11 @@ export const claude: Provider = {
         spawnClaudeCodeProcess: ({ command, args, cwd, env, signal }) => {
           const started = launch(command, args, cwd ?? options.cwd, env);
           signal.addEventListener("abort", () => killTree(started), { once: true });
-          // Nobody reads this, and it would stop when it can't write any more.
-          started.stderr.resume();
+          // On Windows, Claude Code says here that it has no sandbox.
+          started.stderr.on("data", (chunk) => {
+            const text = String(chunk).match(/Sandbox disabled: .*/)?.[0];
+            if (text) options.onEvent({ type: "notice", text });
+          });
           return (child = started);
         },
         systemPrompt: { type: "preset", preset: "claude_code", append: [options.instructions, ...(process.platform === "linux" ? [aboutSandbox] : [])].filter(Boolean).join("\n") },
