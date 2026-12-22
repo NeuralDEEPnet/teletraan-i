@@ -22,7 +22,8 @@ This is what makes several agents at once useful: they don't stop for every smal
 | Command line | Works |
 | Desktop app | Works |
 | Installing with one command | Works |
-| Clear next steps, and more work without asking | Next |
+| Next steps to pick from, and an autopilot | Works |
+| Going on with another tool when a plan is used up | Works |
 | Plug-ins for other agents | Next |
 | Build status on the three systems | Next |
 
@@ -36,6 +37,8 @@ The tests drive the real app, Claude Code 2.1.354 and Codex 0.179.0 against scri
 - **Copies** (`src/workspace.ts`): one Git worktree and branch per agent.
 - **Log** (`src/log.ts`): one JSON line per event.
 - **Records** (`src/records.ts`): one file per agent next to its copy, so that a later run can carry on with it.
+- **Next steps** (`src/next.ts`): one list of what the person can do now, the most useful first.
+- **Autopilot** (`src/autopilot.ts`): goes on for the person. It sits outside the core, and has no way to approve anything.
 - **Console** (`src/console.ts`): turns commands into actions on the core, and events into text. It knows nothing about terminals.
 - **Command line** (`src/cli.ts`): the console in a terminal.
 - **App** (`src/app`): the console in a window, on Electron. Its buttons send the same commands that you can type.
@@ -53,7 +56,7 @@ TypeScript on Node, because the official ways to run both tools work well from i
 
 ## How the coordinator works
 
-It is an agent like the others, on Claude Code or Codex, with its own copy of the repo and the same limits. It gets three tools more: start an agent, send one a message, stop one.
+It is an agent like the others, on Claude Code or Codex, with its own copy of the repo and the same limits. It gets four tools more: start an agent, send one a message, stop one, and suggest what to do next.
 
 - **It never waits.** After handing out work it ends its turn, which costs nothing. The core wakes it with a report when an agent is finished or stuck, and when the person writes.
 - **An agent starts from the coordinator's copy** as it is at that moment, so later work builds on earlier work.
@@ -62,6 +65,14 @@ It is an agent like the others, on Claude Code or Codex, with its own copy of th
 - **It can't run away.** It has a limit on how much work it hands out before the person writes again. When the person stops it, its agents stop too, and nothing wakes it but the person.
 - **It has no say over approvals.** It can't answer requests, and it reaches only the agents it started.
 - **It survives a crash.** Every agent has a record next to its copy, so that a later run can carry on with the same session.
+
+## How it goes on
+
+- **There is always one clear next step.** The app and the command line show the same list, and each entry has a number. What waits for the person comes first, and the coordinator's own ideas after that.
+- **An idea is only a message.** What the coordinator suggests can be sent to the coordinator, and nothing else. So text from a model never ends up as a command behind a button.
+- **A new button waits a moment.** In the app, a step can't be pressed in the first 0.7 seconds. The same key can mean "look at it" now and "merge it" right after.
+- **Autopilot can do three things**: send the coordinator its own first idea, refuse a request that nobody answered, and move the work to another tool. It says what comes next, waits 10 seconds, and commits what is there before each step.
+- **Work can change tools.** The new tool gets the same copy and the conversation so far: the first message, and the latest ones up to 24,000 characters. That happens when the person asks for it, or when autopilot finds that a plan is used up.
 
 ## How an agent is contained
 
@@ -100,7 +111,7 @@ Git data is read-only, because a worktree shares it with the user's own checkout
 
 ## Next
 
-1. **What's next, and more on its own.** Always one clear next step, in the app and in the terminal. Up to three ideas from the coordinator that you pick with one key. An autopilot that goes on with them, still inside the copy.
+1. **Fewer questions about packages.** Agents ask each time they need to download one. A way that only fetches, and can't send anything out, would not need to ask.
 2. **Plug-ins.** One plug-in for the [Agent Client Protocol](https://agentclientprotocol.com) opens the door to dozens of agents, and to your own. Those agents bring no sandbox of their own, so Teletraan I has to supply one.
 3. **Builds.** The state of the project's builds on Windows, macOS and Linux, on the main display.
 4. **Installers** with an icon, for people who don't use a terminal.

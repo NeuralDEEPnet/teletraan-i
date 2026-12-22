@@ -52,7 +52,7 @@ Each project gets a window of its own.
 
 - **The main display** shows every agent. The closer one is to the middle, the more it needs you.
 - **The panel on the right** shows what the open agent does, what it changed and what it may do. You can write to it there. At first, that is Teletraan I itself.
-- **The desk** below says what to do first. Its keys work on your keyboard too: `N` shows who needs you, `A` approves, `R` refuses and `Shift S` stops everyone. Press `?` to see them all.
+- **The desk** below says what to do first, with a button for it. Everything has a key on your keyboard too: `1` to `9` do one of the next steps, `A` approves, `R` refuses, `P` turns on autopilot and `Shift S` stops everyone. Press `?` to see them all.
 - **Merge** brings the result into your own branch. Nothing of yours changes before that.
 
 If you close the window while agents work, it asks first. After a crash no agent keeps running, and the app offers to carry on where you were.
@@ -76,15 +76,40 @@ Swift is finished. It changed 1 file.
 Heron is finished. It changed 2 files.
 Teletraan | Both are in. A discount over 100 made the total negative, and it now stops at zero. I ran
 Teletraan | the tests on the result, and all 48 pass. The README now covers all nine commands.
-Teletraan is finished. It changed 3 files. To see them: /changes   To merge them: /merge
-> /merge
+Teletraan is finished. It changed 3 files.
+
+What next? Type a number, or say what you want done.
+  1  See what changed     /changes
+  2  Merge it into main   /merge
+  3  Add a test for discounts below zero
+  4  Show the discount as its own line on the invoice
+> 2
 Merged teletraan/teletraan-1f0c52aa into your branch.
 ```
 
-You can write to Teletraan I at any time, also while it works. Anything that starts with a slash is a command. The app has them too, under **Command**:
+You can write to Teletraan I at any time, also while it works.
+
+### What comes next
+
+After each job you get a list like the one above, in the app and in the terminal. First come the things that are waiting for you, such as changes to look at. Then come up to three ideas that Teletraan I had while it worked on your project. Press the number, and it does that.
+
+### Autopilot
+
+With autopilot, Teletraan I goes on by itself with its own best idea each time it is finished. Press **Auto** in the app, type `/auto`, or start with it: `teletraan --auto 5 "Bring the tests up to date"`.
+
+- It takes 5 steps, or as many as you say. Before each one it tells you what comes next and waits 10 seconds, so that you can stop it or pick something else.
+- Every step gets a commit of its own, on Teletraan I's own branch. Nothing gets into yours before you merge.
+- It never approves anything. A request that waits for 5 minutes is refused. Teletraan I then goes on without it, and tells you what it left for you.
+- When the plan of one tool is used up, it goes on with the other tool, or waits until there is something left again.
+
+### Commands
+
+Anything that starts with a slash is a command. The app has them too, under **Command**:
 
 | Command | What it does |
 | --- | --- |
+| `/next` | What you can do now |
+| `/auto [steps]` or `/auto off` | Turns autopilot on or off |
 | `/approve <number>` | Allows one request, once. If it looks hard to undo, it asks again. |
 | `/refuse <number> [why]` | Says no. The agent is told why. |
 | `/status` | Every agent, and what needs you |
@@ -99,12 +124,12 @@ You can write to Teletraan I at any time, also while it works. Anything that sta
 | `/clean` | Deletes old copies whose changes you kept |
 | `/log [words]` | Searches everything that happened |
 | `/tools` | Which tools are installed, and what each is signed in with |
-| `/use <tool>` | Runs Teletraan I and new agents on this tool |
+| `/use <tool>` | Runs Teletraan I and new agents on this tool. What it is working on goes along. |
 | `/login [tool]` | Signs in, in each tool's own program |
 
 You can also give a goal or a command straight away, such as `teletraan "Fix the failing tests"` or `teletraan log npm`.
 
-Four agents work at once, and the rest wait in line. Each may work for an hour on one message, not counting the time it waits for you. Change this with `teletraan --agents 6 --minutes 90`. After 20 tasks and messages to its agents, Teletraan I stops handing out work until you write again, so it can't use up your plan by going in circles.
+Four agents work at once, and the rest wait in line. Each may work for an hour on one message, not counting the time it waits for you. Change this with `teletraan --agents 6 --minutes 90`. After 20 tasks and messages to its agents, Teletraan I stops handing out work until you write again, so it can't use up your plan by going in circles. Each step of autopilot has the same limit.
 
 A copy starts from your last commit, so commit first if an agent should see your latest changes. Once you have merged what Teletraan I made, its next job starts from your newest commit. Packages are installed from your own npm, pnpm or Cargo cache where that works, and an agent asks when it needs to download more.
 
@@ -129,7 +154,7 @@ A copy starts from your last commit, so commit first if an agent should see your
 ### Limits to know about
 
 - The walls around an agent are the sandboxes of Claude Code and Codex. They stop mistakes and most attacks, but their makers don't promise that they stop everything.
-- On Windows, neither tool can keep a command inside these limits, so agents ask before every command there. In [WSL](https://learn.microsoft.com/windows/wsl/) they work as on Linux.
+- On Windows, neither tool can keep a command inside these limits, so agents ask before every command there, and autopilot gets little done without you. In [WSL](https://learn.microsoft.com/windows/wsl/) they work as on Linux.
 - What an agent reads goes to its provider's model, as in the provider's own app.
 - Treat an agent's copy like a download: look at its changes before you run them or open the folder in an editor.
 
