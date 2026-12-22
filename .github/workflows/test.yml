@@ -13,4 +13,4 @@ jobs:
         with: { node-version: 24 }
       - run: npm ci
       - run: npm install --prefix sdk --ignore-scripts --no-save @microsoft/mxc-sdk@1.3.0
-      - run: node probe/wxc.ts sdk/node_modules/@microsoft/mxc-sdk/bin/arm64/wxc-exec.exe
+      - run: node probe/wxc3.ts sdk/node_modules/@microsoft/mxc-sdk/bin/arm64/wxc-exec.exe
