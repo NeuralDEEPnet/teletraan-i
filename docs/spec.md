@@ -16,7 +16,7 @@ This is what makes several agents at once useful: they don't stop for every smal
 | --- | --- |
 | Claude Code and Codex behind one plug-in contract | Works |
 | Several agents at once, with limits on how many and for how long | Works |
-| Public packages without a question, on macOS and Linux | Works |
+| Public packages without a question | Works, but not yet for Codex on Windows |
 | One approval queue for all agents and their subagents | Works |
 | A searchable log of everything | Works |
 | Master coordinator | Works |

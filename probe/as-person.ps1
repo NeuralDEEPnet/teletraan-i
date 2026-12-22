@@ -1,0 +1,9 @@
+$h = "C:\Users\person"
+$env:USERPROFILE = $h; $env:HOMEDRIVE = "C:"; $env:HOMEPATH = "\Users\person"; $env:USERNAME = "person"
+$env:APPDATA = "$h\AppData\Roaming"; $env:LOCALAPPDATA = "$h\AppData\Local"; $env:TEMP = $env:TMP = "$h\AppData\Local\Temp"
+New-Item $env:TEMP -ItemType Directory -Force | Out-Null
+whoami; whoami /groups | findstr Label; whoami /priv | findstr Se
+cmd /c mklink /D "$env:TEMP\link" C:\work
+powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Content C:\work\windows-sandbox.ps1 -Raw | Invoke-Expression"
+& "$h\.teletraan\containers\1.3.0\wxc-exec.exe" --probe
+node C:\work\probe\stores.ts @args

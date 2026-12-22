@@ -33,6 +33,7 @@ export interface Walls {
 }
 
 const tunnel = join(import.meta.dirname, "tunnel.ts");
+const links = join(import.meta.dirname, "links.cjs");
 
 let itself: Promise<string> | undefined;
 /** Where Node really is. A version manager can put a link or a small program in its place, which doesn't work in a container. */
@@ -66,9 +67,9 @@ export async function contain(command: string, { cwd, read, write, env, notes, g
     process: {
       commandLine: inside.map((part) => `"${part}"`).join(" "),
       cwd,
-      env: Object.entries(env).flatMap(([name, value]) => (value === undefined ? [] : `${name}=${value}`)),
+      env: Object.entries({ ...env, NODE_OPTIONS: `${env.NODE_OPTIONS ?? ""} --require "${links.replaceAll("\\", "/")}"` }).flatMap(([name, value]) => (value === undefined ? [] : `${name}=${value}`)),
     },
-    filesystem: { readonlyPaths: [...read, dirname(node), tunnel, `${name}.ps1`], readwritePaths: write },
+    filesystem: { readonlyPaths: [...read, dirname(node), tunnel, links, `${name}.ps1`], readwritePaths: write },
     // Packages come through our tunnel. A container's own way to a proxy would also let commands ask for the names of
     // servers, and a name can carry data out.
     network: { egress: { default: "deny" }, ingress: { default: "deny", hostLoopback: "deny" } },

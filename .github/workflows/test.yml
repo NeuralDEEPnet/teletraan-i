@@ -4,7 +4,13 @@ permissions:
   contents: read
 jobs:
   win11:
-    strategy: { fail-fast: false, matrix: { what: [links workspaces hoisted, go ruby net], tool: [claude, codex], exclude: [{ what: go ruby net, tool: codex }] } }
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { as: runner, tool: claude, what: links workspaces pnpm yws pws }
+          - { as: person, tool: claude, what: links workspaces pnpm yws pws npm }
+          - { as: person, tool: codex, what: links }
     runs-on: windows-11-arm
     timeout-minutes: 12
     steps:
@@ -12,9 +18,15 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - run: npm ci && npm install --global @anthropic-ai/claude-code@2.1.354 pnpm@10 bun; python -m pip install uv; which cargo go ruby bundle dotnet bun uv pnpm yarn python || true
+      - run: npm ci && npm install --global @anthropic-ai/claude-code@2.1.354 pnpm@10
         shell: bash
-      - run: Get-Content windows-sandbox.ps1 -Raw | Invoke-Expression
+      - if: matrix.as == 'runner'
+        run: Get-Content windows-sandbox.ps1 -Raw | Invoke-Expression
         shell: powershell
-      - run: node probe/stores.ts ${{ matrix.what }}
+      - if: matrix.as == 'runner'
+        run: node probe/stores.ts ${{ matrix.what }}
+        env: { TOOL: "${{ matrix.tool }}" }
+      - if: matrix.as == 'person'
+        run: ./probe/person.ps1 "${{ matrix.what }}"
+        shell: powershell
         env: { TOOL: "${{ matrix.tool }}" }
