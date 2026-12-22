@@ -23,6 +23,7 @@
     Push-Location $new
     try { npm.cmd ci --omit=dev --omit=optional --no-audit --no-fund --loglevel=error } finally { Pop-Location }
     if ($LASTEXITCODE -ne 0) { throw "npm could not get what Teletraan I is built on." }
+    if (Test-Path "$program.old") { Remove-Item "$program.old" -Recurse -Force }
     if (Test-Path $program) {
       try { Rename-Item $program "program.old" } catch { throw "Teletraan I is still open. Close it, and then try again." }
       Remove-Item "$program.old" -Recurse -Force
@@ -41,6 +42,6 @@
   }
 
   Write-Host "`nTeletraan I is installed. Go to the project you want to work on, and type one of these:"
-  Write-Host "  teletraan        here in the terminal"
-  Write-Host "  teletraan app    in a window of its own"
+  Write-Host "  teletraan app    opens a window"
+  Write-Host "  teletraan        stays here in the terminal"
 }

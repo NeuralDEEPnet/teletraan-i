@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
-import { folder } from "./room.ts";
+import { folder, sandboxStep } from "./room.ts";
 
 /** Opens the desktop app on a project, and lets it run on by itself. Returns what went wrong, if anything did. */
 export async function openApp(project: string): Promise<string | undefined> {
@@ -18,7 +18,5 @@ export async function openApp(project: string): Promise<string | undefined> {
   child.unref();
   if (!code) return undefined;
   const text = readFileSync(said, "utf8").trim();
-  const helper = text.match(/make sure that (\S*chrome-sandbox) is owned by root/)?.[1];
-  // Its windows need a sandbox of their own, and some Linux systems only let root set that up.
-  return helper ? `Your system needs one more step before the app can open:\n  sudo chown root ${helper} && sudo chmod 4755 ${helper}` : `The app did not open.\n${text.slice(-1000)}`;
+  return text.includes("chrome-sandbox") ? `Your Linux needs one more step before the app can open. Do this once:\n  ${sandboxStep}` : `The app did not open.\n${text.slice(-1000)}`;
 }

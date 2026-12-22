@@ -22,7 +22,7 @@ function toolRow({ id, name, state, detail, signingIn }: ToolView): ComponentChi
 
 export const toolList = (): ComponentChild =>
   h("div", { class: "tools-list" },
-    view.needsSandbox && h("section", { class: "card" },
-      h("p", null, "This computer doesn’t let agents make their sandbox yet, so they can’t work. It takes one step to set that up."),
-      h("div", { class: "actions" }, h("button", { class: "go", onClick: () => void call("openPage", "sandbox") }, "Show me how"))),
+    view.missingStep && h("section", { class: "card" },
+      h("p", null, "Your Linux doesn’t let agents make their sandbox yet, so they can’t work. Type this once in a terminal, and then come back:"),
+      h("pre", null, view.missingStep)),
     h("ul", null, view.tools.map(toolRow)));

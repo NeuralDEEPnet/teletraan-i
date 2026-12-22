@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { homedir } from "node:os";
 import { clean } from "../console.ts";
-import { canMakeSandbox, providers } from "../room.ts";
+import { canMakeSandbox, providers, sandboxStep } from "../room.ts";
 import { commandFor } from "../which.ts";
 import type { ToolCalls, ToolsView, ToolView } from "./view.ts";
 
@@ -19,7 +19,7 @@ export interface Toolbox {
 /** Shows which tools can be used, and helps the person sign in to them. All windows share one. */
 export function openToolbox(onChange: () => void): Toolbox {
   let tools: ToolView[] = providers.map(({ id, name }) => ({ id, name, state: "looking" }));
-  let needsSandbox = false;
+  let missingStep: string | undefined;
   const signIns = new Map<string, { child: ChildProcess; link?: string }>();
 
   async function look(): Promise<void> {
@@ -27,7 +27,7 @@ export function openToolbox(onChange: () => void): Toolbox {
       const { state, detail } = await provider.check();
       return { id: provider.id, name: provider.name, state, detail: detail && clean(detail) };
     }));
-    needsSandbox = !(await canMakeSandbox());
+    missingStep = (await canMakeSandbox()) ? undefined : sandboxStep;
     onChange();
   }
 
@@ -58,7 +58,7 @@ export function openToolbox(onChange: () => void): Toolbox {
   }
 
   return {
-    view: () => ({ tools: tools.map((tool) => ({ ...tool, signingIn: signIns.has(tool.id) })), needsSandbox }),
+    view: () => ({ tools: tools.map((tool) => ({ ...tool, signingIn: signIns.has(tool.id) })), missingStep }),
     calls: {
       signIn,
       // Only this one program, because the person's browser can be among those it started.

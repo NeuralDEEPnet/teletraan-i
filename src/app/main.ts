@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, powerSaveBlocker, protocol, session, shell, type IpcMainInvokeEvent } from "electron";
 import type { Entry } from "../core.ts";
 import { outputOf } from "../process.ts";
-import { providers, sandboxHelp } from "../room.ts";
+import { providers } from "../room.ts";
 import { topOf } from "../workspace.ts";
 import { openDesk, type Desk } from "./desk.ts";
 import { openToolbox, type Toolbox } from "./toolbox.ts";
@@ -153,8 +153,8 @@ function openWindow(repo?: string): void {
         const { filePaths } = await dialog.showOpenDialog(window, { title: "Open a project", buttonLabel: "Open", properties: ["openDirectory"] });
         return filePaths[0] ? useProject(filePaths[0]) : "";
       },
-      openPage(about, tool = "") {
-        const page = { get: providers.find(({ id }) => id === tool)?.website, "sign in": toolbox.signInPage(tool), sandbox: sandboxHelp }[about];
+      openPage(about, tool) {
+        const page = { get: providers.find(({ id }) => id === tool)?.website, "sign in": toolbox.signInPage(tool) }[about];
         if (page?.startsWith("https://")) void shell.openExternal(page);
       },
     },

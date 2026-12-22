@@ -6,8 +6,8 @@ import type { ApprovalRequest, Readiness } from "../types.ts";
 /** Shows which tools can be used. */
 export interface ToolsView {
   tools: ToolView[];
-  /** Whether this computer still has to let agents make their sandbox. */
-  needsSandbox: boolean;
+  /** What the person still has to type in a terminal before agents can make their sandbox. */
+  missingStep?: string;
 }
 
 export interface ToolView {
@@ -95,8 +95,8 @@ export interface WindowCalls {
   start(): void;
   /** Opens a project. Without a path, the person chooses a folder. */
   openProject(path?: string): Promise<string>;
-  /** Shows a page in the person's own browser: where to get a tool, where to sign in to it, or how to set up the sandbox. */
-  openPage(about: "get" | "sign in" | "sandbox", tool?: string): void;
+  /** Shows a page in the person's own browser: where to get a tool, or where to sign in to it. */
+  openPage(about: "get" | "sign in", tool: string): void;
 }
 
 export type Calls = DeskCalls & ToolCalls & WindowCalls;

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createConsole, type Console } from "./console.ts";
 import { ControlRoom, type Entry, type RoomOptions } from "./core.ts";
 import { openLog } from "./log.ts";
@@ -63,5 +64,5 @@ export async function canMakeSandbox(): Promise<boolean> {
   return (await Promise.all(tries)).every(({ ok }) => ok);
 }
 
-/** How to give Linux what it needs for that. */
-export const sandboxHelp = "https://github.com/NeuralDEEPnet/teletraan-i#start";
+/** What the person types to give Linux what it needs for that. */
+export const sandboxStep = `sh ${fileURLToPath(new URL("../linux-sandbox.sh", import.meta.url))}`;

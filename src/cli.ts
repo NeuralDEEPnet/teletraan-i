@@ -6,7 +6,7 @@ import { parseArgs, styleText } from "node:util";
 import { help, readLine } from "./console.ts";
 import { isBusy } from "./core.ts";
 import { openApp } from "./open-app.ts";
-import { canMakeSandbox, openRoom, providers, sandboxHelp } from "./room.ts";
+import { canMakeSandbox, openRoom, providers, sandboxStep } from "./room.ts";
 import { commandFor } from "./which.ts";
 
 const usage = `Usage: teletraan [options] ["what you want done" | command]
@@ -156,7 +156,7 @@ terminal?.on("line", async (line) => {
 });
 
 if (terminal) {
-  void canMakeSandbox().then((can) => can || print(`This computer doesn't let agents make their sandbox yet. The step that is missing: ${sandboxHelp}`));
+  void canMakeSandbox().then((can) => can || print(`This computer doesn't let agents make their sandbox yet. Set that up once, in another terminal:\n  ${sandboxStep}`));
   print(`Teletraan I works on copies of ${repo}.\nSay what you want done, or type /help.`);
   void desk.welcome().then(print, () => print(`${repo} is not a Git repository. Teletraan I needs one to work on.`));
 }
