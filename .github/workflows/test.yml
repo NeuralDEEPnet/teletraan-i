@@ -10,7 +10,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
-      - run: npm ci && npx install-electron && npm install --global @anthropic-ai/claude-code@2.1.354 && git archive --format=tar.gz --prefix=teletraan-i/ --output=program.tar.gz HEAD
+      - run: npm ci && npm install --global @anthropic-ai/claude-code@2.1.354
         shell: bash
-      - run: ./probe/person.ps1 "${{ matrix.tool }}" as-person-app.ps1
+      - run: ./probe/person.ps1 "${{ matrix.tool }}" as-person-policy.ps1
         shell: powershell
