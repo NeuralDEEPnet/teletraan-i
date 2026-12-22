@@ -58,9 +58,10 @@ export function describeTool({ provider: { id, website }, readiness: { state, de
   const about = {
     "ready": `ready${detail ? ` (${clean(detail)})` : ""}`,
     "signed out": `not signed in. To sign in, type: /login ${id}`,
+    "not in this plan": `signed in, but this account can't use it from here. See ${website}`,
     "not installed": `not installed. Get it from ${website}`,
   };
-  return `${id.padEnd(8)}${about[state]}`;
+  return `${id.padEnd(12)}${about[state]}`;
 }
 
 const outcomes = { completed: "is finished", stopped: "was stopped", failed: "is stuck" };

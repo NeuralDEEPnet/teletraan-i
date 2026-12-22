@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import type { TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ask, type Answer, type Outcome, type Provider, type RunOptions } from "../src/types.ts";
@@ -34,6 +34,19 @@ export function setup(t: TestContext, files: Record<string, string> = {}) {
   return { home, repo, worktrees: join(home, ".teletraan", "worktrees") };
 }
 
+/** Puts a scripted stand-in for a provider's program on a PATH of its own, and returns that PATH. */
+export function installProgram(home: string, name: string, script: string): string {
+  const folder = join(home, "bin");
+  putFiles(folder, { [`${name}.js`]: `#!/usr/bin/env node\n${script}` });
+  // On Windows this is how npm installs a program.
+  if (process.platform === "win32") putFiles(folder, { [`${name}.cmd`]: `"%_prog%"  "%dp0%\\${name}.js" %*` });
+  else {
+    chmodSync(join(folder, `${name}.js`), 0o755);
+    symlinkSync(`${name}.js`, join(folder, name));
+  }
+  return [folder, process.env.PATH].join(delimiter);
+}
+
 /** A clean environment, so that no real account, key or setting can reach a test. */
 export function cleanEnv(home: string): NodeJS.ProcessEnv {
   const kept = ["PATH", "PATHEXT", "SystemRoot", "SystemDrive", "ComSpec", "ProgramFiles", "ProgramData", "TEMP", "TMP", "TMPDIR"];
@@ -43,6 +56,8 @@ export function cleanEnv(home: string): NodeJS.ProcessEnv {
     USERPROFILE: home,
     APPDATA: join(home, "AppData", "Roaming"),
     LOCALAPPDATA: join(home, "AppData", "Local"),
+    // Antigravity would replace itself with a newer version in the middle of a test.
+    AGY_CLI_DISABLE_AUTO_UPDATE: "true",
   };
 }
 

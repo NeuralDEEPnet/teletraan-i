@@ -337,7 +337,7 @@ export class ControlRoom {
 
   /** What makes an agent the coordinator. */
   async #lead(job: Job): Promise<Pick<RunOptions, "instructions" | "tools">> {
-    const ready = (await this.tools()).filter(({ readiness }) => readiness.state === "ready").map(({ provider }) => provider.id);
+    const ready = (await this.tools()).filter(({ readiness }) => readiness.state === "ready").map(({ provider: { id, about } }) => (about ? `${id} (${about})` : id));
     return { instructions: forCoordinator(ready), tools: teamTools(this.#team(job), this.#options.providers.map(({ id }) => id)) };
   }
 

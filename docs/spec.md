@@ -15,21 +15,22 @@ This is what makes several agents at once useful: they don't stop for every smal
 | Part | State |
 | --- | --- |
 | Claude Code and Codex behind one plug-in contract | Works |
+| Gemini and Perplexity, on the person's own plan | Works for the coordinator, but can't be it. See [subscriptions](subscriptions.md) |
 | Several agents at once, with limits on how many and for how long | Works |
 | One approval queue for all agents and their subagents | Works |
 | A searchable log of everything | Works |
 | Master coordinator | Works |
 | Command line | Works |
-| Plug-ins for other agents | Next |
+| Plug-ins for more agents | Next |
 | Desktop app, build status, installers | Next |
 
-The tests drive the real Claude Code 2.1.354 and Codex 0.179.0 programs against scripted stand-ins for their models, on Windows, macOS and Linux. Real accounts, real models and long sessions can't be tested that way.
+The tests drive the real Claude Code 2.1.354, Codex 0.179.0 and Antigravity 1.5.32 programs against scripted stand-ins for their models, on Windows, macOS and Linux. Perplexity is tested with a scripted program. Real accounts, real models and long sessions can't be tested that way.
 
 ## Shape
 
 - **Core** (`src/core.ts`): agents, the approval queue, limits. It knows nothing about screens or providers.
 - **Coordinator** (`src/coordinator.ts`, `src/briefing.ts`): the tools and instructions that make one of the agents the coordinator.
-- **Providers** (`src/providers`): one plug-in per tool. Each one starts a run, reports events, asks for approval and stops. Each is under 250 lines.
+- **Providers** (`src/providers`): one plug-in per tool. Each one starts a run, reports events, asks for approval and stops. Each is under 300 lines. `acp.ts` is shared by tools that speak the Agent Client Protocol.
 - **Copies** (`src/workspace.ts`): one Git worktree and branch per agent.
 - **Log** (`src/log.ts`): one JSON line per event.
 - **Records** (`src/records.ts`): one file per agent next to its copy, so that a later run can carry on with it.
@@ -64,6 +65,8 @@ Teletraan I starts the provider's own, unmodified program and tells it which lim
 
 If Claude Code can't start its sandbox on macOS or Linux, or Codex does not confirm the limits, the agent does no work.
 
+Antigravity has no limits that we can check, so it asks before every command and before every edit outside its copy. Perplexity works in its own cloud and reaches nothing here. [Subscriptions](subscriptions.md) has the details.
+
 Git data is read-only, because a worktree shares it with the user's own checkout: an agent that can write there can delete the user's branches or plant a hook. So agents leave their changes uncommitted, and the core commits them when the person says `keep`. The core runs Git on a copy without hooks or helper programs, because an agent could have planted some.
 
 ## Safety rules
@@ -83,7 +86,7 @@ Git data is read-only, because a worktree shares it with the user's own checkout
 
 ## Next
 
-1. **Plug-ins.** One plug-in for the [Agent Client Protocol](https://agentclientprotocol.com) opens the door to dozens of agents, and to your own. Those agents bring no sandbox of their own, so Teletraan I has to supply one.
+1. **Plug-ins.** `acp.ts` opens the door to dozens of agents that speak the [Agent Client Protocol](https://agentclientprotocol.com), and to your own. Each needs a check of how it could act without asking. A sandbox from Teletraan I would let them work without asking for every command.
 2. **The control room.** An orange metal console with glowing blue screens, all in original art. Status is never shown by color alone. Every agent and what needs you on one screen, with builds on the three systems.
 
 ## Open questions

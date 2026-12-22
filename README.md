@@ -26,6 +26,13 @@ It shows which tools are ready. If one isn't signed in yet, type `/login` once, 
 
 One tool is enough. With both, Teletraan I can have one check what the other wrote, and carry on with the other when one reaches its usage limit.
 
+Two more can work for it, on the subscriptions you already have:
+
+- **Gemini**, through Google's [Antigravity CLI](https://antigravity.google/docs/getting-started?tab=cli). It writes code like the others, but asks before every command.
+- **Perplexity**, through its [own CLI](https://github.com/perplexityai/perplexity) on a Pro or Max plan. It does research with sources, and asks before each use.
+
+[Using the subscriptions you already pay for](docs/subscriptions.md) says how this works, and which others could follow.
+
 <details>
 <summary>One more step on Linux</summary>
 
@@ -110,6 +117,7 @@ A copy starts from your last commit, so commit first if an agent should see your
 - **Only you can approve.** Teletraan I runs under the same limits as its agents, and it can't answer a request for them.
 - **No answer means no.** Without a person at a real terminal, every request is refused.
 - **Your own settings don't loosen this.** Your Claude Code settings, hooks, skills, plugins and MCP servers are not loaded, and neither are the repo's. For Codex, your model and sign-in settings count, but your approval, sandbox, hook and MCP settings don't.
+- **Gemini and Perplexity have other limits.** They are listed in [docs/subscriptions.md](docs/subscriptions.md).
 - **Everything is logged** in `~/.teletraan/audit.jsonl`, on your computer only. The log holds commands and answers in full, which can include secrets, so treat it as private.
 
 ### Limits to know about
@@ -127,8 +135,8 @@ The design is in [docs/spec.md](docs/spec.md).
 npm test
 ```
 
-The tests drive the real Claude Code and Codex programs against a scripted stand-in for the model, so they need no account and cost nothing. Claude Code must be on your `PATH`.
+The tests drive the real Claude Code, Codex and Antigravity programs against a scripted stand-in for the model, so they need no account and cost nothing. Claude Code must be on your `PATH`. The Antigravity tests are skipped if `agy` is not.
 
 ## License
 
-[Apache 2.0](LICENSE). Claude Code, the Claude Agent SDK and Codex have their own licenses and terms. This project is not affiliated with or endorsed by their makers.
+[Apache 2.0](LICENSE). Claude Code, the Claude Agent SDK, Codex, Antigravity and the Perplexity CLI have their own licenses and terms. This project is not affiliated with or endorsed by their makers.

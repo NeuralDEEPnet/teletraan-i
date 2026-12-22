@@ -2,12 +2,12 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { AddressInfo } from "node:net";
 
 /**
- * Stand-ins for the model services, so the real Claude Code and Codex programs can be driven
+ * Stand-ins for the model services, so the real Claude Code, Codex and Antigravity programs can be driven
  * without an account. The scripted model asks for one action, then says it is done.
  */
 export type Action =
-  /** Run a command, if `leave` is set outside the sandbox. */
-  | { run: string; leave?: string }
+  /** Run a command, if `leave` is set outside the sandbox. With `insist`, try again after a no. */
+  | { run: string; leave?: string; insist?: boolean }
   /** Create this file with the given content, through the provider's own editing tool. */
   | { write: string; content: string }
   /** Start a subagent that does this. */
@@ -26,23 +26,27 @@ export interface FakeModel {
   called: Promise<void>;
   /** Every model request so far, as JSON. */
   requests: string[];
+  /** The address each of them was sent to. */
+  paths: string[];
   close(): void;
 }
 
 type Reply = (body: any, response: ServerResponse) => void;
 
-async function serve(path: string, reply: Reply): Promise<FakeModel> {
+async function serve(path: RegExp, reply: Reply): Promise<FakeModel> {
   let markCalled!: () => void;
   const called = new Promise<void>((resolve) => (markCalled = resolve));
   const requests: string[] = [];
+  const paths: string[] = [];
   const server = createServer(async (request: IncomingMessage, response) => {
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(chunk as Buffer);
-    if (request.method !== "POST" || new URL(request.url!, "http://x").pathname !== path) {
+    if (request.method !== "POST" || !path.test(new URL(request.url!, "http://x").pathname)) {
       response.writeHead(404, { "content-type": "application/json" }).end("{}");
       return;
     }
     requests.push(Buffer.concat(chunks).toString());
+    paths.push(request.url!);
     response.writeHead(200, { "content-type": "text/event-stream" });
     reply(JSON.parse(requests.at(-1)!), response);
     markCalled();
@@ -52,6 +56,7 @@ async function serve(path: string, reply: Reply): Promise<FakeModel> {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     called,
     requests,
+    paths,
     close() {
       server.closeAllConnections();
       server.close();
@@ -74,7 +79,7 @@ function claudeTool(action: Exclude<Action, "hang">): [name: string, input: obje
 }
 
 export const fakeAnthropic = (script: Script) =>
-  serve("/v1/messages", (body, response) => {
+  serve(/^\/v1\/messages$/, (body, response) => {
     event(response, {
       type: "message_start",
       message: {
@@ -129,7 +134,7 @@ function codexTool(action: Exclude<Action, "hang">, step: number): object | unde
 
 export function fakeOpenAI(script: Script) {
   let mainThread: string | undefined;
-  return serve("/v1/responses", (body, response) => {
+  return serve(/^\/v1\/responses$/, (body, response) => {
     event(response, { type: "response.created", response: { id: "resp_1" } });
     // A helper also sees everything its parent did, up to its own task. The reason for a no is not a new task.
     const isPrompt = (item: any) => {
@@ -157,3 +162,35 @@ export function fakeOpenAI(script: Script) {
     response.end();
   });
 }
+
+/** What Antigravity's model would send to take an action. */
+function googleTool(action: Exclude<Action, "hang">): [name: string, args: object] {
+  if ("helper" in action) return ["invoke_subagent", { TypeName: "self", Role: "Helper", Prompt: forHelper }];
+  if ("use" in action) return [action.use, action.with];
+  if ("write" in action) return ["write_file", { Path: action.write, Content: action.content, Overwrite: true }];
+  return ["run_command", { CommandLine: action.run, WaitMsBeforeAsync: 10_000, toolSummary: action.leave ?? "Test command", ...(action.leave ? { BypassSandbox: true } : {}) }];
+}
+
+export const fakeGoogle = (script: Script) =>
+  serve(/:streamGenerateContent$/, (body, response) => {
+    const texts = (content: any): string[] => content.parts.flatMap((part: any) => part.text ?? []);
+    const insists = typeof script === "object" && "run" in script && script.insist;
+    // The reason for a no is not a new task.
+    const isPrompt = (content: any) => content.role === "user" && texts(content).length > 0 && (insists || !texts(content).some((text) => text.includes("The person said no")));
+    const sincePrompt = body.contents.slice(body.contents.findLastIndex(isPrompt));
+    const action = typeof script === "function" ? script(texts(sincePrompt[0]).join("\n")) : script;
+    // It also asks a small model for a title, without any tools.
+    const names: string[] = (body.tools ?? []).flatMap((tool: any) => (tool.functionDeclarations ?? []).map(({ name }: any) => name));
+    if (action === "hang" && names.length > 0) return;
+    const mine = typeof action === "object" && "helper" in action && JSON.stringify(body.contents).includes(forHelper) && !JSON.stringify(body.contents).includes("invoke_subagent") ? action.helper : action;
+    const [name, args] = googleTool(mine === "hang" ? { run: "exit" } : (mine as Exclude<Action, "hang">));
+    const acts = names.includes(name) && !JSON.stringify(sincePrompt).includes('"functionResponse"');
+    const part = acts ? { functionCall: { id: `call_${++lastId}`, name, args }, thoughtSignature: "AAAA" } : { text: "All done." };
+    const reply = {
+      candidates: [{ content: { role: "model", parts: [part] }, finishReason: "STOP", index: 0 }],
+      usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1, totalTokenCount: 2 },
+      modelVersion: "fake",
+      responseId: `response_${++lastId}`,
+    };
+    response.end(`data: ${JSON.stringify(reply)}\r\n\r\n`);
+  });

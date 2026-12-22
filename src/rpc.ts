@@ -30,7 +30,7 @@ export function connect([program, ...args]: string[], cwd: string, env: NodeJS.P
   let lastId = 0;
   let errors = "";
   const send = (message: object) => {
-    if (child.stdin.writable) child.stdin.write(JSON.stringify(message) + "\n");
+    if (child.stdin.writable) child.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n");
   };
 
   const answer = async (request: Request) => {
@@ -53,7 +53,7 @@ export function connect([program, ...args]: string[], cwd: string, env: NodeJS.P
     if (message.method) return onNotification?.(message.method, message.params);
     const call = waiting.get(message.id);
     waiting.delete(message.id);
-    if (message.error) call?.reject(new Error(message.error.message));
+    if (message.error) call?.reject(Object.assign(new Error(message.error.message), { code: message.error.code }));
     else call?.resolve(message.result);
   });
   child.stderr.on("data", (chunk) => (errors = (errors + chunk).slice(-2000)));

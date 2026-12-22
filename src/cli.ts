@@ -10,6 +10,8 @@ import { ControlRoom, type Agent, type Entry } from "./core.ts";
 import { openLog } from "./log.ts";
 import { claude } from "./providers/claude.ts";
 import { codex } from "./providers/codex.ts";
+import { gemini } from "./providers/gemini.ts";
+import { perplexity } from "./providers/perplexity.ts";
 import { outputOf } from "./process.ts";
 import { isOpen, markOpen, readRecords, saveRecord, type EarlierRoom } from "./records.ts";
 import type { Provider } from "./types.ts";
@@ -92,7 +94,8 @@ const exitWhenIdle = () => {
   process.exit(lookupOnly || (room.agents.length > 0 && room.agents.every((agent) => agent.state === "completed")) ? 0 : 1);
 };
 
-const providers: Provider[] = [claude, codex];
+// The first one that is ready runs the coordinator, so the ones that can't do that come last.
+const providers: Provider[] = [claude, codex, gemini, perplexity];
 const write = openLog(logFile);
 const room = new ControlRoom({
   providers,
@@ -133,7 +136,7 @@ async function login(name: string | undefined): Promise<string> {
     for (const { provider, readiness } of wanted) {
       if (readiness.state === "not installed") continue;
       console.log(`\nSigning in to ${provider.id}. This is its own program. Teletraan I doesn't see what you type here.\n`);
-      const [program, ...args] = commandFor(provider.id);
+      const [program, ...args] = commandFor(provider.program ?? provider.id);
       await new Promise((done) => spawn(program, [...args, ...provider.signIn], { stdio: "inherit" }).on("close", done).on("error", done));
     }
   } finally {

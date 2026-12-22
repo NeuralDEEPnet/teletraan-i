@@ -62,13 +62,19 @@ export interface AgentRun {
 
 /** Whether a provider's own program can be used right now. */
 export interface Readiness {
-  state: "ready" | "signed out" | "not installed";
+  state: "ready" | "signed out" | "not in this plan" | "not installed";
   /** What kind of account it uses, or what went wrong. */
   detail?: string;
 }
 
 export interface Provider {
   id: string;
+  /** What people call its program, if that is not the id. */
+  name?: string;
+  /** The command that starts it, if that is not the id. */
+  program?: string;
+  /** What the coordinator must know before it gives this tool a task. */
+  about?: string;
   /** Where the person gets the provider's own program. */
   website: string;
   /** What to pass to that program to sign in. The sign-in itself never passes through Teletraan I. */
