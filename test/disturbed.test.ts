@@ -140,8 +140,8 @@ describe("a merge that something gets into the way of", { concurrency: 4, timeou
     for (const name of ["a.txt", "new/e.txt"]) utimesSync(join(folder, name), long, long);
     // This puts the folder back first, and nobody looks at that right now. So the person hears it later, once.
     const third = await createWorkspace(folder, "plover-1", join(folder, "../copies"));
-    assert.equal(readFileSync(join(third.path, "long.txt"), "utf8"), old);
     assert.match((await newsOf(folder))!, /^Teletraan I was ended in the middle of a merge into .* These hold something else by now, so they stay as they are: (a\.txt, new\/e\.txt|new\/e\.txt, a\.txt)\. As they were before, they are in /);
+    assert.equal(readFileSync(join(third.path, "long.txt"), "utf8"), old);
     assert.equal(await mendFolder(folder), undefined);
     assert.deepEqual(all(), { ...files, "long.txt": old, "a.txt": "a backup of mine\n", "new/e.txt": "the only one\n" });
     assert.equal(await standing(workspace, folder), "only here");
