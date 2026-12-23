@@ -453,7 +453,7 @@ describe("a job in a folder without Git", { concurrency: 4, timeout: 120_000 }, 
     assert.match(options.instructions!, /not in your copy, because a \.gitignore there names it: data\.csv/);
     assert.match(options.instructions!, /The person's folder is a plain one, without Git\. So don't talk about commits/);
     assert.match(options.instructions!, /These files stay out of your copy[^\n]*: \.env\. /);
-    assert.deepEqual(options.tools!.map(({ name }) => name), ["start_agent", "message_agent", "stop_agent", "suggest_next"], "it has all of the folder");
+    assert.deepEqual(options.tools!.map(({ name }) => name), ["start_agent", "message_agent", "stop_agent", "start_race", "name_winner", "suggest_next"], "it has all of the folder");
     putFiles(options.cwd, { "page.txt": "new\n", "out/sum.txt": "1\n", "data.csv": "2\n" });
     runs[0]!.finish();
     await until(() => room.coordinator!.state === "completed");
