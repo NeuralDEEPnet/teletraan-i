@@ -1,8 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
-import { commandsIn, forAgent, forCoordinator, handOver, raceNote, report, short, spokenNote, type Line, type Place, type Report } from "./briefing.ts";
+import { commandsIn, forAgent, forCoordinator, handOver, raceNote, report, short, sinceThen, spokenNote, type Line, type Place, type Report, type Setting } from "./briefing.ts";
 import { shelfTools, teamTools, type Shelf, type Team } from "./coordinator.ts";
+import { inWords, memoryTool, type Memory, type Note } from "./memory.ts";
 import { findName, namesOf, nothingLeft, type LeftOut } from "./folder.ts";
 import { openGate, type Gate } from "./gate.ts";
 import { askWhatIsLeft } from "./plan.ts";
@@ -113,6 +114,8 @@ export type RoomEvent =
   | { type: "race"; text: string; result?: Result }
   /** Something to look at. */
   | ({ type: "picture" } & Picture)
+  /** Something that it learned, for later jobs. */
+  | { type: "note"; note: Note }
   | { type: "working"; path: string; branch: string }
   | ({ type: "asked" } & Asked);
 
@@ -132,6 +135,15 @@ export interface LaunchOptions {
   model?: string;
 }
 
+/** What an agent was told that can be different later. */
+interface Known {
+  /** The notes, by their ids. */
+  notes: string[];
+  /** What the coordinator's agents can run on. */
+  tools?: string[];
+}
+const isSame = (one: string[], other: string[]) => one.toSorted().join() === other.toSorted().join();
+
 /** Everything needed to carry on with an agent later. */
 export interface Saved {
   agent: Agent;
@@ -141,6 +153,7 @@ export interface Saved {
   talk: Line[];
   /** What its copy held at its last report to the coordinator. */
   reported?: string;
+  knows?: Known;
 }
 
 export interface RoomOptions {
@@ -161,6 +174,10 @@ export interface RoomOptions {
   worktrees: string;
   /** Lets agents see what they build. Without it, they can't. */
   camera?: Camera;
+  /** Opens the notes about a project. Without it, agents know nothing from earlier jobs. */
+  memory?: (project: string) => Memory;
+  /** Which tool won how many races in a project, in words. */
+  scores?: (project: string) => Promise<string>;
 }
 
 interface Job extends Saved, Manner {
@@ -432,8 +449,8 @@ export class ControlRoom {
     if (talk.length > 60) talk.splice(1, 1);
   }
 
-  #save({ agent, inbox, talk, reported }: Job): void {
-    if (agent.workspace) this.#options.save?.({ agent, inbox, talk, reported });
+  #save({ agent, inbox, talk, reported, knows }: Job): void {
+    if (agent.workspace) this.#options.save?.({ agent, inbox, talk, reported, knows });
   }
 
   /** Starts waiting agents while there is room. The coordinator always has room, so that the person never waits for it. */
@@ -466,7 +483,7 @@ export class ControlRoom {
       clock = this.#limit(job);
       do {
         if (job.wants) news = await this.#bringIn(job);
-        const role = await this.#role(job, asksFirst, canDownload);
+        const { knows, since, ...role } = await this.#role(job, asksFirst, canDownload);
         end = { type: "finished", outcome: "stopped" };
         // Nothing may wait from here to the start, or a stop or a message in between would get lost.
         if (job.stopping) break;
@@ -475,9 +492,9 @@ export class ControlRoom {
         const messages = [...(agent.sessionId ? [] : [agent.task]), ...job.inbox.splice(0)];
         const notes = [...(job.isRace ? [raceNote] : []), ...(job.isSpoken ? [spokenNote] : [])];
         // It reads everything that arrived until now.
-        Object.assign(job, { again: false, isSpoken: false, isRace: false });
+        Object.assign(job, { again: false, isSpoken: false, isRace: false, knows });
         job.run = provider.start({
-          prompt: [...(isKnown ? messages : [handOver(job.talk)]), ...news, ...notes].join("\n\n"),
+          prompt: [...(isKnown ? messages : [handOver(job.talk)]), ...news, ...since, ...notes].join("\n\n"),
           resume: agent.sessionId,
           ...role,
           cwd: path,
@@ -572,16 +589,33 @@ export class ControlRoom {
   }
 
   /** What an agent hears about its work besides the task, and what it can do besides working in its copy. */
-  async #role(job: Job, asksFirst: boolean, canDownload: boolean): Promise<Pick<RunOptions, "instructions" | "tools">> {
-    const { agent } = job;
+  async #role(job: Job, asksFirst: boolean, canDownload: boolean): Promise<Pick<RunOptions, "instructions" | "tools"> & { knows: Known; since: string[] }> {
+    const { agent, knows: before = { notes: [] } } = job;
     const { parts, left, outgrown } = agent.workspace!;
     const canAsk = parts !== undefined && !parts.includes(".") && !agent.onTeam;
     const place: Place = { top: agent.repo, parts, left, outgrown, canAsk };
     const { camera } = this.#options;
     const tools = [...(this.race?.toolsOf(agent) ?? []), ...(camera ? [pictureTool(this.#album(job, camera))] : []), ...(canAsk ? shelfTools(this.#shelf(job)) : [])];
-    if (!agent.coordinates) return { instructions: forAgent(asksFirst, canDownload, place, camera !== undefined), ...(tools.length > 0 && { tools }) };
-    const ready = (await this.tools()).filter(({ readiness }) => readiness.state === "ready").map(({ provider }) => provider.id);
-    return { instructions: forCoordinator(asksFirst, canDownload, place, camera !== undefined, ready), tools: [...teamTools(this.#team(job), this.#options.providers.map(({ id }) => id)), ...tools] };
+    const memory = this.#options.memory?.(agent.repo);
+    // The work can go on without them.
+    const notes = await memory?.read().catch(() => undefined);
+    const known = notes && inWords(notes, agent.coordinates);
+    const ready = agent.coordinates ? (await this.tools()).filter(({ readiness }) => readiness.state === "ready").map(({ provider }) => provider.id) : undefined;
+    const knows: Known = { notes: notes ? [...notes.here, ...notes.everywhere].map(({ id }) => id) : before.notes, tools: ready };
+    // Both tools go on with the instructions that a session began with. So what is different now goes along with the next message.
+    const isNew = { notes: !isSame(before.notes, knows.notes), tools: before.tools !== undefined && ready !== undefined && !isSame(before.tools, ready) };
+    const since = agent.sessionId ? sinceThen(isNew.notes ? known : undefined, isNew.tools ? ready : undefined) : [];
+    const setting: Setting = { asksFirst, canDownload, place, canSee: camera !== undefined, known };
+    if (!ready) return { instructions: forAgent(setting), ...(tools.length > 0 && { tools }), knows, since };
+    if (memory) {
+      const onNote = (note: Note, old?: string) => {
+        job.knows = { ...knows, notes: [...new Set([...job.knows!.notes, note.id])].filter((id) => id !== old) };
+        this.#record(job, { type: "note", note });
+      };
+      tools.unshift(memoryTool(memory, onNote));
+    }
+    const scores = await this.#options.scores?.(agent.repo).catch(() => undefined);
+    return { instructions: forCoordinator(setting, ready, scores), tools: [...teamTools(this.#team(job), this.#options.providers.map(({ id }) => id)), ...tools], knows, since };
   }
 
   /** Lets an agent see what it built, and show that to the person. */

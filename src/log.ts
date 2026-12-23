@@ -2,6 +2,7 @@ import { appendFileSync, chmodSync, createReadStream, existsSync, mkdirSync } fr
 import { dirname } from "node:path";
 import { createInterface } from "node:readline";
 import type { Entry } from "./core.ts";
+import type { Result } from "./race.ts";
 
 /**
  * Adds one JSON line per event. Written straight away, so a crash loses nothing already seen. Nobody else on this
@@ -35,3 +36,7 @@ export async function lastEntries(file: string, matches: (entry: Entry) => boole
   }
   return found;
 }
+
+/** What came of the races in a project so far. */
+export const resultsIn = async (file: string, repo: string): Promise<Result[]> =>
+  (await lastEntries(file, (entry) => entry.type === "race" && entry.result?.repo === repo, 200)).flatMap((entry) => (entry.type === "race" ? entry.result ?? [] : []));

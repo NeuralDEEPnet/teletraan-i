@@ -2,7 +2,8 @@ import { parseArgs, stripVTControlCharacters } from "node:util";
 import type { Autopilot } from "./autopilot.ts";
 import { aboutBuild, github, namesOf, outcomeOf, type BuildWatch } from "./builds.ts";
 import { isCutOff, type Agent, type Asked, type ControlRoom, type Entry, type Manner, type Pending, type Tool } from "./core.ts";
-import { lastEntries } from "./log.ts";
+import { lastEntries, resultsIn } from "./log.ts";
+import type { Memory, Note, Notes, Scope } from "./memory.ts";
 import { askWhatIsLeft } from "./plan.ts";
 import { nextSteps, type Lead, type Situation, type Step } from "./next.ts";
 import { scores, standingOf, type Race, type Result } from "./race.ts";
@@ -17,6 +18,8 @@ export const help = `/next                      what you can do now. To do one o
 /approve <number>          allow one request, once. With --always, the same command every time
 /refuse <number> [why]     say no, and say why
 /forget                    be asked again about commands that you allowed every time
+/memory                    what Teletraan keeps in mind for later jobs, and how to change that
+/remember <text>           have every agent in this project know something from now on
 /race [task]               two agents do the same task, others try to break it, and the better one wins.
                            Without a task: how the race goes
 /auto [steps|off]          let Teletraan go on by itself, for 5 steps if you leave out the number
@@ -130,6 +133,15 @@ export function describeRace({ task, lanes, phase, winner, why }: Race, nameOf: 
 export const describeScores = (results: Result[], nameOf: (tool: string) => string): string =>
   scores(results).map(({ tool, won, ran }) => `${nameOf(tool)} won ${won} of ${count(ran, "race")}`).join(", ");
 
+const howToChange = "To change one, type its letters after one of these: /memory forget, /memory everywhere for all of your projects, or /memory here for this one only.";
+
+/** Everything that is kept in mind, with what it takes to change it. */
+export function describeNotes({ here, everywhere }: Notes): string {
+  if (here.length + everywhere.length === 0) return "Nothing yet. Teletraan keeps in mind what it learns while it works here. To have every agent know something, type: /remember <text>";
+  const rows = (title: string, notes: Note[]) => (notes.length > 0 ? [title, ...notes.map(({ id, text, isOwn }) => `  ${clean(id)}  ${clean(text)}${isOwn ? "" : "  (learned)"}`)] : []);
+  return [...rows("Every agent in this project knows:", here), ...rows("And in all of your projects:", everywhere), howToChange].join("\n");
+}
+
 const outcomes = { completed: "is finished", stopped: "was stopped", failed: "is stuck" };
 const count = (number: number, thing: string) => `${number} ${thing}${number === 1 ? "" : "s"}`;
 const list = (names: string[]) => new Intl.ListFormat("en").format(names);
@@ -150,6 +162,7 @@ export function describe(entry: Entry): string {
     case "notice": return `${name}: ${short(entry.text, 400)}`;
     case "race": return `Race: ${short(entry.text, 600)}`;
     case "picture": return `${name} took a picture for you: ${short(entry.text)}\n  ${clean(entry.file)}`;
+    case "note": return `${name} keeps this in mind: ${short(entry.note.text, 400)}\n  If that is wrong, type: /memory forget ${entry.note.id}`;
     case "asked": return describeRequest(name, entry);
     case "approval": return `${name}'s request was ${decided(entry.answer)}: ${short(entry.request.detail)}`;
     case "finished": return `${name} ${outcomes[entry.outcome]}${entry.message ? `: ${clean(entry.message)}` : "."}${entry.files ? ` It changed ${count(entry.files, "file")}.` : ""}`;
@@ -173,6 +186,7 @@ export interface ConsoleOptions {
   logFile: string;
   autopilot: Autopilot;
   builds: BuildWatch;
+  memory: Memory;
   /** What earlier runs left behind in this folder, newest first. */
   earlier: () => Promise<EarlierRoom[]>;
   /** Lets a program use the person's terminal, if there is one. Returns whether it did what it should. */
@@ -205,7 +219,7 @@ export interface Console {
 }
 
 /** Turns what a person types into actions on the core, and what happens there into text. Knows nothing about terminals. */
-export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilot, builds, earlier, runInTerminal }: ConsoleOptions): Console {
+export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilot, builds, memory, earlier, runInTerminal }: ConsoleOptions): Console {
   let chosen = tool;
   /** Whether the person merged something here. From then on, a push can be what comes next. */
   let hasMerged = false;
@@ -312,10 +326,7 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
     const tools = await room.tools();
     return (id: string) => tools.find(({ provider }) => provider.id === id)?.provider.name ?? id;
   };
-  const countRaces = async (): Promise<string> => {
-    const results = await lastEntries(logFile, (entry) => entry.type === "race" && entry.result?.repo === repo, 200);
-    return describeScores(results.flatMap((entry) => (entry.type === "race" ? (entry.result ?? []) : [])), await nameOfTool());
-  };
+  const countRaces = async (): Promise<string> => describeScores(await resultsIn(logFile, repo), await nameOfTool());
 
   const commands: Record<string, (words: string[]) => string | Promise<string>> = {
     help: () => help,
@@ -373,6 +384,20 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
       if (words.length > 0) return say(words.join(" "), { isRace: true });
       const won = await countRaces();
       return [room.race && describeRace(room.race, await nameOfTool()), won && `Here so far: ${won}.`].filter(Boolean).join("\n") || 'There was no race yet. To start one: /race <what you want done>\nIt uses several times as much of your plans as one agent.';
+    },
+
+    async memory([what, id]) {
+      if (!what) return describeNotes(await memory.read());
+      if (!id || !["forget", "everywhere", "here"].includes(what)) return howToChange;
+      if (what === "forget") return `Forgotten: ${short((await memory.forget(id)).text)}`;
+      const { text } = await memory.move(id, what as Scope);
+      return `${what === "here" ? "This counts for this project only" : "This counts for all of your projects"} now: ${short(text)}`;
+    },
+
+    async remember(words) {
+      if (words.length === 0) return "Add what to keep in mind, such as: /remember Prices are in cents";
+      const { id } = await memory.add(words.join(" "), { isOwn: true });
+      return `Every agent in this project knows that from now on. To have it count for all of your projects, type: /memory everywhere ${id}`;
     },
 
     async status() {
@@ -580,7 +605,7 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
 
 /** Splits a command into words. Quotes keep words together, except in a message, which is passed on as typed. */
 function splitWords(line: string): string[] {
-  const message = line.match(/^(tell|refuse)\s+(\S+)\s+(.*)/) ?? line.match(/^(race)\s+(.*)/);
+  const message = line.match(/^(tell|refuse)\s+(\S+)\s+(.*)/) ?? line.match(/^(race|remember)\s+(.*)/);
   if (message) return message.slice(1);
   return [...line.matchAll(/"([^"]*)"|(\S+)/g)].map(([, quoted, word]) => quoted ?? word!);
 }

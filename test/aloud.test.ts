@@ -47,7 +47,7 @@ test("a request is said with what can go wrong first", () => {
 
 test("how things stand begins with what needs the person", () => {
   const lead = agent({ id: "teletraan-1", name: "Teletraan", coordinates: true, standing: "leading", task: "Renew the page" });
-  const desk = (part: Partial<DeskView>): DeskView => ({ project: { name: "x", path: "/x", isPlain: false }, agents: [], requests: [], everyTime: [], clashes: [], next: [], ...part });
+  const desk = (part: Partial<DeskView>): DeskView => ({ project: { name: "x", path: "/x", isPlain: false }, agents: [], requests: [], everyTime: [], clashes: [], next: [], memory: { here: [], everywhere: [] }, ...part });
   assert.equal(allAloud(desk({})), "Nothing is going on yet. Tell me what you want done.");
   assert.equal(allAloud(desk({ agents: [lead, agent({ onTeam: true }), agent({ id: "swift-1", name: "Swift", standing: "needs you" })], requests: [request({ agent: "swift-1" })] })), "Swift needs you. I have agents at work: Renew the page. Heron is at work too.");
   assert.equal(allAloud(desk({ agents: [{ ...lead, standing: "finished", files: 2, changes: "to look over" }], next: [{ title: "See what changed", does: { command: ["changes"] } }] })), "I am finished, and my copy holds changes to 2 files. Next, you could: See what changed.");

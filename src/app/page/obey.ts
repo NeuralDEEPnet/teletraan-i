@@ -4,6 +4,7 @@ import { agentAloud, allAloud, buildsAloud, requestAloud, sayable, stepsAloud } 
 import { askToPush, fix, push, showBuilds } from "./builds.ts";
 import { search, toggleDrawer } from "./drawer.ts";
 import { showNewest } from "./gallery.ts";
+import { memoryAloud } from "./memory.ts";
 import { takeStep, toggleAutopilot } from "./next.ts";
 import { lead, understand, type Order } from "./orders.ts";
 import { approve, refuse, shownRequests } from "./panel.ts";
@@ -177,6 +178,12 @@ async function follow(order: Exclude<Order, { does: "tell" }>, seen: Seen): Prom
       if (ui.drawer !== "log") toggleDrawer("log");
       if (order.words) void search(order.words);
       return "Here is the log.";
+    case "memory": return memoryAloud();
+    case "remember": {
+      const text = order.text[0]!.toUpperCase() + order.text.slice(1);
+      // What was heard is said again, so that the person knows if a word is wrong.
+      return (await call("remember", text)) ? `I keep that in mind: ${sayable(text)}` : sayable(ui.note);
+    }
     case "help":
       change({ dialog: "talk" });
       return "Here is what you can say. Anything else, I take as a message.";

@@ -42,6 +42,7 @@ const orders: [say: string, about: string][] = [
   ["What changed? Merge it. Undo the merge.", "Brings changes into your files, or out again"],
   ["How is the build? Fix the build. Push it.", "The same as on the screen for builds"],
   ["Autopilot on. Be quiet.", "Turns autopilot or the voice on and off"],
+  ["Remember that prices are in cents.", "Every agent knows it from now on. “What do you remember?” shows all of it"],
   ["Tell Heron to use the new colours.", "Goes to that agent, word for word"],
   ["Start a race to fix the login page. Who won?", "Two agents do it, others test both, and the better one wins"],
 ];

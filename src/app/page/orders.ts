@@ -2,7 +2,7 @@
 // order. Everything else goes to an agent, word for word.
 
 export type Order =
-  | { does: "approve" | "next" | "request" | "stop all" | "builds" | "fix" | "help" | "close" }
+  | { does: "approve" | "next" | "request" | "stop all" | "builds" | "fix" | "memory" | "help" | "close" }
   | { does: "refuse"; why: string }
   | { does: "step"; number: number }
   /** Without a name, this is about the agent that is open. */
@@ -10,6 +10,7 @@ export type Order =
   | { does: "push"; isSure: boolean }
   | { does: "autopilot" | "voice"; isOn: boolean }
   | { does: "log"; words: string }
+  | { does: "remember"; text: string }
   /** Without a task, this is about the race that is on. */
   | { does: "race"; task: string }
   | { does: "tell"; name?: string; text: string };
@@ -112,12 +113,16 @@ const sentences: [means: (part: string | undefined, situation: Situation) => Ord
   [() => ({ does: "voice", isOn: true }), "unmute", "speak( up| to me| again)?", "talk to me", `(turn|switch) on ${the}voice`, `(turn |switch )?${the}voice on`],
 
   [() => ({ does: "log", words: "" }), `${show} the log`],
+  [() => ({ does: "memory" }), "what (do|did|can) you (remember|know|learn|keep in mind)( about (me|us|it|this|this project|the project|this folder))?", "what have you learned( here| so far| about me)?", `(${show} |what is (in|on) )${the}(memory|notes)`],
   [() => ({ does: "race", task: "" }), `((${show}|how (is|goes)|what about) )?the race( going| doing| go| looking)?`, "who (won|wins|is winning|is ahead)( the race)?", "is the race (over|done|finished)( yet)?"],
   [() => ({ does: "help" }), "help( me)?", "what can (i say|you do|i tell you)", "how does this work", `${show} ${the}(keys|help|orders)`],
   [() => ({ does: "close" }), "close( it| that| this| the log| the window)?", "never ?mind", "forget (it|that)", "cancel( it| that)?", "nothing", "dismiss"],
   [(name) => ({ does: "open", name }), `(${show} )?(the )?(agent )?NAME( please)?`],
   [() => ({ does: "open", name: lead }), "(go )?(back|home)"],
 ];
+
+/** What somebody says before a thing that Teletraan should not forget. What to do now sounds different, such as "remember to add a test". */
+const beforeNote = /^(please )?(remember|keep in mind|make a note|note|dont forget)( for (next time|later|this project))? (that|this)$/;
 
 /** What somebody can say before "race" who wants one, and what can join it to what is to be done. */
 const beforeRace = /^((can|could|would|will) you |please |now |then |lets |i want |i would like )*((start|begin|run|make|do|have|hold) )?((a|an|another|one)( more)? )?$/;
@@ -158,6 +163,10 @@ export function understand(text: string, situation: Situation): Order {
   const isRace = race >= 0 && (isJoined || isCalled(race)) && words.length > task && beforeRace.test(words.slice(begin, race).map(({ word }) => `${word} `).join(""));
   if (isRace && (!isCall || called === lead)) return { does: "race", task: from(task) };
 
+  // More than one sentence can hold work as well, so that goes to somebody who thinks about it.
+  const noteAt = words.findIndex((_, index) => index > begin && index < words.length - 1 && beforeNote.test(words.slice(begin, index + 1).map(({ word }) => word).join(" ")));
+  if (noteAt > 0 && (!isCall || called === lead) && !/[.!?]\s+\S/.test(from(noteAt + 1))) return { does: "remember", text: from(noteAt + 1) };
+
   const body = isCall && called !== lead ? next : first;
   const why = situation.isAsked && /^(no|refuse|deny|reject)$/.test(words[body]?.word ?? "") && words.length > body + 1;
   if (why) return { does: "refuse", why: from(body + 1) };
@@ -169,7 +178,7 @@ export function understand(text: string, situation: Situation): Order {
 }
 
 /** What only shows or tells something. */
-const isHarmless = ({ does }: Order) => ["next", "request", "status", "changes", "pictures", "builds", "log", "race"].includes(does);
+const isHarmless = ({ does }: Order) => ["next", "request", "status", "changes", "pictures", "builds", "log", "race", "memory"].includes(does);
 
 /** The order in these words, if all of them together are one. */
 function read(words: string[], situation: Situation): Order | undefined {

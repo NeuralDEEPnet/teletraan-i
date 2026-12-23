@@ -382,6 +382,46 @@ describe("app", { concurrency: 2, timeout: 300_000, skip }, () => {
     assert.equal(readFileSync(join(repo, "page.txt"), "utf8"), "old\n");
   });
 
+  test("what it learns is kept for later jobs, and so is what the person says", async (t) => {
+    const { start, home, repo, anthropic } = await open(t, (prompt) =>
+      prompt.includes("everything here is in cents") ? { use: "remember", with: { note: "Prices are in cents" } } : { write: "page.txt", content: "new" });
+    const speech = putSpeech(home);
+    putFiles(home, { "app/settings.json": JSON.stringify({ recent: [], speaks: true }) });
+    const { page } = await start(repo, ...speech.flags);
+    await say(page, "No, everything here is in cents");
+    const noted = page.locator(".activity .noted", { hasText: "Keeps in mind: Prices are in cents" });
+    await noted.getByRole("button", { name: "Forget it" }).waitFor();
+    await page.locator(".tile", { hasText: "Finished" }).waitFor();
+
+    // What was heard is said again, and the next job knows it.
+    await speak(page, speech, "Remember that the shop is closed on Mondays.");
+    await until(() => speech.spoken().includes("6: I keep that in mind: The shop is closed on Mondays."), "Teletraan to repeat it");
+    await speak(page, speech, "What do you remember?");
+    const notes = page.locator("dialog .notes li");
+    await notes.nth(1).waitFor();
+    assert.deepEqual(await notes.locator("p").allInnerTexts(), ["Prices are in cents", "The shop is closed on Mondays."]);
+    await page.keyboard.press("Escape");
+    await say(page, "Renew the page");
+    await until(() => anthropic.requests.some((request) => request.includes("Renew the page") && request.includes("- The shop is closed on Mondays. (")), "the agent to read it");
+
+    // The person has the last word about every note.
+    await page.getByRole("button", { name: "Memory" }).click();
+    await notes.first().getByRole("button", { name: "Use in all projects" }).click();
+    await page.getByRole("heading", { name: "In all of your projects" }).waitFor();
+    await page.locator("#note").fill("The password is hunter22");
+    await page.locator("#note").press("Enter");
+    await page.locator("dialog").getByText("password or a key").waitFor();
+    await page.locator("#note").fill("Write short sentences");
+    await page.locator("#note").press("Enter");
+    await notes.nth(2).waitFor();
+    assert.equal(await page.locator("#note").inputValue(), "");
+    await notes.filter({ hasText: "Mondays" }).getByRole("button", { name: "Forget it" }).click();
+    await until(async () => (await notes.count()) === 2, "one note less");
+    await page.keyboard.press("Escape");
+    await noted.getByRole("button", { name: "Forget it" }).click();
+    await noted.getByText("Not any more").waitFor();
+  });
+
   test("pictures of what was built, small, big and side by side", async (t) => {
     const picture = (more: object) => ({ use: "take_picture", isVisual: true, with: { page: "/shop.html", ...more } });
     const { start, repo, anthropic } = await open(t, (prompt) => {

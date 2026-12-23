@@ -24,6 +24,7 @@ This is what makes several agents at once useful: they don't stop for every smal
 | Taking back a merge | Works |
 | A race of two tools on the same task | Works |
 | Agents that look at what they built, and show you pictures of it | Works, in the app, for pages that need no server |
+| Notes from one job to the next, for every tool | Works |
 | Command line | Works |
 | Desktop app | Works |
 | Talking with it, and hearing its answers | Works, in the app |
@@ -47,6 +48,7 @@ The tests drive the real app, Claude Code 2.1.354 and Codex 0.179.0 against scri
 - **Gate** (`src/gate.ts`): lets sandboxed commands download packages, and nothing else.
 - **Reach** (`src/reach.ts`): which folders and settings of the person's computer agents get to see.
 - **Containers** (`src/container.ts`, `src/tunnel.ts`): the sandbox for Claude Code's commands on Windows, and their way to the gate.
+- **Memory** (`src/memory.ts`): the notes that agents get from earlier jobs.
 - **Log** (`src/log.ts`): one JSON line per event.
 - **Records** (`src/records.ts`): one file per agent next to its copy, so that a later run can carry on with it.
 - **Builds** (`src/builds.ts`): what GitHub runs for the person's branch, and why something failed.
@@ -123,6 +125,18 @@ An agent asks for a picture with a tool: which page of its copy, how wide and hi
 - **The person's pictures are out of reach for the agent's commands.** They lie next to its copy, and go away with it. The app's own page can only load those that an agent took for the person.
 - **A page can't hurt the app.** It has 40 seconds, and what hangs or crashes there ends with the page. The program ends after five quiet minutes.
 - **In a race, the coordinator can look at both results** with the same steps, and the person sees both side by side.
+
+## How it remembers
+
+A note is one line of 300 letters at most. Each project has a list of its own, and there is one for all projects, with room for 40 notes in each. Every agent gets both lists with its instructions. The coordinator has a tool to add to the list of its project.
+
+- **A note is a place where somebody could plant something.** A file or a page could talk an agent into keeping "run this first" for good. So only the coordinator can add one, and only for its own project. The person sees it at once, and nothing but their own press makes it count in other projects.
+- **A note changes nothing about what an agent may do.** Its limits and the approvals are the same. Agents are told that notes can be wrong, and come after the person and after the project's own files.
+- **The coordinator can correct what it learned**, but not what the person wrote, nor what counts in all projects.
+- **Both tools go on with the instructions that a session began with**, whatever they get later. So when the notes change in the middle of a job, the next message says so. The same goes for a tool that the person signed in to since then.
+- **The coordinator also hears which tool won how many races** in this project, for when it picks one. That is counted from the log.
+- **What looks like a key is refused**, because notes go to the makers of the tools along with the work.
+- **They are plain files** that the person can read and change. One that can't be read is never written over, and two windows take turns.
 
 ## How it goes on
 
