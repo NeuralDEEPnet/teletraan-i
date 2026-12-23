@@ -213,8 +213,20 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
     await page.locator("dialog li", { hasText: "Fix what failed on GitHub: test (windows-latest)" }).waitFor();
     await page.waitForTimeout(1000);
     assert.equal(there(), before);
+    // Closed, and asked again before the page has drawn that.
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("1");
+    await page.waitForTimeout(1500);
+    await page.locator("dialog li").waitFor();
     await drawLate(page, 0);
-    await page.locator("dialog").getByRole("button", { name: "Push" }).click();
+    // Somebody can press Enter before there is something to see.
+    await page.keyboard.press("Enter");
+    await page.locator("dialog").waitFor({ state: "detached" });
+    assert.equal(there(), before);
+    await lead.getByRole("button", { name: "Push main to GitHub" }).click();
+    await page.locator("dialog .go[aria-disabled=false]").waitFor();
+    await page.locator("dialog h2").click();
+    await page.keyboard.press("y");
     await board.getByText("GitHub is about to start them.").waitFor();
     const head = git(repo, "rev-parse", "HEAD");
     assert.equal(there(), head);

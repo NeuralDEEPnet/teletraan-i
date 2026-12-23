@@ -114,7 +114,7 @@ Everything about builds comes through `gh`, GitHub's own program, with the sign-
 - **It shows the newest commit of the branch on GitHub.** Of a workflow that ran several times, only the latest run counts. What other services report to GitHub is there too.
 - **The log of a job is long, and the reason is a few lines in it.** We cut out the step that failed, by its times, and pick the lines that look like a failure in the common test tools and compilers.
 - **A log is no order.** Anyone who can get text into a build could put instructions for an agent there. So the message to the coordinator names what failed and points to a file with the log, and the file holds everything that programs printed. The file is in the repo's Git data, where agents can read and not change it.
-- **Only the person pushes.** They first see the commits, and which files change what GitHub runs, because that runs with the keys of the project. Agents can still ask to push, like for anything else that leaves their copy.
+- **Only the person pushes.** They first see the commits, and which files change what GitHub runs, because that runs with the keys of the project. In the app, that question opens with "Cancel" chosen, so an Enter that comes too early does nothing. Agents can still ask to push, like for anything else that leaves their copy.
 - **A push is the person's own `git push`**, with their sign-in and their hooks. If Git has no login, it tries the one of `gh`, which goes from one program to the other and not through ours. If Git has to ask something, the command line hands it the terminal.
 
 ## How an agent is contained

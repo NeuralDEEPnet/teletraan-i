@@ -1,7 +1,7 @@
 import { h, render, type ComponentChild } from "preact";
 import type { Entry } from "../../core.ts";
 import type { AgentView } from "../view.ts";
-import { board, pushForm, showBuilds, summary } from "./builds.ts";
+import { board, push, pushForm, showBuilds, summary } from "./builds.ts";
 import { sendWave, spark, startDisplay } from "./display.ts";
 import { metalTile } from "./metal.ts";
 import { firstStep, planned, pressNumber, toggleAutopilot } from "./next.ts";
@@ -260,10 +260,11 @@ const help = () => [
 
 const toolsPage = () => [h("h2", null, "Your tools"), h("p", { class: "quiet" }, "Each tool signs in with its own program, in your browser. Teletraan I never sees a password."), toolList(), h("div", { class: "actions" }, h("button", { onClick: shut }, "Close"))];
 
+/** Each drawing calls this, because one that was closed a moment ago can be asked for again before it is gone. */
 function showDialog(dialog: HTMLDialogElement | null): void {
   if (dialog && !dialog.open) dialog.showModal();
 }
-const dialog = () => h("dialog", { class: "screen", key: ui.dialog, ref: showDialog, onClose: shut }, { launch: launchForm, tools: toolsPage, help, push: pushForm }[ui.dialog!]());
+const dialog = () => h("dialog", { class: "screen", key: ui.dialog, ref: (dialog: HTMLDialogElement | null) => showDialog(dialog), onClose: shut }, { launch: launchForm, tools: toolsPage, help, push: pushForm }[ui.dialog!]());
 
 // ---------- Everything together ----------
 
@@ -333,7 +334,10 @@ document.addEventListener("keydown", (event) => {
     if (isTyping) target.blur();
     else change(ui.armed ? { armed: undefined } : ui.note ? { note: "" } : { drawer: undefined });
   }
-  if (isTyping || ui.dialog || !view.desk || event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
+  if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
+  // Enter says no here, because somebody can press that before a slow computer shows the question.
+  if (ui.dialog === "push" && event.key === "y") return void push();
+  if (isTyping || ui.dialog || !view.desk) return;
   const press = /^[1-9]$/.test(event.key) ? () => pressNumber(event.key) : Object.hasOwn(keys, event.key) ? keys[event.key] : undefined;
   if (!press) return;
   event.preventDefault();

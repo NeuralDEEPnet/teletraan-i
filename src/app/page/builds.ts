@@ -173,7 +173,7 @@ export async function askToPush(): Promise<void> {
   });
 }
 
-async function push(): Promise<void> {
+export async function push(): Promise<void> {
   if (!isAsked()) return;
   change({ dialog: undefined, note: "Pushing." });
   const text = await call("run", ["push", "--yes"]);
@@ -189,6 +189,6 @@ export function pushForm(): ComponentChild {
     h("ul", { class: "commits" }, titles.map((title) => h("li", null, title)), more > 0 && h("li", null, `and ${more} more`)),
     workflows.length > 0 && h("p", { class: "advice" }, `This changes what ${website} runs with the keys of your project: ${listed(workflows)}.`),
     h("div", { class: "actions" },
-      h("button", { class: "go", autofocus: true, "aria-disabled": !isAsked(), onClick: () => void push() }, "Push"),
-      h("button", { onClick: () => change({ dialog: undefined }) }, "Cancel")));
+      h("button", { class: "go", "aria-disabled": !isAsked(), onClick: () => void push() }, h("span", null, "Push"), h("kbd", null, "Y")),
+      h("button", { autofocus: true, onClick: () => change({ dialog: undefined }) }, "Cancel")));
 }
