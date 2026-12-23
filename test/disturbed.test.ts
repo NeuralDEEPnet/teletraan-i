@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import fs, { type FileHandle } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { basename, dirname, join } from "node:path";
+import { Writable } from "node:stream";
 import { describe, test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { alone, allDone } from "../src/store.ts";
@@ -11,6 +14,20 @@ import { git, putFiles, setup, until, useOwnHome } from "./setup.ts";
 
 useOwnHome();
 const isWindows = process.platform === "win32";
+
+/** What else happens when Teletraan I opens a file to write in it, or reads it. By the file's path. */
+const [whenOpened, whenRead] = [new Map<string, (open: () => Promise<FileHandle>) => Promise<FileHandle>>(), new Map<string, () => void>()];
+const real = { ...fs };
+fs.open = (path, flags, mode) => {
+  const go = () => real.open(path, flags, mode);
+  return (flags === "r+" && whenOpened.get(String(path))?.(go)) || go();
+};
+fs.readFile = (async (path, options) => {
+  whenRead.get(String(path))?.();
+  return real.readFile(path, options);
+}) as typeof fs.readFile;
+syncBuiltinESMExports();
+const inUse = () => Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
 
 describe("a merge that something gets into the way of", { concurrency: 4, timeout: 300_000 }, () => {
   const files = { "a.txt": "a\n", "b.txt": "b\n", "gone.txt": "gone\n", "old/deep/c.txt": "c\n", "turns": "file\n" };
@@ -161,6 +178,68 @@ describe("a merge that something gets into the way of", { concurrency: 4, timeou
     await once(scanner.stdout, "data");
     assert.match((await mendFolder(folder))!, /Your files are as they were before it, and the work is still in its copy\.$/);
     assert.deepEqual(all(), files);
+  });
+
+  test("what the person saves stays also when their program has the file for itself right then", async (t) => {
+    const { folder, workspace, all } = await open(t);
+    const place = join(folder, "a.txt");
+    let times = 0;
+    whenOpened.set(place, async (open) => {
+      // The first time is only a look at whether that works.
+      if (++times !== 2) return open();
+      writeFileSync(place, "mine\n");
+      throw inUse();
+    });
+    await assert.rejects(mergeBranch(folder, workspace, "Work"), /^Error: Nothing was changed, because not everything could be written\. Another program may have a file open, or it is not yours to change\. You saved these at the same moment, and they stay as you saved them: a\.txt\.\n/);
+    assert.deepEqual(all(), { ...files, "a.txt": "mine\n" });
+  });
+
+  test("a file that a write stopped in is put back, unless the person saves it before that", async (t) => {
+    const { folder, workspace, all } = await open(t);
+    const [first, second] = [join(folder, "a.txt"), join(folder, "b.txt")];
+    let times = 0;
+    const stopsHalfway = async (open: () => Promise<FileHandle>) => {
+      const file = await open();
+      if (++times === 2) file.createWriteStream = () => new Writable({ write: (chunk, _, done) => void file.write(chunk.subarray(0, 2)).then(() => done(inUse())) }) as ReturnType<FileHandle["createWriteStream"]>;
+      return file;
+    };
+    whenOpened.set(second, stopsHalfway);
+    await assert.rejects(mergeBranch(folder, workspace, "Work"), /^Error: Nothing was changed, because not everything could be written\. Another program may have a file open, or it is not yours to change\.\n/);
+    assert.deepEqual(all(), files);
+
+    times = 0;
+    let timesFirst = 0;
+    whenOpened.set(first, (open) => {
+      // This one is put back before the other one.
+      if (++timesFirst === 3) writeFileSync(second, "mine\n");
+      return open();
+    });
+    const said = await mergeBranch(folder, workspace, "Work").then(() => "", String);
+    assert.match(said, /You saved these at the same moment, and they stay as you saved them: b\.txt\. As they were before, they are in .*old\.\n/);
+    assert.deepEqual(all(), { ...files, "b.txt": "mine\n" });
+    assert.equal(readFileSync(join(said.match(/they are in (.*)\.\n/)![1]!, "b.txt"), "utf8"), "b\n", "nobody knows whether the person had seen the whole file");
+  });
+
+  test("what the person saves stays also while this waits for a file to be free", { skip: !isWindows && "Elsewhere, this doesn't wait" }, async (t) => {
+    const { folder, workspace, all, isIn, hold } = await open(t);
+    const free = hold(60);
+    const { cut } = elsewhere(folder, workspace);
+    await until(isIn);
+    await cut();
+    free();
+    const place = join(folder, "a.txt");
+    // First the person's program has it open. Then they save it, and at once a virus scanner has it for itself.
+    whenOpened.set(place, async () => {
+      whenOpened.delete(place);
+      whenRead.set(place, () => {
+        whenRead.delete(place);
+        writeFileSync(place, "mine\n");
+        throw inUse();
+      });
+      throw inUse();
+    });
+    assert.match((await mendFolder(folder))!, /These hold something else by now, so they stay as they are: a\.txt\./);
+    assert.deepEqual([whenOpened.has(place), whenRead.has(place), all()], [false, false, { ...files, "a.txt": "mine\n" }]);
   });
 
   test("it is put back in the folder that it was, and not in another one that is there now", async (t) => {

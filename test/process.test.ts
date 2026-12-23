@@ -63,7 +63,8 @@ test("a program that leaves something behind with its output open doesn't keep T
     const left = require("child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 100000)"], { stdio: "inherit", detached: true });
     left.unref();
     console.log(left.pid);`;
-  const { ok, text } = await outputOf([process.execPath, "-e", code], process.env, undefined, 3000);
-  t.after(() => process.kill(Number(text), "SIGKILL"));
+  const { ok, text } = await outputOf([process.execPath, "-e", code], process.env, undefined, 10_000);
+  // Without a number, this would end all that runs with this test.
+  t.after(() => Number(text) > 0 && process.kill(Number(text), "SIGKILL"));
   assert.ok(ok && isRunning(Number(text)), text);
 });

@@ -269,11 +269,17 @@ async function discard(work: string): Promise<void> {
   await remove(work).catch(() => {});
 }
 
+interface HowToPut {
+  isProgram?: boolean;
+  rights?: number;
+  /** Is called as soon as the file is not as it was. Until then, all that happens to it is somebody else's doing. */
+  touched: () => void;
+}
 /** Puts one version of a file in its place. */
-async function write({ top, store }: Plain, work: string, { name, now, next, about }: Step, version: "old" | "new", more?: { isProgram?: boolean; rights?: number }): Promise<void> {
+async function write({ top, store }: Plain, work: string, { name, now, next, about }: Step, version: "old" | "new", how: HowToPut): Promise<void> {
   const entry = (version === "old" ? now : next)!;
   // Git for Windows would make a text of a link.
-  await put(isLink(entry) ? { target: String(await contentOf(store, entry.blob)) } : { file: join(work, version, name) }, join(top, name), about, more);
+  await put(isLink(entry) ? { target: String(await contentOf(store, entry.blob)) } : { file: join(work, version, name) }, join(top, name), about, how);
 }
 
 /** Whether there is exactly this version of a file. Its time and size would not tell that for sure. */
@@ -330,10 +336,11 @@ async function putBack(project: Plain, work: string, { steps, around, fresh }: P
       // Only folders of ours can have come here.
       return found?.isDirectory() ? undefined : factsOf(found);
     };
-    /** What the last try left there, which can be half of it. */
+    /** How the last try that got to write left it, which can be half of it. */
     let left: { there: Facts | undefined } | undefined;
-    let isOurs = false;
+    let isTouched = false;
     const restore = async () => {
+      isTouched = false;
       const there = await lookThere();
       const setTimes = async () => about && (await lutimes(place, about.atimeMs / 1000, about.mtimeMs / 1000).catch(() => {}));
       if (await holds(project, work, step, "old", there)) {
@@ -342,7 +349,6 @@ async function putBack(project: Plain, work: string, { steps, around, fresh }: P
       }
       const isLeft = left && isUntouched(left.there, there);
       if (!isLeft && !(await holds(project, work, step, "new", there)) && (await isTheirs(step, there))) return void saved.push(name);
-      isOurs = true;
       if (!now) return void (await unlink(place).catch(isGone));
       for (const folder of foldersAround(name).reverse()) {
         const isNew = await mkdir(join(top, folder)).then(() => true, () => false);
@@ -350,13 +356,14 @@ async function putBack(project: Plain, work: string, { steps, around, fresh }: P
         if (isNew) await chmod(join(top, folder), ((around[folder] ?? 0o777) & 0o7777) | 0o700).catch(() => {});
       }
       await removeEmpty(place);
-      await write(project, work, step, "old", { rights: about && about.mode & 0o777 });
+      await write(project, work, step, "old", { rights: about && about.mode & 0o777, touched: () => (isTouched = true) });
       await setTimes();
       if (about?.isFile) written.push(name);
     };
     const restoreInTime = (): Promise<void> => restore().catch(async (error) => {
       if (!isClosed(error) || waits-- <= 0) throw error;
-      if (isOurs) left = { there: await lookThere() };
+      // If we didn't get to it, that can be the person, who saves it right now.
+      if (isTouched) left = { there: await lookThere() };
       await sleep(200);
       return restoreInTime();
     });
@@ -446,8 +453,8 @@ async function change(project: Plain, after: string, steps: Step[], work: string
   const [going, coming] = [steps.filter(({ next }) => !next), steps.filter(({ next }) => next)];
   const plan: Plan = { folder: await identityOf(top), after, steps, around: {}, fresh: [] };
   const begun: Step[] = [];
-  /** Files that we are finished with. If there is something else now, the person saved that. */
-  const done = new Set<string>();
+  /** How our own writes left the files that they stopped in. Anything else that is neither old nor new, the person saved. */
+  const half = new Map<string, Facts | undefined>();
   const goOn = async () => {
     if (!(await isMine())) throw new Error("Another window took over.");
   };
@@ -500,7 +507,6 @@ async function change(project: Plain, after: string, steps: Step[], work: string
     await forAll(going, 16, async (step) => {
       await begin(step);
       await unlink(join(top, step.name));
-      done.add(step.name);
     });
     // One that something else comes into stays, with its rights and all.
     for (const { name } of going) for (const folder of await removeEmptied(top, name, needed)) gone[`${folder}/`] = plan.around[folder]! & 0o777;
@@ -514,12 +520,11 @@ async function change(project: Plain, after: string, steps: Step[], work: string
         await makeRoom(name, known.around);
         await begin(step);
         const allowed = rights[name] ?? (fresh.has(dirname(name)) ? known.file : known.file & known.around);
-        await write(project, work, step, "new", { isProgram: now && runs(now) !== runs(next!) ? runs(next!) : undefined, rights: allowed }).catch((error: NodeJS.ErrnoException) => {
-          // Then the person made this file a moment ago, and it is theirs.
-          if (error.code === "EEXIST") done.add(name);
+        let isTouched = false;
+        await write(project, work, step, "new", { isProgram: now && runs(now) !== runs(next!) ? runs(next!) : undefined, rights: allowed, touched: () => (isTouched = true) }).catch(async (error) => {
+          if (isTouched) half.set(name, factsOf(await look(join(top, name)).catch(() => undefined)));
           throw error;
         });
-        done.add(name);
       });
     }
     // Once this is noted as done, the old versions go.
@@ -534,11 +539,13 @@ async function change(project: Plain, after: string, steps: Step[], work: string
       throw new Error("Another window of Teletraan I took over in the middle of this merge, because this one stood still for too long. It puts back what was done until then. Try the merge again.");
     }
     const { message } = error as Error;
-    const { saved, lost } = await putBack(project, work, { ...plan, steps: begun }, ({ name }) => done.has(name));
+    const { saved, lost } = await putBack(project, work, { ...plan, steps: begun }, ({ name }, there) => !half.has(name) || !isUntouched(half.get(name), there));
     if (lost.length > 0) throw new Error(`Something went wrong, and these files could not be put back: ${listed(lost)}. ${await keepOld(work)}\n${message}`);
     const why = isClosed(error as Error) ? " Another program may have a file open, or it is not yours to change." : "";
     const but = saved.length > 0 ? ` You saved these at the same moment, and they stay as you saved them: ${listed(saved)}.` : "";
-    throw new Error(`Nothing was changed, because not everything could be written.${why}${but}\n${message}`);
+    // One of them was half written before that.
+    const keeps = saved.some((name) => half.has(name)) ? ` ${await keepOld(work)}` : "";
+    throw new Error(`Nothing was changed, because not everything could be written.${why}${but}${keeps}\n${message}`);
   }
 }
 
@@ -551,18 +558,22 @@ const running = (mode: number) => mode | ((mode & 0o444) >> 2);
  * Puts a version of a file in its place, or a link to a target. What was there keeps its rights and its other
  * properties, because only the content changes. A new one can be read by no more people than `rights` says.
  */
-async function put(from: { file: string } | { target: string }, place: string, about: Facts | undefined, { isProgram, rights = 0o777 }: { isProgram?: boolean; rights?: number } = {}): Promise<void> {
+async function put(from: { file: string } | { target: string }, place: string, about: Facts | undefined, { isProgram, rights = 0o777, touched }: HowToPut): Promise<void> {
   // Where nothing was before, something that is there now is not ours to write over.
   const old = about && (await look(place));
   // Another name for the same file can be outside of this folder.
   const stays = "file" in from && old?.isFile() && old.nlink === 1;
-  if (old && !stays) await unlink(place);
+  if (old && !stays) {
+    await unlink(place);
+    touched();
+  }
   if ("target" in from) return symlink(from.target, place);
   if (stays && old && !(old.mode & 0o200)) await chmod(place, old.mode | 0o200);
   const version = await lstat(from.file);
   const mode = (rights | 0o600) & 0o666;
   // Opened once for all of this, so that nobody can get in between.
   const file = await open(place, stays ? "r+" : "wx", version.mode & 0o100 ? running(mode) : mode);
+  touched();
   try {
     // Before the rest, so that the last thing that happens to the content is a write. The person can save it right after that.
     if (stays && old && old.size > version.size) await file.truncate(version.size);
