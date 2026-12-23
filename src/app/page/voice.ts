@@ -69,7 +69,7 @@ export async function speakAll(): Promise<void> {
   for (let next = prepare(); next; ) {
     const { line, sound, signal } = next;
     const made = await sound;
-    const after = queue.length > 0 ? prepare() : undefined;
+    const after = prepare();
     if (!signal.aborted && line.isStill?.() !== false) {
       showLine(line);
       if (made) await play(made, line.who === lead, signal);
@@ -81,7 +81,7 @@ export async function speakAll(): Promise<void> {
 }
 
 function prepare(): { line: Line; sound: Promise<Speech | undefined>; signal: AbortSignal } | undefined {
-  const line = queue.shift();
+  const line = ui.talk ? undefined : queue.shift();
   return line && { line, signal: silence.signal, sound: view.speech.state === "ready" ? call("speak", line.text, voiceOf(line.who)) : Promise.resolve(undefined) };
 }
 

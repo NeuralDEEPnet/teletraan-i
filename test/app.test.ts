@@ -356,6 +356,29 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
     await page.locator(".event", { hasText: "Approved" }).first().waitFor();
   });
 
+  test("a yes only counts for what was on the screen when the person began to talk", async (t) => {
+    const { start, home, repo } = await open(t, (prompt) => ({ run: `echo ${prompt.includes("first") ? "one" : "two"}> page.txt`, leave: "To try it" }));
+    const speech = putSpeech(home);
+    putFiles(home, { "app/settings.json": JSON.stringify({ recent: [], speaks: true }) });
+    const { page } = await start(repo, ...speech.flags);
+    await page.getByText("What do you want done?").first().waitFor();
+    const run = (...words: string[]) => page.evaluate((words) => (window as Window & { teletraan?: any }).teletraan.call("run", words), words);
+    await run("launch", "The first");
+    await page.locator(".ask", { hasText: "echo one" }).locator(".go:enabled").waitFor();
+    await run("launch", "The second");
+    await page.locator(".ask", { hasText: "1 more request after this one." }).waitFor();
+    speech.willSay("Approve.");
+    await page.keyboard.down(" ");
+    await page.locator(".captions .heard", { hasText: "Approve." }).waitFor();
+    // While the person talks, the first one is answered in another way, and the second one takes its place.
+    await run("refuse", "1");
+    await page.locator(".ask", { hasText: "echo two" }).locator(".go:enabled").waitFor();
+    await page.keyboard.up(" ");
+    await until(() => speech.spoken().some((line) => line.startsWith("6: This is another one. Swift wants to run a command.")), "what is asked now");
+    assert.equal(await page.locator(".ask", { hasText: "echo two" }).count(), 1);
+    assert.equal(readFileSync(join(repo, "page.txt"), "utf8"), "old\n");
+  });
+
   test("before it can hear somebody, it says what it takes", async (t) => {
     const { start, repo } = await open(t, "hang");
     const { page } = await start(repo);

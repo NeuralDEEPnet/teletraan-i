@@ -260,7 +260,7 @@ const keys: Record<string, () => void> = {
 let isTabbing = false;
 /** Whether Space is for talking, and not for a text or a button. */
 const isForTalk = (target: HTMLElement) =>
-  view.desk !== undefined && (target.matches("textarea#message") ? (target as HTMLTextAreaElement).value === "" : !target.matches("input, textarea, select") && !isTabbing);
+  view.desk !== undefined && !(ui.dialog === "talk" && view.speech.state !== "ready") && (target.matches("textarea#message") ? (target as HTMLTextAreaElement).value === "" : !target.matches("input, textarea, select") && !isTabbing);
 
 document.addEventListener("keydown", (event) => {
   const target = event.target as HTMLElement;

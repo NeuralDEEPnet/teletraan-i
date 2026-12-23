@@ -24,6 +24,7 @@ This is what makes several agents at once useful: they don't stop for every smal
 | Taking back a merge | Works |
 | Command line | Works |
 | Desktop app | Works |
+| Talking with it, and hearing its answers | Works, in the app |
 | Installing with one command, and setting up what is missing | Works |
 | Next steps to pick from, and an autopilot | Works |
 | Going on with another tool when a plan is used up | Works |
@@ -53,6 +54,8 @@ The tests drive the real app, Claude Code 2.1.354 and Codex 0.179.0 against scri
 - **Console** (`src/console.ts`): turns commands into actions on the core, and events into text. It knows nothing about terminals.
 - **Command line** (`src/cli.ts`): the console in a terminal.
 - **App** (`src/app`): the console in a window, on Electron. Its buttons send the same commands that you can type.
+- **Speech** (`src/app/speech.ts`, `src/app/listener.ts`): the program that hears and speaks, and how it gets here.
+- **Orders** (`src/app/page/orders.ts`, `src/app/page/obey.ts`): what the person means when they talk, and doing it.
 - **Guard** (`src/process.ts`): on macOS and Linux, a small process that ends all agents when Teletraan I is killed. Windows does that by itself.
 
 TypeScript on Node, because the official ways to run both tools work well from it, and Electron can use the same core unchanged. Both run the source as it is, without a build step.
@@ -64,9 +67,21 @@ TypeScript on Node, because the official ways to run both tools work well from i
 - **An approval needs a look and a press.** The end of the request must have been on screen, and presses right after it appears don't count. What can't be undone takes a second press.
 - **Agents can't press its keys.** Their sandbox can't reach the screen on Linux. On macOS that has not been tested yet.
 - **It contacts nobody by itself.** Chromium's own background traffic is turned off. How much is left of a plan comes from the provider's own program, and builds come from GitHub's own program.
-- **The voice only says our own sentences**, never what an agent wrote, and only uses voices that are on the computer.
+- **It can use the microphone and nothing else of that kind**, and only the page of ours can. Every other permission is refused.
 - **A small window still shows everything.** The page is made for at least 1120 by 700, and gets smaller as a whole in less room.
 - **It opens like any other app.** The installer puts it into the Start menu, the Applications folder or the list of apps. On a Mac, that is a copy of Electron with our name and icon, and it loads everything else from the one place that an update renews. An app that opens from an icon doesn't get what the person set up for their terminal, such as their `PATH` or a proxy, so it asks their shell for that when it starts.
+
+## How talking works
+
+- **What the person says stays on their computer.** The models that hear and speak run there, in a program of its own next to the app. The app starts it when somebody talks, and ends it after ten quiet minutes, because it takes a gigabyte of memory. Nothing of the sound is written down.
+- **We know every file by its checksum.** They come from npm and Hugging Face, when the person asks for them. One that is cut off goes on where it stopped. One that isn't what we know is deleted. If the program ever ends by itself, the next try looks through all of the files and gets the bad ones again.
+- **The microphone is only open while the person holds the key,** or after a tap until they stop talking. There is no word that wakes it up: for that, it would have to listen all the time.
+- **Only a whole sentence is an order.** "Stop Heron" stops Heron. "Stop using tabs in this file" is a message. In doubt, it is a message, word for word, and a yes or a no only counts while something is asked. So what somebody says can be misheard, but an order that nobody gave is rare.
+- **A voice can't do more than a key.** It goes the same way: the end of the request must have been on the screen, and a push shows first what goes out. An answer or a number means what was on the screen when the person began to talk, and not what came up since. What can't be undone takes a second talk, which has to begin after the first one was answered.
+- **Names are compared by their sound,** because no computer spells "Teletraan" the way we do.
+- **An agent hears that something was said out loud,** so that it goes by what makes sense where a word is odd. It also knows that the beginning of its answer is read out.
+- **Whoever is asked answers.** Our own sentences say what happened. Only an answer to somebody who talks is read from what an agent wrote: the beginning, without code, lists or paths. It is on the screen as well, and nothing that is read out can approve anything.
+- **Why these models:** in our trials on all three systems, Parakeet understood 26 of 27 sentences and was done within half a second for most of them. Smaller ones lost short words such as "stop". Supertonic also says words that it never saw, such as the names of programs. Other voices of that size left them out.
 
 ## How the coordinator works
 

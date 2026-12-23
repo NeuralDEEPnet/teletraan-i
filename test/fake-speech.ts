@@ -42,8 +42,8 @@ export function putSpeech(home: string) {
   putFiles(home, { [inFolder("ready")]: "", [inFolder("said.txt")]: "", [inFolder("spoken.txt")]: "", [inFolder("program/node_modules/sherpa-onnx-node/index.js")]: program });
   writeFileSync(join(home, "microphone.wav"), wave);
   return {
-    /** For Chromium, which then hears a file in place of a microphone. */
-    flags: ["--use-fake-device-for-media-stream", `--use-file-for-fake-audio-capture=${join(home, "microphone.wav")}%noloop`],
+    /** For Chromium, which then hears a file in place of a microphone. Its program for sound can't read files by itself. */
+    flags: ["--use-fake-device-for-media-stream", "--disable-features=AudioServiceOutOfProcess,AudioServiceSandbox", `--use-file-for-fake-audio-capture=${join(home, "microphone.wav")}%noloop`],
     /** What the person says next. */
     willSay: (text: string) => writeFileSync(join(folder, "said.txt"), text),
     /** Everything that was said out loud so far: the number of the voice, and the words. */

@@ -99,9 +99,9 @@ async function pass(text: string, name: string | undefined): Promise<void> {
   else say(isBusy ? "Got it. I finish this first." : "Got it.", to);
 }
 
+/** Does what these words mean. */
 export async function obey(text: string, seen: Seen): Promise<void> {
   const { requests } = view.desk!;
-  if (!text) return say("I heard nothing. Hold the key down until you are done.");
   const names = agents().filter(({ coordinates }) => !coordinates).map(({ name }) => name);
   const order = understand(text, { names, isAsked: requests.length > 0, isPushing: seen.isPushing, steps: seen.steps.length });
   if (order.does === "tell") return pass(order.text, order.name);

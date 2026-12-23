@@ -56,10 +56,10 @@ export function dress(context: BaseAudioContext, voice: AudioBufferSourceNode, i
   voice.connect(body).connect(end);
   // What comes back from the walls of a narrow metal pipe.
   const pipe = new DelayNode(context, { delayTime: 0.0083, maxDelayTime: 0.1 });
-  const back = new GainNode(context, { gain: 0.42 });
+  const back = new GainNode(context, { gain: 0.38 });
   const thin = new BiquadFilterNode(context, { type: "highpass", frequency: 420 });
   voice.connect(thin).connect(pipe).connect(back).connect(pipe);
-  pipe.connect(new GainNode(context, { gain: 0.34 })).connect(end);
+  pipe.connect(new GainNode(context, { gain: 0.28 })).connect(end);
   return end;
 }
 

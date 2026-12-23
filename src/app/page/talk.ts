@@ -1,7 +1,7 @@
-import { obey, lookAround, type Seen } from "./obey.ts";
+import { lookAround, obey, type Seen } from "./obey.ts";
 import { hide, show, tone } from "./sound.ts";
 import { call, change, ui, view } from "./state.ts";
-import { hush, speakAll } from "./voice.ts";
+import { hush, say, speakAll } from "./voice.ts";
 
 // Listens to the person. They hold a key and let go when they are done, or they tap it, and then a pause ends it. The
 // microphone is only open in between. What it hears goes to a program on this computer, and nowhere else.
@@ -15,6 +15,8 @@ interface Talk {
   /** Set once the microphone is open. */
   close?: () => void;
   isOver?: boolean;
+  /** Whether the microphone gave any sound at all, and not only zeros. */
+  hasSound?: boolean;
 }
 let talk: Talk | undefined;
 
@@ -26,8 +28,9 @@ const [pause, patience] = [1.3, 8];
 /** The way from the microphone to us. It is made once, and sleeps in between. */
 let input: Promise<AudioContext> | undefined;
 async function openInput(): Promise<AudioContext> {
-  // This is what the program that listens wants, and the browser does it best.
-  const context = new AudioContext({ sampleRate: 16_000 });
+  // This rate is what the program that listens wants, and the browser changes it best. Nothing of this goes to the
+  // speakers, so it also works on a computer without any.
+  const context = new AudioContext({ sampleRate: 16_000, sinkId: { type: "none" } } as AudioContextOptions);
   await context.audioWorklet.addModule("/recorder.ts");
   return context;
 }
@@ -68,6 +71,7 @@ async function begin(isHeld: boolean): Promise<void> {
   hush();
   change({ talk: "starting", heard: "", said: undefined, note: "", trouble: undefined });
   const onPiece = async (piece: Int16Array) => {
+    mine.hasSound ||= piece.some((sample) => Math.abs(sample) > 8);
     const heard = await call("hear", piece);
     if (talk !== mine || mine.isOver || !heard) return;
     if (heard.words !== ui.heard) change({ heard: heard.words });
@@ -104,7 +108,8 @@ async function end(): Promise<void> {
   const words = await call("understand");
   talk = undefined;
   change({ talk: undefined, heard: words ?? "" });
-  if (words !== undefined) await obey(words, mine.seen);
+  if (words && view.desk) await obey(words, mine.seen);
+  else if (words === "") say(mine.hasSound ? "I heard no words. Hold the key down until you are done." : "Your microphone gives no sound. Is it on, and is it the right one?");
   void speakAll();
 }
 
