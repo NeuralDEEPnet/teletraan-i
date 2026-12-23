@@ -4,16 +4,17 @@ import { stripTypeScriptTypes } from "node:module";
 import { extname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, powerSaveBlocker, protocol, screen, session, shell, type IpcMainInvokeEvent, type Rectangle } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, Notification, powerSaveBlocker, protocol, screen, session, shell, systemPreferences, type IpcMainInvokeEvent, type Rectangle } from "electron";
 import { github } from "../builds.ts";
 import type { Entry } from "../core.ts";
 import { nameOf, projectAt } from "../folder.ts";
-import { providers } from "../room.ts";
+import { folder as ownFolder, providers } from "../room.ts";
 import { allDone } from "../store.ts";
 import { lookInNewPlaces } from "../which.ts";
 import { mendFolder } from "../workspace.ts";
 import { openDesk, type Desk } from "./desk.ts";
 import { appId, iconFile, toastId } from "./identity.ts";
+import { openSpeech, type Speech } from "./speech.ts";
 import { terminalMark, terminalSettings } from "./terminal.ts";
 import { openToolbox, type Toolbox } from "./toolbox.ts";
 import type { News, WindowCalls } from "./view.ts";
@@ -37,6 +38,7 @@ interface Open {
 }
 const windows = new Map<number, Open>();
 let toolbox: Toolbox;
+let speech: Speech;
 /** Nothing looks for a program before this is done. */
 let settled: Promise<void>;
 
@@ -192,7 +194,7 @@ function openWindow(repo?: string): void {
       isSending = false;
       if (window.isDestroyed()) return;
       const news: News = {
-        view: { ...toolbox.view(), desk: open.desk?.view(), opening: open.opening, recent: settings.recent, speaks: settings.speaks },
+        view: { ...toolbox.view(), desk: open.desk?.view(), opening: open.opening, recent: settings.recent, speaks: settings.speaks, speech: speech.view() },
         entries: isNewTrail ? open.desk?.trail ?? [] : fresh,
         isAll: isNewTrail,
       };
@@ -274,6 +276,10 @@ function openWindow(repo?: string): void {
       openPage(about, tool) {
         const page = { get: [...providers, github].find(({ id }) => id === tool)?.website, "sign in": toolbox.signInPage(tool ?? ""), builds: open.desk?.buildsPage(), wsl: "https://learn.microsoft.com/windows/wsl/install" }[about];
         if (page?.startsWith("https://")) void shell.openExternal(page);
+      },
+      openMicrophoneSettings() {
+        const page = { win32: "ms-settings:privacy-microphone", darwin: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone" }[process.platform as string];
+        if (page) void shell.openExternal(page);
       },
     },
   };
@@ -363,13 +369,27 @@ async function serve({ url }: Request): Promise<Response> {
 async function onCall(event: IpcMainInvokeEvent, name: string, args: unknown[]): Promise<{ value?: unknown; problem?: string }> {
   const open = windows.get(event.sender.id);
   if (!open || event.senderFrame?.parent !== null || !event.senderFrame.url.startsWith(addressOf(event.sender.id))) throw new Error("Only the app's own page can ask for something");
-  const calls: Record<string, (...args: any[]) => unknown> = { ...open.calls, ...toolbox.calls, ...open.desk?.calls };
+  const calls: Record<string, (...args: any[]) => unknown> = { ...open.calls, ...toolbox.calls, ...speech.calls, ...open.desk?.calls };
   if (!Object.hasOwn(calls, name)) throw new Error(`There is no call ${name}`);
   try {
     return { value: await calls[name]!(...args) };
   } catch (error) {
     return { problem: error instanceof Error ? error.message : String(error) };
   }
+}
+
+/** Chromium asks us before a page gets at something of the computer. Ours can use the microphone and copy a text, and that is all. */
+function limitPages(): void {
+  const isOurs = (page: number | undefined, url: string | undefined) => page !== undefined && windows.has(page) && url?.startsWith(addressOf(page)) === true;
+  session.defaultSession.setPermissionCheckHandler((page, permission, _origin, { requestingUrl, mediaType }) =>
+    isOurs(page?.id, requestingUrl) && (permission === "clipboard-sanitized-write" || (permission === "media" && mediaType === "audio")));
+  session.defaultSession.setPermissionRequestHandler(async (page, permission, answer, details) => {
+    const kinds = "mediaTypes" in details ? details.mediaTypes ?? [] : [];
+    const isMicrophone = permission === "media" && kinds.length > 0 && kinds.every((kind) => kind === "audio");
+    if (!isOurs(page.id, details.requestingUrl) || !(isMicrophone || permission === "clipboard-sanitized-write")) return answer(false);
+    // A Mac asks the person itself, the first time.
+    answer(process.platform !== "darwin" || !isMicrophone || (await systemPreferences.askForMediaAccess("microphone")));
+  });
 }
 
 /** The folder that the person named when they started the app, if any. */
@@ -413,6 +433,7 @@ async function leaveNow(): Promise<void> {
   // Electron shows an error in a box, and waits until somebody closes it.
   process.on("uncaughtException", (error) => console.error(error));
   toolbox.close();
+  speech.close();
   await Promise.all([...windows.values()].map(closed));
   app.exit();
 }
@@ -431,6 +452,7 @@ else {
     for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => void leaveNow());
     protocol.handle("teletraan", serve);
     session.defaultSession.setSpellCheckerEnabled(false);
+    limitPages();
     ipcMain.handle("call", onCall);
     Menu.setApplicationMenu(Menu.buildFromTemplate([
       ...(process.platform === "darwin" ? [{ role: "appMenu" as const }] : []),
@@ -454,11 +476,12 @@ else {
       sendAll();
       windows.forEach(({ desk }) => void desk?.refresh());
     });
+    speech = openSpeech({ folder: ownFolder, get: (url, options) => net.fetch(url, options), onChange: sendAll });
     settled = settle();
     openWindow(givenFolder() ?? dropped ?? settings.recent[0]);
     offerRecent();
     await settled;
     await toolbox.look();
   });
-  app.on("will-quit", () => toolbox?.close());
+  app.on("will-quit", () => [toolbox, speech].forEach((part) => part?.close()));
 }

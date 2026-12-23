@@ -3,21 +3,17 @@ on: push
 permissions:
   contents: read
 jobs:
-  models:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v4
-        with: { persist-credentials: false }
-      - run: bash probe/models.sh
-        env: { GH_TOKEN: "${{ github.token }}" }
-  voices:
-    runs-on: ubuntu-latest
+  talk:
+    strategy: { fail-fast: false, matrix: { include: [{ os: ubuntu-latest, node: 22 }, { os: macos-latest, node: 24 }, { os: windows-latest, node: 26 }, { os: windows-11-arm, node: 24 }] } }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 9
+    defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
       - uses: actions/setup-node@v4
-        with: { node-version: 24 }
-      - run: bash probe/get.sh parakeet supertonic | tail -1
-      - run: node probe/voices3.ts 2>&1 | grep "^::\|rror"
+        with: { node-version: "${{ matrix.node }}" }
+      - if: runner.os == 'Linux'
+        run: sudo apt-get install -y -qq espeak-ng > /dev/null
+      - run: npm ci --omit=dev --omit=optional --ignore-scripts 2>&1 | tail -1
+      - run: node probe/talk.ts 2>&1 | grep "^::\|rror"
