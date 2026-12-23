@@ -34,9 +34,7 @@ test("every connection of a command leads to the gate", async (t) => {
 });
 
 test("a command is over when it ends, also if it leaves something running", async (t) => {
-  const began = Date.now();
-  const { code, output } = await run(t, "const child = require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 15000)'], { stdio: 'inherit', detached: true }); child.unref(); console.log(child.pid)");
-  t.after(() => process.kill(Number(output)));
+  const { code, output } = await run(t, "const child = require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 100000)'], { stdio: 'inherit', detached: true }); child.unref(); console.log(child.pid)");
   assert.equal(code, 0);
-  assert.ok(Date.now() - began < 10_000);
+  assert.ok(process.kill(Number(output)), "that one was still running");
 });

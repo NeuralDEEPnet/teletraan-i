@@ -6,7 +6,7 @@ One master coordinator sits on top. You tell it the goal, and it runs the other 
 
 ## The one rule
 
-> An agent works freely inside its own copy of the repo. It can download public packages, but it can't send anything out, and it has no access to your keys. Anything else that needs to leave the copy asks you.
+> An agent works freely inside its own copy of your files. It can download public packages, but it can't send anything out, and it has no access to your keys. Anything else that needs to leave the copy asks you.
 
 This is what makes several agents at once useful: they don't stop for every small step, and the questions that do reach you matter.
 
@@ -20,6 +20,8 @@ This is what makes several agents at once useful: they don't stop for every smal
 | One approval queue for all agents and their subagents | Works |
 | A searchable log of everything | Works |
 | Master coordinator | Works |
+| Any folder: a repo, a folder without Git, a whole drive | Works |
+| Taking back a merge | Works |
 | Command line | Works |
 | Desktop app | Works |
 | Installing with one command, and setting up what is missing | Works |
@@ -36,6 +38,9 @@ The tests drive the real app, Claude Code 2.1.354 and Codex 0.179.0 against scri
 - **Coordinator** (`src/coordinator.ts`, `src/briefing.ts`): the tools and instructions that make one of the agents the coordinator.
 - **Providers** (`src/providers`): one plug-in per tool. Each one starts a run, reports events, asks for approval and stops.
 - **Copies** (`src/workspace.ts`): one Git worktree and branch per agent.
+- **Folders** (`src/folder.ts`): what keeps a folder, and what of it goes into a copy.
+- **Stores** (`src/store.ts`): what we keep for a folder that Git doesn't keep.
+- **Bringing in** (`src/bring.ts`): how an agent's work gets into such a folder, and out of it again.
 - **Gate** (`src/gate.ts`): lets sandboxed commands download packages, and nothing else.
 - **Reach** (`src/reach.ts`): which folders and settings of the person's computer agents get to see.
 - **Containers** (`src/container.ts`, `src/tunnel.ts`): the sandbox for Claude Code's commands on Windows, and their way to the gate.
@@ -65,11 +70,11 @@ TypeScript on Node, because the official ways to run both tools work well from i
 
 ## How the coordinator works
 
-It is an agent like the others, on Claude Code or Codex, with its own copy of the repo and the same limits. It gets four tools more: start an agent, send one a message, stop one, and suggest what to do next.
+It is an agent like the others, on Claude Code or Codex, with its own copy of the project and the same limits. It gets four tools more: start an agent, send one a message, stop one, and suggest what to do next.
 
 - **It never waits.** After handing out work it ends its turn, which costs nothing. The core wakes it with a report when an agent is finished or stuck, and when the person writes.
 - **An agent starts from the coordinator's copy** as it is at that moment, so later work builds on earlier work.
-- **A report names two commits**: the agent's copy as it began, and as it is now. The coordinator reads and takes over the difference with plain Git inside its own sandbox. The core never writes into a copy, so a planted link can't lead it astray.
+- **A report names two commits**: the agent's copy as it began, and as it is now. The coordinator reads and takes over the difference with plain Git inside its own sandbox. The core never writes into a copy while its agent runs, so a planted link can't lead it astray.
 - **The result is one branch.** What the coordinator's copy holds at the end is what the person reviews, keeps and merges.
 - **It can't run away.** It has a limit on how much work it hands out before the person writes again. When the person stops it, its agents stop too, and nothing wakes it but the person.
 - **It has no say over approvals.** It can't answer requests, and it reaches only the agents it started.
@@ -83,6 +88,24 @@ It is an agent like the others, on Claude Code or Codex, with its own copy of th
 - **Autopilot can do four things**: hand the coordinator a build that failed, send it its own first idea, refuse a request that nobody answered, and move the work to another tool. It says what comes next, waits 10 seconds, and commits what is there before each step. It has no way to approve, merge or push.
 - **Work can change tools.** The new tool gets the same copy and the conversation so far: the first message, and the latest ones up to 24,000 characters. That happens when the person asks for it, or when autopilot finds that a plan is used up.
 
+## How any folder works
+
+People have folders without Git, and whole drives. Agents still need copies of their own, the person needs to see what changed, and a merge must not cost them anything. So there is one way of working for all, and Git is behind it even where the person doesn't use it.
+
+- **A folder without Git gets a store** in `~/.teletraan/folders`: Git's data, with the person's folder as its working tree. There is nothing in the folder itself, no `.git` and no list of files to ignore. The store has a branch that holds the folder as the person has it, and each agent has a worktree and a branch, as in a repo.
+- **Files stay the same to the byte.** The store turns off everything that changes them, such as other ends of lines.
+- **A repo inside a folder is part of it.** Git would take it for one thing and not look into it. We go through its files ourselves, so agents get those too, and the person's own repo there shows a merge as changes that are not committed yet.
+- **A merge looks only at the files that the agent changed.** It takes in what the person has in them now, and merges in three ways. If that doesn't fit, or if a file is in the way that no agent saw, nothing changes.
+- **All of a merge gets in, or nothing.** Git's own merge stops halfway when Word has a file open, and writes over files that a `.gitignore` names. So in a plain folder, we write the files ourselves. We look first whether each can be written, and put all of them back if something still goes wrong. Right before each write we look whether the file is still as we saw it, so what the person saves at that very moment stays. Then the old versions stay too, and the person hears where they are. A file that is there already only gets new content, so its rights stay as they are. A file that moves stays as private as it was. In a repo it is Git that merges, and we only look for ignored files in the way before that.
+- **Also if it is cut off.** The program doesn't close while a merge writes. If it is killed all the same, or the power goes, the old versions and a list of what was planned are on the disk by then, and the next start puts everything back. We don't trust the time of a file for that, because one that is moved or copied brings its time along. So only a file that is the old or the new version, or a half written mix of them, is ours to put back. Anything else stays, and the person hears about it. A mix can also be the person's, who took away the end of a file, so we keep a copy of it. On Windows, a virus scanner can have a file for itself right then, so this waits for it, up to 5 seconds. What the person saves in that time stays, too. If another folder is in that place by now, such as on a second stick with the same letter, nothing happens to it.
+- **Two windows wait for each other**, such as the app and a terminal. A file next to the store says who is at it. That program also holds a socket open, which goes when the program goes, and not when it is only paused. Where that can't be seen, the time of the file counts: it is renewed each second, and after 15 seconds without that, the next one goes on. A merge looks before each file whether it is still its turn.
+- **A merge can be taken back**, in a repo too. That is another merge, of a commit that turns the result into what was there before. So what the person did since then stays. It can be put back in the same way, unless something newer of the same agent came in since: then the older try stays out.
+- **What stays out:** files that are there to hold a key, by their name, files over 50 MB, what a `.gitignore` in the folder names, and what the person can't open. The person and the agents hear what that is. What can be made again, such as `node_modules`, stays out without a word.
+- **A `.gitignore` counts for what comes back, too.** Otherwise a build would put thousands of files into the person's folder. They hear about it when an agent leaves something there, and before a merge that takes a name out of a `.gitignore`. A new agent gets a fresh store if an earlier one had what a `.gitignore` names now, because agents can read the history in theirs.
+- **A key that the person fills in stays theirs.** If an agent adds a `.env` with a gap for the key, the next copy still has the gap. A merge into such a file only looks whether it is the same as before, and nothing of it is kept.
+- **More than 20,000 files or 500 MB is too much for a copy**, and so is the home folder, whatever is in it. Then a copy starts out empty. Agents get two tools: `look_in` shows names, sizes and dates, and `bring_in` asks the person for files or folders. The person is asked once the agent has ended its turn, and the core puts the files into the copy before it goes on. So nothing waits, and nothing writes into the copy while the agent runs. Each of those agents has a store of its own, together with its team, so what one of them got, no other one can read. Only agents that began before the folder grew too big still share one. Every look at the names is in the log.
+- **Why agents don't read such a folder in place:** that would be quicker for them. But it would open every key and every private file on a drive because of one task, and Windows and the tools don't agree on how to open the top of a drive.
+
 ## How builds come in, and work goes out
 
 Everything about builds comes through `gh`, GitHub's own program, with the sign-in that the person has there. Teletraan I never asks it for that login.
@@ -91,7 +114,7 @@ Everything about builds comes through `gh`, GitHub's own program, with the sign-
 - **It shows the newest commit of the branch on GitHub.** Of a workflow that ran several times, only the latest run counts. What other services report to GitHub is there too.
 - **The log of a job is long, and the reason is a few lines in it.** We cut out the step that failed, by its times, and pick the lines that look like a failure in the common test tools and compilers.
 - **A log is no order.** Anyone who can get text into a build could put instructions for an agent there. So the message to the coordinator names what failed and points to a file with the log, and the file holds everything that programs printed. The file is in the repo's Git data, where agents can read and not change it.
-- **Only the person pushes.** They first see the commits, and which files change what GitHub runs, because that runs with the keys of the project. Agents can still ask to push, like for anything else that leaves their copy.
+- **Only the person pushes.** They first see the commits, and which files change what GitHub runs, because that runs with the keys of the project. In the app, that question opens with "Cancel" chosen, so an Enter that comes too early does nothing. Agents can still ask to push, like for anything else that leaves their copy.
 - **A push is the person's own `git push`**, with their sign-in and their hooks. If Git has no login, it tries the one of `gh`, which goes from one program to the other and not through ours. If Git has to ask something, the command line hands it the terminal.
 
 ## How an agent is contained
@@ -101,7 +124,7 @@ Teletraan I starts the provider's own, unmodified program and tells it which lim
 | | Claude Code | Codex |
 | --- | --- | --- |
 | Writes | Its copy and a temporary folder | Its copy and the temporary folders |
-| Reads | Not the home folder, apart from its copy, the repo's Git data and development tools | Only system folders, its copy, the repo's Git data and development tools |
+| Reads | Not the home folder and not the person's own project, apart from its copy, the repo's Git data and development tools | Only system folders, its copy, the repo's Git data and development tools |
 | Network | Only package downloads, through our gate | Only package downloads, through its own gate with our rules |
 | Docker, servers on this computer | Blocked | Blocked |
 | Environment variables that look like keys | Removed | Removed |

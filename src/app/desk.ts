@@ -1,12 +1,12 @@
-import { basename } from "node:path";
 import { aboutBuild, outcomeOf } from "../builds.ts";
 import { clean, describe, matching, readLine } from "../console.ts";
 import { isBusy, type Agent, type Entry } from "../core.ts";
+import { nameOf, type Project } from "../folder.ts";
 import { lastEntries } from "../log.ts";
 import type { Situation } from "../next.ts";
-import { nameOf, targetOf, unsentOf } from "../remote.ts";
+import { nameOf as websiteOf, targetOf, unsentOf } from "../remote.ts";
 import { logFile, openRoom } from "../room.ts";
-import { adviceOn, changeCounts, changesTo, standing } from "../workspace.ts";
+import { adviceFor, changeCounts, changesTo, lastMerge, standing } from "../workspace.ts";
 import type { AgentView, DeskCalls, DeskView } from "./view.ts";
 
 export interface Desk {
@@ -41,7 +41,7 @@ const most = 4000;
 const cleaned = <T>(value: T): T => JSON.parse(JSON.stringify(value), (_, part) => (typeof part === "string" ? clean(part) : part));
 
 /** Runs one project for one window. Knows nothing about windows. */
-export function openDesk(repo: string, tools: () => Situation["tools"], { onEntry, onCall, onChange }: Listener): Desk {
+export function openDesk({ top: repo, store }: Project, tools: () => Situation["tools"], { onEntry, onCall, onChange }: Listener): Desk {
   const { room, console, autopilot, builds, close } = openRoom({
     repo,
     attended: true,
@@ -67,14 +67,14 @@ export function openDesk(repo: string, tools: () => Situation["tools"], { onEntr
     },
   });
   const trail: Entry[] = [];
-  const changes = new Map<string, Pick<AgentView, "changes" | "files">>();
+  const changes = new Map<string, Pick<AgentView, "changes" | "files" | "canUndo">>();
   let clashes: DeskView["clashes"] = [];
   let next: DeskView["next"] = [];
 
   const viewOf = (agent: Agent): AgentView => {
     const { id, name, provider, task, coordinates, onTeam, asksFirst, message, workspace } = cleaned(agent);
-    const about = changes.get(id) ?? { changes: "none", files: 0 };
-    return { id, name, provider, task, coordinates, onTeam, asksFirst, message, standing: room.standing(agent), branch: workspace?.branch, ...about };
+    const about = changes.get(id) ?? { changes: "none", files: 0, canUndo: false };
+    return { id, name, provider, task, coordinates, onTeam, asksFirst, message, standing: room.standing(agent), branch: workspace?.branch, seesNames: !onTeam && workspace?.parts?.includes(".") === false, ...about };
   };
 
   const viewOfBuilds = (): DeskView["builds"] => {
@@ -93,11 +93,12 @@ export function openDesk(repo: string, tools: () => Situation["tools"], { onEntr
   const lookAtChanges = (ids?: string[]): Promise<void> => (lastLook = lastLook.catch(() => {}).then(() => countChanges(ids)));
 
   async function countChanges(ids = room.agents.map(({ id }) => id)): Promise<void> {
-    await Promise.all(room.agents.filter(({ id, workspace }) => workspace && ids.includes(id)).map(async ({ id, workspace, onTeam }) => {
+    await Promise.all(room.agents.filter(({ id, workspace }) => workspace && ids.includes(id)).map(async ({ id, workspace, onTeam, repo }) => {
       const files = await changeCounts(workspace!).then((files) => files.length, () => 0);
       // The coordinator takes over what its agents did.
-      const where = onTeam ? "no changes" : await standing(workspace!).catch(() => "no changes" as const);
-      changes.set(id, { files, changes: ({ "no changes": "none", "only here": "to look over", "on its branch": "kept", merged: "merged" } as const)[where] });
+      const where = onTeam ? "no changes" : await standing(workspace!, repo).catch(() => "no changes" as const);
+      const canUndo = where === "merged" && (await lastMerge(repo).catch(() => undefined))?.branch === workspace!.branch;
+      changes.set(id, { files, changes: ({ "no changes": "none", "only here": "to look over", "on its branch": "kept", elsewhere: "elsewhere", merged: "merged", "taken back": "taken back" } as const)[where], canUndo });
     }));
     clashes = cleaned(await room.clashes());
     await refresh();
@@ -120,7 +121,7 @@ export function openDesk(repo: string, tools: () => Situation["tools"], { onEntr
       trail.splice(0, trail.length, ...cleaned(await lastEntries(logFile, ({ agent }) => ids.has(agent), most)));
       onChange(true);
     }
-    if (["resume", "keep", "merge"].includes(words[0]!)) await lookAtChanges();
+    if (["resume", "keep", "merge", "undo"].includes(words[0]!)) await lookAtChanges();
     else await refresh();
     return text;
   }
@@ -135,7 +136,7 @@ export function openDesk(repo: string, tools: () => Situation["tools"], { onEntr
 
   return {
     view: () => ({
-      project: { name: basename(repo), path: repo },
+      project: { name: nameOf(repo), path: repo, isPlain: store !== undefined },
       agents: room.agents.toSorted((a, b) => Number(b.coordinates) - Number(a.coordinates)).map(viewOf),
       requests: room.pending.map(({ number, risks, isRepeat, asksFirst, agent, request }) => ({ number, risks, isRepeat, asksFirst, agent: agent.id, until: autopilot.patience(number), ...cleaned(request) })),
       everyTime: cleaned([...room.everyTime]),
@@ -158,7 +159,7 @@ export function openDesk(repo: string, tools: () => Situation["tools"], { onEntr
         console.look(room.agents.find((agent) => agent.id === id)!);
         void refresh();
         const files = await changeCounts(workspace);
-        return cleaned({ branch: workspace.branch, files, advice: adviceOn(files.map(({ file }) => file)) });
+        return cleaned({ branch: workspace.branch, files, advice: await adviceFor(workspace, files.map(({ file }) => file)) });
       },
       async diff(id, file) {
         const workspace = copyOf(id);
@@ -170,7 +171,7 @@ export function openDesk(repo: string, tools: () => Situation["tools"], { onEntr
       async unsent() {
         const target = await targetOf(repo);
         const unsent = target && (await unsentOf(repo, target));
-        return unsent && unsent.count > 0 ? cleaned({ ...unsent, website: nameOf(target), branch: target.name, project: target.place?.project }) : undefined;
+        return unsent && unsent.count > 0 ? cleaned({ ...unsent, website: websiteOf(target), branch: target.name, project: target.place?.project }) : undefined;
       },
       searchLog: async (words) =>
         (await lastEntries(logFile, matching(words.split(/\s+/).filter(Boolean)), 300)).map((entry) => ({ at: entry.at, text: describe(entry) })),
@@ -181,7 +182,8 @@ export function openDesk(repo: string, tools: () => Situation["tools"], { onEntr
     refresh,
     lookAgain() {
       if (Date.now() - builds.lookedAt > 3000) void builds.look();
-      void refresh();
+      // Another window can have merged something, or taken it back.
+      void lookAtChanges();
     },
     async close() {
       autopilot.stop();

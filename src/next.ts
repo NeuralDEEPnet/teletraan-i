@@ -17,8 +17,8 @@ export interface Lead extends Pick<Agent, "name" | "provider" | "coordinates" | 
 }
 
 export interface Situation {
-  /** Whether Git doesn't keep this folder yet. */
-  isNew?: boolean;
+  /** Whether this is a plain folder, which Git doesn't keep. */
+  isPlain?: boolean;
   /** An extra one is of use, but no agent runs on it. */
   tools: { id: string; name: string; state: Readiness["state"]; canInstall?: boolean; isExtra?: boolean }[];
   leads: Lead[];
@@ -40,8 +40,7 @@ const lookAround: Step = {
 };
 
 /** What the person can do next, the most useful first. Empty while there is nothing to do but wait. */
-export function nextSteps({ isNew, tools, leads, lastTime, branch = "your branch", pushesTo, hasSeenPush, broken }: Situation): Step[] {
-  if (isNew) return [{ title: "Get this folder ready for agents", does: { command: ["begin"] } }];
+export function nextSteps({ isPlain, tools, leads, lastTime, branch = "your branch", pushesTo, hasSeenPush, broken }: Situation): Step[] {
   const signIns = tools.filter(({ state }) => state === "signed out").map(({ id, name, isExtra }): Step => ({ title: `Sign in to ${name}${isExtra ? ", to see your builds" : ""}`, does: { command: ["login", id] } }));
   const ready = tools.filter(({ state }) => state === "ready");
   const installs = tools.filter(({ state, canInstall }) => state === "not installed" && canInstall).map(({ id, name }): Step => ({ title: `Install ${name}`, does: { command: ["install", id] } }));
@@ -55,7 +54,7 @@ export function nextSteps({ isNew, tools, leads, lastTime, branch = "your branch
     const word = coordinates ? [] : [name.toLowerCase()];
     const tell = (text: string) => (coordinates ? { message: text } : { command: ["tell", ...word, text] });
     const see: Step = { title: coordinates ? "See what changed" : `See what ${name} changed`, does: { command: ["changes", ...word] } };
-    const merge: Step = { title: coordinates ? `Merge it into ${branch}` : `Merge what ${name} did into ${branch}`, does: { command: ["merge", ...word] } };
+    const merge: Step = { title: isPlain ? `Put ${coordinates ? "it" : `what ${name} did`} into your folder` : coordinates ? `Merge it into ${branch}` : `Merge what ${name} did into ${branch}`, does: { command: ["merge", ...word] } };
     const review = { "none": [], "new": [see, merge], "looked at": [merge, see] }[changes];
     if (standing === "finished") return review;
     if (standing === "stopped") return [{ title: coordinates ? "Go on where it stopped" : `Have ${name} go on`, does: tell("Go on where you stopped.") }, ...review];

@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { connect, createServer } from "node:net";
 import { dirname, join } from "node:path";
 import type { Saved } from "./core.ts";
+import { isSamePlace } from "./folder.ts";
 
 /** What one earlier run of Teletraan I left behind in a repo. */
 export interface EarlierRoom {
@@ -27,14 +28,14 @@ export function saveRecord(room: string, saved: Saved): void {
 
 export const removeRecord = (saved: Saved): void => rmSync(fileOf(saved), { force: true });
 
-/** Earlier runs in the repo with this Git data, newest first. Leaves out agents whose copy is gone. */
-export function readRecords(worktrees: string, commonDir: string): EarlierRoom[] {
+/** Earlier runs in the folder that has its Git data in one of these places, newest first. Leaves out agents whose copy is gone. */
+export function readRecords(worktrees: string, commonDirs: string[]): EarlierRoom[] {
   const rooms = new Map<string, EarlierRoom>();
   const folders = existsSync(worktrees) ? readdirSync(worktrees, { withFileTypes: true }).filter((entry) => entry.isDirectory()) : [];
   for (const folder of folders) {
     for (const name of readdirSync(join(worktrees, folder.name)).filter((name) => name.endsWith(".json"))) {
       const { room: id, at, ...saved } = readEntry(join(worktrees, folder.name, name)) ?? {};
-      if (!id || saved.agent?.workspace?.commonDir !== commonDir || !existsSync(saved.agent.workspace.path)) continue;
+      if (!id || !saved.agent?.workspace || !commonDirs.some((place) => isSamePlace(place, saved.agent!.workspace!.commonDir)) || !existsSync(saved.agent.workspace.path)) continue;
       const room = rooms.get(id) ?? { id, at: 0, agents: [] };
       rooms.set(id, { id, at: Math.max(room.at, at!), agents: [...room.agents, saved as Saved] });
     }
@@ -64,9 +65,11 @@ export function markOpen(folder: string, room: string): () => void {
   return close;
 }
 
-export const isOpen = (folder: string, room: string): Promise<boolean> =>
+/** Whether a program holds this open. Nothing comes back if that can't be told. */
+export const seeOpen = (folder: string, room: string): Promise<boolean | undefined> =>
   new Promise((resolve) => {
     const socket = connect(doorOf(folder, room));
-    socket.once("connect", () => resolve(true)).once("error", () => resolve(false));
+    socket.once("connect", () => resolve(true)).once("error", ({ code }: NodeJS.ErrnoException) => resolve(/^(ENOENT|ECONNREFUSED)$/.test(code!) ? false : undefined));
     socket.once("connect", () => socket.destroy());
   });
+export const isOpen = async (folder: string, room: string): Promise<boolean> => (await seeOpen(folder, room)) === true;

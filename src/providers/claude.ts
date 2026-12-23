@@ -5,7 +5,7 @@ import { createSdkMcpServer, query, resolveSettings, tool, USAGE_LIMIT_ERROR_PRE
 import { contain, hasContainers, type Walls } from "../container.ts";
 import { plainlyForGo, trustNames } from "../gate.ts";
 import { endTree, killTree, launch, outputOf } from "../process.ts";
-import { commandEnv, homeOf, isInside, packagesAbove, pathOf, realTarget, secretNames, storesIn, systemFolders, toolFolders, agentEnv } from "../reach.ts";
+import { commandEnv, homeOf, isInside, packagesAbove, pathOf, programsAround, realTarget, secretNames, storesIn, systemFolders, agentEnv, without } from "../reach.ts";
 import { ask, type AgentRun, type HostTool, type Limit, type Outcome, type Provider, type Readiness, type RunOptions, type UsedUp } from "../types.ts";
 import { commandFor, findExecutable } from "../which.ts";
 
@@ -21,6 +21,8 @@ const actions: Record<string, string> = {
 };
 
 const otherDisks = ["/mnt", "/media", "/Volumes"];
+/** What programs need to run at all, also if the person opens the whole disk. */
+const forEveryone = ["/tmp", "/dev", "/proc", "/sys", "/run", "/private/tmp", "/private/var/folders"];
 
 /** Shows every option in full, so that nothing in a request goes unseen. The agent's own description is shown apart. */
 function describe({ command, file_path, description, dangerouslyDisableSandbox, ...rest }: Record<string, unknown>): string {
@@ -154,18 +156,22 @@ export const claude: Provider = {
     const env = ownEnv(options.env);
     const { packages, packages: { gate } = {} } = options;
     // The copy may be inside the home folder, and so may the repo it came from.
-    const closed = [homeOf(env), ...otherDisks];
-    const opened = [options.cwd, ...options.readOnly, ...packagesAbove(options.cwd), ...toolFolders(env), ...(packages ? [packages.folder] : []), ...(gate ? [gate.certificates, gate.yarn] : [])];
+    const origin = options.origin === undefined ? [] : without([...systemFolders(env), ...forEveryone], realTarget(options.origin));
+    const { system, tools: ownTools } = programsAround(env, options);
+    const closed = [homeOf(env), ...otherDisks, ...origin, ...(options.kept ?? []).filter((path) => systemFolders(env).some((folder) => isInside(folder, realTarget(path))))];
+    const opened = [options.cwd, ...options.readOnly, ...packagesAbove(options.cwd), ...ownTools, ...(packages ? [packages.folder] : []), ...(gate ? [gate.certificates, gate.yarn] : [])];
     /** Whether commands can read this without asking. If so, its own tools for reading need not ask either. */
     const isOpen = (place: string) => {
       const isIn = (folders: string[]) => folders.map((folder) => realTarget(folder)).some((folder) => folder === place || isInside(folder, place));
-      return isIn(opened) || (isIn([...systemFolders(env), "/tmp"]) && !isIn(closed));
+      // A search also finds what is in the closed folders below.
+      const holds = (folders: string[]) => folders.some((folder) => isInside(place, realTarget(folder)));
+      return isIn(opened) || (isIn([...systemFolders(env), "/tmp"]) && !isIn(closed) && !holds(closed));
     };
     const forCommands = { ...env, ...(packages && storesIn(packages.folder, env)), ...(gate && trust(gate.certificates)) };
     // There are no packages where commands ask first, because they then run without a sandbox.
     const walls: Walls | undefined = isWindows && packages && gate ? {
       cwd: options.cwd,
-      read: [...systemFolders(env), ...opened.filter((place) => place !== options.cwd && place !== packages.folder)],
+      read: [...system, ...opened.filter((place) => place !== options.cwd && place !== packages.folder)],
       write: [options.cwd, packages.folder],
       // Cargo would ask whether the certificate of the gate still counts.
       env: { ...commandEnv(forCommands), ...plainlyForGo(forCommands), CARGO_HTTP_CHECK_REVOKE: "false", LOCALAPPDATA: packages.folder, TEMP: packages.folder, TMP: packages.folder },

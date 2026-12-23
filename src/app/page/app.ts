@@ -1,13 +1,13 @@
 import { h, render, type ComponentChild } from "preact";
 import type { Entry } from "../../core.ts";
 import type { AgentView } from "../view.ts";
-import { board, pushForm, showBuilds, summary } from "./builds.ts";
+import { board, push, pushForm, showBuilds, summary } from "./builds.ts";
 import { sendWave, spark, startDisplay } from "./display.ts";
 import { metalTile } from "./metal.ts";
 import { firstStep, planned, pressNumber, toggleAutopilot } from "./next.ts";
 import { approve, panel, refuse, shownRequests } from "./panel.ts";
 import { drawPulses, firstLine, icon, iconFor, kick, lookOf, mark, styleOf, wordFor } from "./parts.ts";
-import { agents, begin, call, change, coordinator, isAnyReady, needy, plural, run, selected, toolName, ui, view } from "./state.ts";
+import { agents, begin, call, change, coordinator, firstTitle, isAnyReady, isLooking, needy, plural, run, selected, toolName, ui, view } from "./state.ts";
 import { toolList } from "./tools.ts";
 import { tell, tellBuilds, toggleVoice } from "./voice.ts";
 
@@ -81,6 +81,7 @@ function headline(): { text: string; about?: string; agent?: AgentView } {
   if (working.length > 0) return { text: "All calm", about: `${working.length === 1 ? `${working[0]!.name} is` : `${working.length} agents are`} working. ${then}` };
   if (builds?.state === "running") return { text: "All calm", about: `The build of ${builds.branch} is running, ${summary(builds)}.${left === undefined ? "" : " Autopilot waits for it."}` };
   if (agents().length > 0) return { text: "All calm", about: "Nobody is working. Say what should happen next." };
+  if (isLooking()) return { text: "Getting ready", about: `${firstTitle()}.` };
   return isAnyReady() ? { text: "Ready when you are", about: "Say what you want done." } : { text: "One step to go", about: view.tools.some(({ state }) => state === "signed out") ? "Sign in to one of your tools." : "Get one of the tools that agents run on." };
 }
 
@@ -92,7 +93,7 @@ function core(): ComponentChild {
     ? ["hot", [h("b", null, asking), h("span", null, asking === 1 ? "needs you" : "need you")]]
     : stuck > 0
       ? ["bad", [h("b", null, stuck), h("span", null, "stuck")]]
-      : ["", [mark(lead?.standing === "working" || lead?.standing === "leading"), h("span", null, lead ? wordFor(lead) : isAnyReady() ? "Ready" : view.tools.some(({ state }) => state === "signed out") ? "Sign in" : "Get a tool")]];
+      : ["", [mark(lead?.standing === "working" || lead?.standing === "leading"), h("span", null, lead ? wordFor(lead) : isAnyReady() ? "Ready" : isLooking() ? "Getting ready" : view.tools.some(({ state }) => state === "signed out") ? "Sign in" : "Get a tool")]];
   return h("button", { class: `core ${look}`, title: "Show what needs you, or Teletraan I", onClick: () => (isAnyReady() ? showNext() : change({ dialog: "tools" })) }, content);
 }
 
@@ -259,26 +260,34 @@ const help = () => [
 
 const toolsPage = () => [h("h2", null, "Your tools"), h("p", { class: "quiet" }, "Each tool signs in with its own program, in your browser. Teletraan I never sees a password."), toolList(), h("div", { class: "actions" }, h("button", { onClick: shut }, "Close"))];
 
+/** Each drawing calls this, because one that was closed a moment ago can be asked for again before it is gone. */
 function showDialog(dialog: HTMLDialogElement | null): void {
   if (dialog && !dialog.open) dialog.showModal();
 }
-const dialog = () => h("dialog", { class: "screen", key: ui.dialog, ref: showDialog, onClose: shut }, { launch: launchForm, tools: toolsPage, help, push: pushForm }[ui.dialog!]());
+const dialog = () => h("dialog", { class: "screen", key: ui.dialog, ref: (dialog: HTMLDialogElement | null) => showDialog(dialog), onClose: shut }, { launch: launchForm, tools: toolsPage, help, push: pushForm }[ui.dialog!]());
 
 // ---------- Everything together ----------
 
-const nameOf = (path: string) => path.split(/[\\/]/).at(-1);
+/** The top of a drive has no name of its own. */
+const nameOf = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 
 /** What a window shows before the person has chosen a project, or while it opens. */
-const start = () =>
-  view.opening ? h("main", { class: "start opening" }, h("section", { class: "screen" }, mark(true), h("h2", null, `Opening ${nameOf(view.opening)}`))) :
-  h("main", { class: "start" },
-    h("section", { class: "screen" },
-      mark(true),
-      h("h2", null, "Which project shall we work on?"),
-      h("p", null, "Agents work on copies of it. Your own files change only when you merge."),
-      h("div", { class: "actions" }, h("button", { class: "go", onClick: () => void openProject() }, "Choose a folder")),
-      view.recent.length > 0 && h("ul", null, view.recent.map((path) => h("li", null, h("button", { onClick: () => void openProject(path) }, h("b", null, nameOf(path)), h("small", null, path)))))),
-    h("section", { class: "screen" }, h("h2", null, "Your tools"), toolList()));
+const start = () => {
+  // Until that is known, everything is where it is for most people, so that nothing moves under the finger.
+  const isReady = isAnyReady() || isLooking();
+  const tools = h("section", { class: "screen" },
+    h("h2", null, isAnyReady() ? "Your tools" : firstTitle()),
+    !isReady && h("p", null, "Teletraan I has no account of its own. It runs on the tools of your own subscriptions, and one is enough. Each signs in with its own program, in your browser. Teletraan I never sees a password."),
+    toolList());
+  const folder = h("section", { class: "screen" },
+    isReady && mark(true),
+    h("h2", null, isReady ? "Which folder shall we work on?" : "Then, choose a folder"),
+    h("p", null, "Any folder will do: a project, an empty one, or a whole drive. Agents work on copies. Your own files change only when you say so, and you can take that back."),
+    h("div", { class: "actions" }, h("button", { class: isReady ? "go" : "", onClick: () => void openProject() }, "Choose a folder")),
+    view.recent.length > 0 && h("ul", null, view.recent.map((path) => h("li", null, h("button", { onClick: () => void openProject(path) }, h("b", null, nameOf(path)), h("small", null, path))))));
+  return view.opening ? h("main", { class: "start opening" }, h("section", { class: "screen" }, mark(true), h("h2", null, `Opening ${nameOf(view.opening)}`))) :
+    h("main", { class: "start" }, isReady ? [folder, tools] : [tools, folder]);
+};
 
 const note = () => ui.note && h("div", { class: "screen note", role: "status" }, h("p", null, ui.note), h("button", { class: "small", onClick: () => change({ note: "" }) }, "Close"));
 
@@ -325,7 +334,10 @@ document.addEventListener("keydown", (event) => {
     if (isTyping) target.blur();
     else change(ui.armed ? { armed: undefined } : ui.note ? { note: "" } : { drawer: undefined });
   }
-  if (isTyping || ui.dialog || !view.desk || event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
+  if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
+  // Enter says no here, because somebody can press that before a slow computer shows the question.
+  if (ui.dialog === "push" && event.key === "y") return void push();
+  if (isTyping || ui.dialog || !view.desk) return;
   const press = /^[1-9]$/.test(event.key) ? () => pressNumber(event.key) : Object.hasOwn(keys, event.key) ? keys[event.key] : undefined;
   if (!press) return;
   event.preventDefault();
