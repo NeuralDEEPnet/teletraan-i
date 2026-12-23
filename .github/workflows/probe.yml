@@ -3,24 +3,27 @@ on: push
 permissions:
   contents: read
 jobs:
-  cut:
-    strategy: { fail-fast: false, matrix: { try: [1, 2, 3, 4, 5, 6, 7, 8] } }
+  whole:
+    strategy: { fail-fast: false, matrix: { try: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14] } }
     runs-on: windows-11-arm
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
       - run: npm ci
+      - run: npm install --global @anthropic-ai/claude-code@2.1.354
+      - shell: powershell
+        run: |
+          Import-Module PSReadLine
+          Get-Content windows-sandbox.ps1 -Raw | Invoke-Expression
       - shell: bash
+        env: { HELD: "yes" }
         run: |
           python probe/patch-cut.py || python3 probe/patch-cut.py
-          go() {
-            for i in $(seq 1 200); do
-              [ $SECONDS -gt 900 ] && break
-              node --test --test-timeout=400000 --test-name-pattern="goes off in the middle|after that, a file" test/disturbed.test.ts > out$1.txt 2>&1 && echo "== $1 $i ok $SECONDS" || { echo "== $1 $i FAILED"; cat out$1.txt; }
-              grep -E "LOST|LEFT" out$1.txt | cut -c1-600 || true
-            done
-          }
-          go a & go b & wait
+          for i in $(seq 1 200); do
+            [ $SECONDS -gt 1500 ] && break
+            node --test --test-timeout=400000 test/providers.test.ts test/reach.test.ts test/tunnel.test.ts test/folder.test.ts test/bring.test.ts test/disturbed.test.ts > out.txt 2>&1 && echo "== $i ok $SECONDS" || { echo "== $i FAILED"; cat out.txt; }
+            grep -E "LOST|NO PLAN|COPY OUT" out.txt | cut -c1-600 || true
+          done
