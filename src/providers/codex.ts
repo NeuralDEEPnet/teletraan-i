@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 import { sources } from "../gate.ts";
 import { outputOf } from "../process.ts";
-import { homeOf, isInside, packagesAbove, pathOf, secretNames, showPath, storesIn, systemFolders, toolFolders, agentEnv } from "../reach.ts";
+import { homeOf, isAlwaysOpen, isInside, packagesAbove, pathOf, programsAround, realTarget, secretNames, showPath, storesIn, agentEnv } from "../reach.ts";
 import { connect, type Handlers, type Request } from "../rpc.ts";
 import { ask, type AgentRun, type ApprovalRequest, type Limit, type Outcome, type Provider, type Readiness, type RunOptions, type UsedUp } from "../types.ts";
 import { commandFor, findExecutable } from "../which.ts";
@@ -14,7 +14,8 @@ function readable(options: RunOptions, env: NodeJS.ProcessEnv, programs: string[
   const home = homeOf(env);
   // Codex tells the model about the user's own skills, so it must be able to read them.
   const skills = [join(env.CODEX_HOME ?? join(home, ".codex"), "skills"), join(home, ".agents", "skills")];
-  const paths = [...systemFolders(env), ...toolFolders(env), ...skills, ...options.readOnly, ...packagesAbove(options.cwd), ...programs, ...(options.packages?.gate ? [options.packages.gate.yarn] : [])];
+  const { system, tools } = programsAround(env, options);
+  const paths = [...system, ...tools, ...skills, ...options.readOnly, ...packagesAbove(options.cwd), ...programs, ...(options.packages?.gate ? [options.packages.gate.yarn] : [])];
   return paths.filter((path) => !paths.some((other) => isInside(other, path)));
 }
 
@@ -62,6 +63,12 @@ function hasContainers(executable: string, env: NodeJS.ProcessEnv): Promise<bool
   return answer;
 }
 
+const isBelow = (places: string[], folder: string | undefined) => folder !== undefined && places.some((place) => isInside(realTarget(place), realTarget(folder)));
+/** Whether the person's own project is where commands write what they need for a moment. */
+const isTemporary = (origin: string | undefined) => isBelow(["/tmp", tmpdir()], origin);
+/** On a Mac, Codex opens these for every command, whatever we say, but not a place in there that has a "deny" of its own. */
+const isOpenOnMac = (origin: string | undefined) => process.platform === "darwin" && isBelow(["/tmp", "/var/tmp"], origin);
+
 /** What Codex may do without asking. These win over the user's own Codex settings. */
 const limits = (options: RunOptions, env: NodeJS.ProcessEnv, programs: string[], userConfig: any, hasGate: boolean, isContained: boolean) => ({
   features: { [gateFeature]: true },
@@ -69,15 +76,15 @@ const limits = (options: RunOptions, env: NodeJS.ProcessEnv, programs: string[],
   default_permissions: "teletraan",
   permissions: {
     teletraan: {
-      // This lists what can be read, instead of what can't. After a "deny" entry, Codex would keep even
-      // approved commands away from the network and those paths.
+      // This lists what can be read, instead of what can't. After a "deny" entry, Codex keeps even approved
+      // commands away from the network and those paths. So there is one only if nothing else closes the person's project.
       filesystem: {
         ":minimal": "read",
         ":workspace_roots": { ".": "write", ".git": "read" },
-        ":tmpdir": "write",
-        ":slash_tmp": "write",
+        ...(!isTemporary(options.origin) && { ":tmpdir": "write", ":slash_tmp": "write" }),
         ...(options.packages && { [options.packages.folder]: "write" }),
         ...Object.fromEntries(readable(options, env, programs).map((path) => [path, "read"])),
+        ...(isOpenOnMac(options.origin) && { [realTarget(options.origin!)]: "deny" }),
       },
       network: hasGate ? packages : { enabled: false },
     },
@@ -227,7 +234,7 @@ export const codex: Provider = {
 
   start(options: RunOptions): AgentRun {
     const own = ownEnv(options.env);
-    const env = { ...own, ...(options.packages && storesIn(options.packages.folder, own)) };
+    const env = { ...own, ...(options.packages && { ...storesIn(options.packages.folder, own), ...(isTemporary(options.origin) && { TMPDIR: options.packages.folder }) }) };
     const executable = options.executable ?? findExecutable("codex", pathOf(env));
     const abort = new AbortController();
     const fileChanges = new Map<string, string>();
@@ -317,6 +324,7 @@ export const codex: Provider = {
     void server.ended.then((reason) => finish("failed", reason));
 
     void (async () => {
+      if (options.kept?.some(isAlwaysOpen)) return finish("failed", "Codex can always read this folder, because the system keeps its programs or settings there. So it could also read what no agent should get. Use Claude Code here, or move your files somewhere else.");
       if (!(await server.signedIn())) return finish("failed", "Codex is not signed in. To sign in, type: /login codex");
       // Without a folder, this leaves out the repo's own settings, which we don't load either.
       const { config } = await server.call("config/read", { includeLayers: false });

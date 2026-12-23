@@ -7,22 +7,26 @@ import { parseArgs, styleText } from "node:util";
 import { github, outcomeOf } from "./builds.ts";
 import { clean, describeBuilds, describeSteps, help, readLine, words } from "./console.ts";
 import { isBusy } from "./core.ts";
+import { isHome, problemWith, projectAt } from "./folder.ts";
 import type { Step } from "./next.ts";
 import { openApp } from "./open-app.ts";
+import { homeOf, isInside } from "./reach.ts";
 import { canMakeSandbox, openRoom, providers, sandboxStep } from "./room.ts";
+import { allDone } from "./store.ts";
 import { commandFor, installWith, lookInNewPlaces } from "./which.ts";
-import { holdsHome, problemWith } from "./workspace.ts";
+import { mendFolder } from "./workspace.ts";
 
 const usage = `Usage: teletraan [options] ["what you want done" | command]
        teletraan app [folder]
        teletraan update
 
-Opens the control room for the repo in this folder. Say what you want done, in your own words.
-Teletraan plans it, runs the agents, checks their work and reports back.
+Opens the control room for the folder that you are in, whatever it is: a project, a whole drive, with Git or without.
+Say what you want done, in your own words. Teletraan plans it, runs the agents, checks their work and reports back.
+They work on copies. Your own files change only when you say so.
 "teletraan app" opens the same in a window. "teletraan update" gets the newest version.
 
 Options
-  --repo      the repo to work on, if not this folder
+  --folder    the folder to work on, if not this one
   --tool      what Teletraan runs on: claude or codex. If you leave this out, the first one that is ready
   --agents    how many agents may work at once, 4 if you leave this out
   --minutes   how long an agent may work on one message, not counting the time it waits for you. 60 if you leave this out
@@ -33,13 +37,19 @@ ${help.replace(/^/gm, "  ")}`;
 
 const args = process.argv.slice(2);
 const options = {
-  repo: { type: "string", default: "." },
+  folder: { type: "string" },
+  // What it was called at first.
+  repo: { type: "string" },
   tool: { type: "string" },
   agents: { type: "string", default: "4" },
   minutes: { type: "string", default: "60" },
   auto: { type: "string", default: "0" },
   help: { type: "boolean", short: "h", default: false },
 } as const;
+
+const home = homeOf(process.env);
+/** An administrator's terminal starts in a folder of Windows itself, where nobody has a project. */
+const placeFor = (given?: string) => (!given && process.env.SystemRoot && isInside(process.env.SystemRoot, resolve()) ? home : resolve(given ?? "."));
 
 /** Our own options come first. Everything from the first plain word on is a command or a goal. */
 function readArguments() {
@@ -49,7 +59,7 @@ function readArguments() {
   const [maxAgents, maxMinutes, steps] = [Number(values.agents), Number(values.minutes), Number(values.auto)];
   if (!(maxAgents >= 1 && maxMinutes > 0)) throw new Error("--agents and --minutes need a number above zero");
   if (!Number.isInteger(steps) || steps < 0) throw new Error("--auto needs a number of steps");
-  return { repo: resolve(values.repo), tool: values.tool, maxAgents, maxMinutes, steps, command: values.help ? ["help"] : args.slice(start) };
+  return { repo: placeFor(values.folder ?? values.repo), tool: values.tool, maxAgents, maxMinutes, steps, command: values.help ? ["help"] : args.slice(start) };
 }
 
 let given: ReturnType<typeof readArguments>;
@@ -74,19 +84,27 @@ if (command[0] === "update") {
 lookInNewPlaces();
 if (command[0] === "app") {
   // A new terminal starts in the home folder. From there, the app opens the last project, or asks for one.
-  const isNowhere = !command[1] && holdsHome(repo) && (await problemWith(repo)) !== undefined;
+  const isNowhere = !command[1] && isHome(repo) && (await projectAt(home)).store !== undefined;
   const problem = await openApp(isNowhere ? undefined : resolve(command[1] ?? repo)).catch((error: Error) => error.message);
   if (problem) console.error(problem);
   process.exit(problem ? 1 : 0);
 }
-if (command.length === 0 && holdsHome(repo) && (await problemWith(repo))) {
-  console.log("Teletraan I works on one project at a time, and this folder holds more than one. Go to a project, and start it there:\n  cd path/to/your/project\n  teletraan\nOr choose one in the app:\n  teletraan app");
+const problem = await problemWith(repo);
+if (problem) {
+  console.error(problem);
   process.exit(1);
 }
+const waits = setTimeout(() => console.log("Another window is busy with this folder, or a merge that was cut off is put back. One moment."), 2000);
+const mended = await mendFolder(repo).catch(({ message }: Error) => message);
+clearTimeout(waits);
+if (mended) console.log(`${mended}\n`);
 /** These print something and are finished, also in a terminal. */
 const lookupOnly = ["log", "tools", "clean", "next", "builds"].includes(command[0]!);
 // Only a person at a real terminal can approve anything.
 const terminal = process.stdin.isTTY && !lookupOnly ? createInterface({ input: process.stdin, output: process.stdout, completer: complete }) : undefined;
+/** Whether the terminal's window is closed, or the person pressed Ctrl+D. Then there is nobody to type, and Node takes no more lines. */
+let isClosed = false;
+terminal?.on("close", () => (isClosed = true));
 
 /** Completes commands, and the name that comes after one. */
 function complete(line: string): [string[], string] {
@@ -103,12 +121,12 @@ let held: string[] | undefined;
 /** Prints above whatever the person is typing. */
 function print(text: string): void {
   if (held) return void held.push(text);
-  if (terminal) {
+  if (terminal && !isClosed) {
     cursorTo(process.stdout, 0);
     clearLine(process.stdout, 0);
   }
   if (text !== "") console.log(text);
-  if (!terminal) return;
+  if (!terminal || isClosed) return;
   const [asking, working] = [room.pending.length, room.agents.filter(isBusy).length];
   const state = [asking && `${asking} ${asking === 1 ? "needs" : "need"} you`, working && `${working} working`, builds.isRunning && "building", autopilot.isOn && `autopilot, ${autopilot.left} left`].filter(Boolean).join(", ");
   terminal.setPrompt(`${state && styleText("dim", `${state} `)}> `);
@@ -198,8 +216,10 @@ async function handTo(programs: { about: string; command: [program: string, ...a
     }
     return ends.every((end) => end === 0);
   } finally {
-    process.stdin.setRawMode(true);
-    terminal!.resume();
+    if (!isClosed) {
+      process.stdin.setRawMode(true);
+      terminal!.resume();
+    }
     const missed = held.filter(Boolean);
     held = undefined;
     missed.forEach(print);
@@ -246,14 +266,19 @@ const inTerminal: Record<string, (name?: string) => Promise<string>> = { login, 
 const act = (words: string[]) => (terminal && Object.hasOwn(inTerminal, words[0]!) ? inTerminal[words[0]!]!(words[1]) : desk.run(words));
 
 /** After these, the person can be at a loss for what to do. */
-const leadsOn = ["changes", "keep", "merge", "push", "builds", "resume", "use", "install", "login", "begin", "stop", "auto", "clean"];
+const leadsOn = ["changes", "keep", "merge", "push", "builds", "resume", "undo", "use", "install", "login", "stop", "auto", "clean"];
 
 /** Does what a person typed. */
 async function answer(line: string): Promise<void> {
   const number = offered.length > 0 && /^\s*\d\s*$/.test(line) ? Number(line) : undefined;
   const typed = number === undefined ? readLine(line) : offered[number - 1]?.does;
   if (!typed) return print(`The list goes from 1 to ${offered.length}.`);
-  if ("message" in typed) return print(typed.message && (await desk.say(typed.message)));
+  if ("message" in typed) {
+    if (!typed.message) return print("");
+    print(await desk.say(typed.message));
+    // It could not start, such as without a sign-in.
+    return room.agents.some(isBusy) ? undefined : showNext();
+  }
   const [command = ""] = typed.command;
   if (command === "quit") return leave(typed.command.includes("--yes"));
   if (command === "next") return showNext();
@@ -269,9 +294,15 @@ async function leave(sure: boolean): Promise<void> {
     return print(`${busy === 1 ? "An agent is" : `${busy} agents are`} still busy. To stop and leave, press Ctrl+C again or type: /quit --yes`);
   }
   await room.close();
+  // A merge writes the files itself, and must not stop halfway.
+  const waiting = setTimeout(() => print("This closes once your files are complete."), 1000);
+  await allDone();
+  clearTimeout(waiting);
   process.exit(0);
 }
 
+// If somebody closes the terminal's window, nothing can be read or shown any more. That is no reason to stop halfway through a merge.
+for (const stream of [process.stdin, process.stdout, process.stderr, terminal]) stream?.on("error", () => {});
 for (const signal of ["SIGTERM", "SIGHUP"] as const) process.on(signal, () => void leave(true));
 // While the person signs in, Ctrl+C is meant for the provider's program.
 process.on("SIGINT", () => held ?? void leave(true));
@@ -284,20 +315,24 @@ terminal?.on("line", (line) => {
 
 if (terminal) {
   void canMakeSandbox().then((can) => can || print(`This computer doesn't let agents make their sandbox yet. Set that up once, in another terminal:\n  ${sandboxStep}`));
-  print(`Teletraan I works on copies of ${repo}. Say what you want done, or type /help.`);
+  const { top, store } = await projectAt(repo);
+  print(isHome(repo) && store
+    ? "This is your home folder, so agents see only names in here, and ask you for what they need. To work on one project instead, go to its folder first, or type: teletraan --folder path/to/it\nSay what you want done, or type /help."
+    : `Teletraan I works on copies of ${top}. Say what you want done, or type /help.`);
 }
-const problem = command[0] === "begin" ? undefined : await problemWith(repo);
-if (problem && !lookupOnly) print(terminal || holdsHome(repo) ? problem : `${problem}\nTo get it ready for agents, type: teletraan begin`);
 /** Shows what there is to work with, and what the person could start with. */
 async function begin(): Promise<void> {
   // The list also depends on the builds, but it doesn't wait long for GitHub.
   const looked = Promise.race([builds.look(), sleep(4000)]);
+  const states = (await room.tools()).map(({ readiness }) => readiness.state);
+  const first = states.includes("signed out") ? "First, sign in once." : "First, get a tool, and sign in to it once.";
+  if (!states.includes("ready")) print(`\n${styleText("bold", first)} Teletraan I has no account of its own. It runs on the tools of\nyour own subscriptions, and one is enough. Each signs in with its own program, in your browser.\n`);
   print(await desk.run(["tools"]));
   await looked;
   if (builds.latest && builds.latest.state !== "passed") print(clean(outcomeOf(builds.latest)));
   await showNext();
 }
-if (terminal && command.length === 0) void (problem ? showNext() : begin());
+if (terminal && command.length === 0) void begin();
 // A goal is one argument with spaces in it. A single word that isn't a command is more likely a typing mistake.
 const isGoal = command.length === 1 && /\s/.test(command[0]!);
 if (isGoal && steps > 0) autopilot.start(steps);

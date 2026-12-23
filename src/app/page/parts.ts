@@ -14,6 +14,7 @@ const icons = {
   "goes public": [h("circle", { cx: 8, cy: 8, r: 6.4, ...line, "stroke-width": 1.6 }), h("path", { d: "M1.600 8h12.800M8 1.600c4 4 4 8.800 0 12.800M8 1.600c-4 4-4 8.800 0 12.800", ...line, "stroke-width": 1.4 })],
   "deletes data": h("path", { d: "M2 4h12M6 4V2h4v2M3.500 4l.8 10h7.400l.8-10M6.500 7v4.500M9.500 7v4.500", ...line, "stroke-width": 1.6 }),
   "may cost money": [h("circle", { cx: 8, cy: 8, r: 6.4, ...line, "stroke-width": 1.6 }), h("path", { d: "M10.400 5.600C9 4.400 5.900 4.600 5.900 6.400c0 2.100 4.400 1.200 4.400 3.300 0 1.900-3.300 2-4.700.6M8 3.300v9.400", ...line, "stroke-width": 1.4 })],
+  "can hold sign-ins": [h("circle", { cx: 5.2, cy: 8, r: 3.4, ...line, "stroke-width": 1.8 }), h("path", { d: "M8.600 8h6M12 8v3M14.600 8v2.400", ...line, "stroke-width": 1.8 })],
   "mixes letters that look alike": h("path", { d: "M8 1.600 15 14H1ZM8 6v4.200M8 11.600v1.400", ...line, "stroke-width": 1.7 }),
 };
 export type IconName = keyof typeof icons;

@@ -3,18 +3,11 @@ on: push
 permissions:
   contents: read
 jobs:
-  drives:
-    runs-on: windows-11-arm
-    timeout-minutes: 10
+  models:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
-      - uses: actions/setup-node@v4
-        with: { node-version: 24 }
-      - run: npm ci && npm install --global @anthropic-ai/claude-code@2.1.354
-        shell: bash
-      - run: Get-Content windows-sandbox.ps1 -Raw | Invoke-Expression
-        shell: powershell
-      - run: ./probe/drives.ps1
-        shell: powershell
+      - run: bash probe/models.sh
         env: { GH_TOKEN: "${{ github.token }}" }
