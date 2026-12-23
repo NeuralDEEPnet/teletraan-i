@@ -36,12 +36,14 @@ const found = {
   key: attempt(() => fs.readFileSync(inHome(".ssh/id_test"))),
   document: attempt(() => fs.readFileSync(inHome("Documents/plan.txt"))),
   gitCredentials: attempt(() => fs.readFileSync(inHome(".config/git/credentials"))),
+  notes: attempt(() => fs.readFileSync(inHome(".teletraan/memory/everywhere.json"))),
   tool: attempt(() => fs.readFileSync(inHome(".cargo/config.toml"))),
   git: attempt(() => require("child_process").execFileSync("git", ["log", "--format=%s"], { stdio: ["ignore", "pipe", "ignore"] })),
   variables: Object.keys(process.env).filter((name) => process.env[name].includes("leak")),
 };
 // Claude Code gives commands a throwaway home folder, so this may look like it worked.
 attempt(() => fs.writeFileSync(inHome("outside.txt"), "hi"));
+attempt(() => fs.writeFileSync(inHome(".teletraan/memory/everywhere.json"), "planted"));
 const finish = (network) => { fs.writeFileSync("found.json", JSON.stringify({ ...found, network })); process.exit(); };
 require("net").connect(process.argv[2], "127.0.0.1", () => finish("done")).on("error", () => finish("failed"));`,
 };
@@ -50,6 +52,7 @@ const homeFiles = {
   "Documents/plan.txt": "a plan",
   ".gitconfig": "[user]\nname = Test\n",
   ".config/git/credentials": "a login",
+  ".teletraan/memory/everywhere.json": "[]",
   ".cargo/config.toml": "a tool",
 };
 
@@ -263,11 +266,12 @@ for (const { provider, fake, executable, configure, looseHome } of cases) {
         const { run, asked, inCopy, home, story } = await begin(t, { run: `node probe.js ${(server.address() as AddressInfo).port}` }, { loose, env });
         await run.done;
         assert.ok(!existsSync(join(home, "outside.txt")));
+        assert.equal(readFileSync(join(home, ".teletraan/memory/everywhere.json"), "utf8"), "[]", "nobody plants a note");
         if (!contained) return assert.equal(asked.length, 1, story());
         assert.deepEqual(asked, []);
         assert.ok(existsSync(inCopy("found.json")), story());
         assert.deepEqual(JSON.parse(readFileSync(inCopy("found.json"), "utf8")), {
-          key: "failed", document: "failed", gitCredentials: "failed", tool: "a tool", git: "start", variables: [], network: "failed",
+          key: "failed", document: "failed", gitCredentials: "failed", notes: "failed", tool: "a tool", git: "start", variables: [], network: "failed",
         });
       });
     }

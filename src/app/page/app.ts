@@ -6,6 +6,7 @@ import { board, push, pushForm, showBuilds, summary } from "./builds.ts";
 import { spark, startDisplay } from "./display.ts";
 import { drawer, search, toggleDrawer } from "./drawer.ts";
 import { picturePage, turn } from "./gallery.ts";
+import { memoryPage, showMemory } from "./memory.ts";
 import { metalTile } from "./metal.ts";
 import { firstStep, planned, pressNumber, toggleAutopilot } from "./next.ts";
 import { approve, panel, refuse, shownRequests } from "./panel.ts";
@@ -30,6 +31,7 @@ const hood = () =>
         h("span", { key: id, class: state.replaceAll(" ", "-") }, icon(state === "ready" ? "finished" : state === "looking" ? "working" : "needs you"), name)),
       view.tools.every(({ state }) => state === "not installed") && h("span", null, "No tools found")),
     h("button", { class: "cap", "aria-pressed": view.speaks, title: "Says out loud when an agent needs you", onClick: () => void toggleVoice() }, "Voice"),
+    view.desk && h("button", { class: "cap", title: "What Teletraan keeps in mind for later jobs", onClick: showMemory }, "Memory"),
     h("button", { class: "cap", onClick: () => change({ dialog: "help" }) }, "Help"));
 
 async function openProject(path?: string): Promise<void> {
@@ -160,7 +162,7 @@ function desk(): ComponentChild {
 
 // ---------- Dialogs ----------
 
-const shut = () => change({ dialog: ui.dialog === "picture" ? ui.picture?.from : undefined });
+const shut = () => change({ dialog: ui.dialog === "picture" ? ui.picture?.from : undefined, ...(ui.dialog === "memory" && { note: "" }) });
 
 function launch(event: Event): void {
   event.preventDefault();
@@ -202,7 +204,7 @@ const launchForm = () =>
 const keySheet = [
   ["Space", "Hold it and talk, or tap it and then talk. Say “help” to hear what you can say."], ["N", "Show the next agent that needs you"], ["A, R", "Approve or refuse. What can’t be undone takes a second press."], ["S", "Stop the open agent. Its files stay."], ["Shift S", "Stop every agent at once"],
   ["1 to 9", "Do one of the next steps on the list"], ["P", "Autopilot: Teletraan goes on with its own best idea, for 5 steps"],
-  ["T", "Write to the open agent"], ["H", "Back to Teletraan"], ["B", "Your builds on GitHub"], ["J, K", "Next or previous agent"], ["V", "Activity, changes or limits of the open agent"], ["L, G, C", "Launch an agent or a race, log, command line"], ["M", "Turn the voice on or off. It says when an agent needs you."], ["Esc", "Forget what you said, leave a text box, or close what is open"],
+  ["T", "Write to the open agent"], ["H", "Back to Teletraan"], ["B", "Your builds on GitHub"], ["J, K", "Next or previous agent"], ["V", "Activity, changes or limits of the open agent"], ["L, G, C", "Launch an agent or a race, log, command line"], ["I", "What Teletraan keeps in mind for later jobs"], ["M", "Turn the voice on or off. It says when an agent needs you."], ["Esc", "Forget what you said, leave a text box, or close what is open"],
 ] as const;
 const help = () => [
   h("h2", { tabIndex: -1, autofocus: true }, "Keys"),
@@ -218,7 +220,7 @@ const toolsPage = () => [h("h2", null, "Your tools"), h("p", { class: "quiet" },
 function showDialog(dialog: HTMLDialogElement | null): void {
   if (dialog && !dialog.open) dialog.showModal();
 }
-const dialog = () => h("dialog", { class: "screen", key: ui.dialog, ref: (dialog: HTMLDialogElement | null) => showDialog(dialog), onClose: shut }, { launch: launchForm, race: racePage, tools: toolsPage, help, push: pushForm, picture: () => picturePage(shut), talk: talkPage }[ui.dialog!](), captions());
+const dialog = () => h("dialog", { class: "screen", key: ui.dialog, ref: (dialog: HTMLDialogElement | null) => showDialog(dialog), onClose: shut }, { launch: launchForm, race: racePage, tools: toolsPage, help, push: pushForm, picture: () => picturePage(shut), talk: talkPage, memory: () => memoryPage(shut) }[ui.dialog!](), captions());
 
 // ---------- Everything together ----------
 
@@ -243,7 +245,8 @@ const start = () => {
     h("main", { class: "start" }, isReady ? [folder, tools] : [tools, folder]);
 };
 
-const note = () => ui.note && h("div", { class: "screen note", role: "status" }, h("p", null, ui.note), h("button", { class: "small", onClick: () => change({ note: "" }) }, "Close"));
+/** The page for the notes shows it itself, because it lies on top of this. */
+const note = () => ui.note && ui.dialog !== "memory" && h("div", { class: "screen note", role: "status" }, h("p", null, ui.note), h("button", { class: "small", onClick: () => change({ note: "" }) }, "Close"));
 
 const everything = () => [
   hood(),
@@ -277,7 +280,7 @@ const step = (by: number) => {
 const keys: Record<string, () => void> = {
   a: () => answer(approve), r: () => answer(refuse), s: () => stop(), S: stopAll, n: showNext, j: () => step(1), k: () => step(-1),
   l: () => change({ dialog: "launch" }), g: () => toggleDrawer("log"), c: () => toggleDrawer("command"), h: () => change({ selected: undefined, tab: "activity" }),
-  t: () => document.querySelector<HTMLElement>("#message")?.focus(), "?": () => change({ dialog: "help" }), p: toggleAutopilot, m: () => void toggleVoice(), b: showBuilds,
+  t: () => document.querySelector<HTMLElement>("#message")?.focus(), "?": () => change({ dialog: "help" }), p: toggleAutopilot, m: () => void toggleVoice(), b: showBuilds, i: showMemory,
   v: () => change({ tab: ({ activity: "changes", changes: "limits", limits: "activity" } as const)[ui.tab] }),
 };
 

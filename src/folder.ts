@@ -65,8 +65,8 @@ async function find(path: string): Promise<Project> {
 export const problemWith = (folder: string): Promise<string | undefined> => projectAt(folder).then(() => undefined, (error: Error) => error.message);
 
 const allStores = () => realTarget(join(homedir(), ".teletraan", "folders"));
-/** What the stores of a folder are called, whichever way leads there. */
-function markOf(folder: string): string {
+/** What we call a folder in our own files, whichever way leads there. */
+export function markOf(folder: string): string {
   const real = realTarget(resolve(folder));
   // Windows and Macs give the same folder for other letters, and then the real one is known.
   const mark = createHash("sha256").update(process.platform === "win32" ? real.toLowerCase() : real).digest("hex").slice(0, 10);

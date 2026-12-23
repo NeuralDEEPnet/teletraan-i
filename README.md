@@ -77,6 +77,7 @@ Each project gets a window of its own.
 - **The desk** below says what to do first, with a button for it. Everything has a key on your keyboard too: `1` to `9` do one of the next steps, `A` approves, `R` refuses, `P` turns on autopilot and `Shift S` stops everyone. Press `?` to see them all.
 - **Talk** to it: hold `Space`, say what you want, and let go. [More about that below](#talk).
 - **Launch** starts an agent of your own, or [a race](#race): two agents do the same task, and you get the better result.
+- **Memory** shows what Teletraan I [keeps in mind](#memory) for later jobs, and you can change all of it.
 - **Voice** says out loud when an agent needs you, is stuck or is finished, so that you can look away. It is off until you press it. It uses your computer's own voice, or the ones that come with Talk.
 - **Merge into my branch**, or **Put into my folder** if you don't use Git there, brings you the result. Nothing of yours changes before that, and **Take it back** undoes it.
 
@@ -98,6 +99,7 @@ Hold `Space` or the **Talk** key, say what you want done, and let go. Or tap it,
 | "Stop Heron." or "Stop everyone." | Stops them, and keeps the files |
 | "Tell Heron to use the new colours." | Goes to that agent |
 | "Start a race to fix the login page." and later "Who won?" | Has [two agents do it](#race), and tells you how that goes |
+| "Remember that prices are in cents." and "What do you remember?" | [Keeps it in mind](#memory) for every agent, and shows you everything it knows |
 | Anything else, such as "The invoice total is wrong when a discount is over 100. Fix it, and add a test." | Goes to Teletraan, or to the agent that is open, word for word |
 
 - **What you say never leaves your computer.** A program there turns it into text. Nothing is recorded or kept, and the microphone is only open while you talk.
@@ -125,6 +127,16 @@ When agents build something that a browser can show, such as a website, they loo
 You see them in the activity of each agent, and above its changes, right where you decide whether to take them. A press makes one big, and the arrow keys go to the next. After a [race](#race), the pictures of both results are side by side. You can also hold `Space` and ask: "What does it look like?"
 
 The pages open in a window that nobody sees, and that has no way to the internet. So a page that gets its data from a server shows up without it, for now.
+
+## Memory
+
+You should have to say things only once. When you correct Teletraan I or tell it how you want something done, or when it finds out the hard way how your project works, it keeps a short note. Every agent in that project reads the notes before it starts, on Claude Code and on Codex.
+
+- **You see each note** the moment it is made, with a button to forget it. **Memory**, or the key `I`, shows them all.
+- **Add your own** there, with `/remember` in a terminal, or out loud: "Remember that prices are in cents."
+- **A note counts in one project**, until you press **Use in all projects**. So what an agent picked up in one place never gets into the others by itself.
+- **A note can't allow anything.** It is only something to know, and what you say now comes first.
+- **Notes are kept on your computer**, in `~/.teletraan/memory`. Your tools read them along with your project, so anything that looks like a password or a key is refused.
 
 ## A job from start to finish
 
@@ -191,6 +203,8 @@ Anything that starts with a slash is a command. The app has them too, under **Co
 | `/refuse <number> [why]` | Says no. The agent is told why. |
 | `/forget` | Has agents ask again about the commands that you allowed every time. |
 | `/race <task>` | Has two agents do the same task, and takes the better result. Without a task, it shows [how the race goes](#race). |
+| `/remember <text>` | Has every agent in this project know something from now on |
+| `/memory` | What Teletraan I [keeps in mind](#memory), and how to change that |
 | `/status` | Every agent, and what needs you |
 | `/changes [name] [file]` | What Teletraan I changed, or another agent |
 | `/merge [name]` | Puts those changes into your folder. With Git, that merges them into the branch you are on. |

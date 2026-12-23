@@ -250,6 +250,9 @@ nav small { margin-left: 6px; padding: 1px 6px; border-radius: 8px; background: 
 .activity li i { font-style: normal; color: var(--dim); }
 .activity li.deeper { margin-left: 1.500em; }
 .activity .notice { padding: 7px 12px; border-left: 3px solid var(--line); color: var(--dim); font-size: 14px; }
+.activity .noted { display: flex; align-items: center; gap: 14px; }
+.activity .noted p { flex: 1; }
+.activity .noted > * { flex-shrink: 0; }
 .activity .event { display: flex; gap: 8px; align-items: baseline; color: var(--dim); font-size: 14px; }
 .activity .event .icon { width: 11px; height: 11px; }
 .activity .event.failed { color: var(--rose); }
@@ -406,6 +409,10 @@ dialog > p { margin-top: 10px; }
 dialog:has(.orders) { width: min(780px, calc(100vw - 60px)); }
 dialog .orders div { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 18px; padding: 4px 0; }
 dialog h2:focus { outline: none; box-shadow: none; }
+dialog:has(#note) { width: min(680px, calc(100vw - 60px)); }
+.notes li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 8px 0 10px; border-bottom: 1.5px solid #2c6fa5; }
+.notes p { flex: 1 0 100%; overflow-wrap: anywhere; }
+.notes small { flex: 1; color: var(--dim); font-size: 14px; }
 .progress { display: flex; align-items: center; gap: 14px; margin-top: 16px; font-size: 14px; }
 progress { flex: 1; height: 12px; appearance: none; border: 0; border-radius: 6px; background: var(--navy); overflow: hidden; }
 progress::-webkit-progress-bar { background: var(--navy); }

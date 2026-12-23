@@ -4,6 +4,7 @@ import type { Agent, Entry, Pending, Standing } from "../core.ts";
 import type { Step } from "../next.ts";
 import type { Picture } from "../pictures.ts";
 import type { Left } from "../plan.ts";
+import type { Note, Notes, Scope } from "../memory.ts";
 import type { Lane, Race } from "../race.ts";
 import type { Unsent } from "../remote.ts";
 import type { ApprovalRequest, Readiness } from "../types.ts";
@@ -66,6 +67,13 @@ export interface DeskView {
   buildsMissing?: "signed out" | "not installed";
   /** What GitHub runs for the branch that the person is on, if it runs something. */
   builds?: BuildsView;
+  memory: MemoryView;
+}
+
+/** What is kept in mind from one job to the next. */
+export interface MemoryView extends Notes {
+  /** Why the notes can't be read. */
+  problem?: string;
 }
 
 /** Agents that do the same task, and those who test what came of it. All of them are named by their ids. */
@@ -176,6 +184,11 @@ export interface DeskCalls {
   /** What an agent changed in one file. */
   diff(agent: string, file: string): Promise<string>;
   searchLog(words: string): Promise<{ at: string; text: string }[]>;
+  /** Keeps something in mind that the person wrote or said. */
+  remember(text: string): Promise<Note>;
+  forgetNote(id: string): Promise<Note>;
+  /** Has a note count for all projects, or for this one alone. */
+  moveNote(id: string, to: Scope): Promise<Note>;
   /** The part of a build's log that says why it failed. */
   reason(job: number): Promise<string>;
   /** Looks at what a push would send. Undefined if there is nothing. */

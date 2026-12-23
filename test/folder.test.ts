@@ -11,6 +11,7 @@ import { createConsole, readLine } from "../src/console.ts";
 import { ControlRoom, type Entry } from "../src/core.ts";
 import { findName, holdsHome, isHome, most, nameOf, namesOf, nothingLeft, problemWith, projectAt, storeOf } from "../src/folder.ts";
 import { git as gitRun, succeeds } from "../src/git.ts";
+import { openMemory } from "../src/memory.ts";
 import { checkParts } from "../src/store.ts";
 import { adviceFor, catchUp, changedFiles, createWorkspace, isRepo, keepChanges, lastMerge, mergeBranch, removeWorkspace, standing, startAt, takeIn, takeSnapshot, undoMerge, type Workspace } from "../src/workspace.ts";
 import { realTools } from "./real-tools.ts";
@@ -433,7 +434,7 @@ describe("a job in a folder without Git", { concurrency: 4, timeout: 120_000 }, 
     const log: Entry[] = [];
     const room = new ControlRoom({ providers: [provider], record: (entry) => log.push(entry), attended, maxMinutes, worktrees });
     const builds = new BuildWatch(folder);
-    const desk = createConsole(room, { repo: folder, logFile: join(home, "log"), autopilot: new Autopilot(room), builds, earlier: async () => [] });
+    const desk = createConsole(room, { repo: folder, logFile: join(home, "log"), autopilot: new Autopilot(room), builds, memory: openMemory(join(home, "memory"), folder), earlier: async () => [] });
     const type = (line: string) => {
       const typed = readLine(line);
       return "message" in typed ? desk.say(typed.message) : desk.run(typed.command);

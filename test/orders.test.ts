@@ -69,6 +69,19 @@ describe("what the person says", () => {
     ]) check(calm, [[text, tell(text)]]);
   });
 
+  test("what to keep in mind, and what is work for now", () => {
+    const keep = (text: string): Order => ({ does: "remember", text });
+    check(calm, [
+      ["Remember that prices are in cents.", keep("prices are in cents.")], ["Teletraan, please remember that the shop is closed on Mondays.", keep("the shop is closed on Mondays.")],
+      ["Keep in mind that we use pnpm.", keep("we use pnpm.")], ["Remember this: never touch the logo.", keep("never touch the logo.")], ["Don't forget that the tests need a server.", keep("the tests need a server.")],
+      ["Remember for next time that version 2.5 is broken.", keep("version 2.5 is broken.")],
+      ["What do you remember?", { does: "memory" }], ["What do you know about this project?", { does: "memory" }], ["Show me your notes.", { does: "memory" }], ["What have you learned so far?", { does: "memory" }],
+      ["Remember to add a test.", tell("Remember to add a test.")], ["Remember that prices are in cents. Now fix the total.", tell("Remember that prices are in cents. Now fix the total.")],
+      ["Do you remember that page?", tell("Do you remember that page?")], ["Remember that.", tell("Remember that.")], ["What do you know about the login page?", tell("What do you know about the login page?")],
+      ["Heron, remember that prices are in cents.", tell("remember that prices are in cents.", "Heron")],
+    ]);
+  });
+
   test("a race, and what is something else", () => {
     const race = (task: string): Order => ({ does: "race", task });
     check(calm, [
