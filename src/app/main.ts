@@ -1,15 +1,17 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { stripTypeScriptTypes } from "node:module";
-import { basename, extname, join, resolve } from "node:path";
+import { extname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, powerSaveBlocker, protocol, screen, session, shell, type IpcMainInvokeEvent, type Rectangle } from "electron";
 import { github } from "../builds.ts";
 import type { Entry } from "../core.ts";
+import { nameOf, projectAt } from "../folder.ts";
 import { providers } from "../room.ts";
+import { allDone } from "../store.ts";
 import { lookInNewPlaces } from "../which.ts";
-import { beginProject, holdsHome, problemWith, topOf } from "../workspace.ts";
+import { mendFolder } from "../workspace.ts";
 import { openDesk, type Desk } from "./desk.ts";
 import { appId, iconFile, toastId } from "./identity.ts";
 import { terminalMark, terminalSettings } from "./terminal.ts";
@@ -69,7 +71,7 @@ function remember(project: string): void {
 
 /** Offers the person's projects where a right click on the app's icon shows them. */
 function offerRecent(): void {
-  const projects = settings.recent.map((path) => ({ path, name: basename(path) || path }));
+  const projects = settings.recent.map((path) => ({ path, name: nameOf(path) }));
   app.dock?.setMenu(Menu.buildFromTemplate(projects.map(({ path, name }) => ({ label: name, toolTip: path, click: () => void openAgain(path) }))));
   if (process.platform !== "win32") return;
   const quoted = (path: string) => `"${path.replace(/\\$/, "\\\\")}"`;
@@ -104,7 +106,17 @@ function onWork(): void {
 }
 
 /** Waits until its agents stopped, but not forever. One that doesn't stop ends together with the app. */
-const closed = ({ desk }: Open) => Promise.race([desk?.close(), sleep(10_000)]);
+async function closed({ desk }: Open): Promise<void> {
+  await Promise.race([desk?.close(), sleep(10_000)]);
+  // A merge writes the files itself, and must not stop halfway. If it does all the same, the next start puts them back.
+  await Promise.race([allDone(), sleep(300_000)]);
+  // If a program that the app started still runs when the last window goes, such as Git, Electron can hang there for
+  // good. Nobody would see that, but the app would not open again.
+  for (let [tries, quiet] = [0, 0]; tries < 100 && quiet < 3; tries++) {
+    await sleep(50);
+    quiet = process.getActiveResourcesInfo().includes("ProcessWrap") ? 0 : quiet + 1;
+  }
+}
 
 const withProject = (project: string) => [...windows.values()].find(({ desk }) => desk?.view().project.path === project);
 
@@ -118,7 +130,7 @@ function bringUp({ window }: Open): void {
 /** For when the app is started once more. */
 async function openAgain(folder: string | undefined): Promise<void> {
   await settled;
-  const project = folder && (await topOf(folder).catch(() => folder));
+  const project = folder && (await projectAt(folder).then(({ top }) => top, () => folder));
   const open = project ? withProject(project) : windows.values().next().value;
   if (open) bringUp(open);
   else openWindow(project);
@@ -144,13 +156,22 @@ function openWindow(repo?: string): void {
     ...(process.platform === "darwin" ? {} : { icon: iconFile(process.platform === "win32" ? "ico" : "png") }),
     webPreferences: { preload: inPage("../preload.cjs"), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false },
   });
-  // Not before there is something to see. On a Mac, it would be black until then.
-  window.once("ready-to-show", () => {
+  let isShown = false;
+  const show = (): boolean => {
+    if (isShown || isLeaving || isEnding || window.isDestroyed()) return false;
     if (place.x !== undefined && settings.place?.isMaximized) window.maximize();
     window.show();
-  });
+    return (isShown = true);
+  };
+  // Not before there is something to see. On a Mac, it would be black until then.
+  window.once("ready-to-show", show);
+  // On Windows without a graphics card, about one start in a thousand never gets that far, and the window would stay
+  // empty for good. Nothing but loading the page once more helps then.
+  window.webContents.once("did-finish-load", () => setTimeout(() => show() && window.webContents.reload(), 3000));
   const id = window.webContents.id;
   const fit = () => {
+    // On a Mac, the page can still get ready after its window is gone.
+    if (window.isDestroyed()) return;
     const [width, height] = window.getContentSize();
     const size = Math.min(settings.size, width! / enough.width, height! / enough.height);
     window.webContents.setZoomFactor(size);
@@ -184,26 +205,16 @@ function openWindow(repo?: string): void {
 
   const useProject = async (path: string): Promise<string> => {
     await settled;
-    const problem = await problemWith(path);
-    if (problem && holdsHome(path)) throw new Error(problem);
-    if (problem) {
-      const { response } = await dialog.showMessageBox(window, {
-        type: "question",
-        message: "Get this folder ready for agents?",
-        detail: `${problem}\n\nTeletraan I can have Git keep it, with everything in it as the first version. All of that stays on this computer.`,
-        buttons: ["Get it ready", "Cancel"],
-        defaultId: 0,
-        cancelId: 1,
-      });
-      if (response !== 0) return "";
-      await beginProject(path);
-    }
-    const top = await topOf(path);
+    // The person can have started or stopped using Git there since the last look.
+    const project = await projectAt(path, true);
+    const { top, store } = project;
     remember(top);
     const already = withProject(top);
     if (already) {
       bringUp(already);
-      return "";
+      const { project, agents } = already.desk!.view();
+      if (project.isPlain === (store !== undefined) || agents.length > 0) return "";
+      if (already !== open) return already.calls.openProject(top);
     }
     // Agents in this window stay with their own project.
     if (open.desk && open.desk.view().agents.length > 0) {
@@ -211,9 +222,14 @@ function openWindow(repo?: string): void {
       return "";
     }
     await open.desk?.close();
-    window.setTitle(`${top.split(/[\\/]/).at(-1)} - Teletraan I`);
+    const isStaying = () => !isLeaving && !isEnding;
+    const mended = await mendFolder(top, isStaying).catch(({ message }: Error) => message);
+    // Nobody would close what opens in a window that is about to go.
+    if (!isStaying()) return "";
+    if (mended) void dialog.showMessageBox(window, { type: "info", message: mended });
+    window.setTitle(`${nameOf(top)} - Teletraan I`);
     const tools = () => toolbox.view().tools.flatMap(({ id, name, state, helperOnly, installLine }) => (state === "looking" ? [] : { id, name, state, helperOnly, canInstall: installLine !== undefined }));
-    open.desk = openDesk(top, tools, {
+    open.desk = openDesk(project, tools, {
       onEntry(entry) {
         fresh.push(entry);
         send();
@@ -248,7 +264,7 @@ function openWindow(repo?: string): void {
       async openProject(path) {
         // The page can only name a project that the person opened before.
         if (path !== undefined) return settings.recent.includes(path) ? useProject(path) : "";
-        const { filePaths } = await dialog.showOpenDialog(window, { title: "Open a project", buttonLabel: "Open", properties: ["openDirectory", "createDirectory", "promptToCreate"] });
+        const { filePaths } = await dialog.showOpenDialog(window, { title: "Choose any folder", buttonLabel: "Open", properties: ["openDirectory", "createDirectory", "promptToCreate"] });
         return filePaths[0] ? useProject(filePaths[0]) : "";
       },
       setVoice(speaks) {
@@ -303,7 +319,7 @@ function openWindow(repo?: string): void {
   // Nothing that an agent wrote can lead this window somewhere else.
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-navigate", (event) => event.preventDefault());
-  window.webContents.on("render-process-gone", () => isLeaving || window.webContents.reload());
+  window.webContents.on("render-process-gone", () => isLeaving || isEnding || window.webContents.reload());
 
   open.opening = repo;
   void window.loadURL(addressOf(id));
@@ -379,7 +395,7 @@ let isQuitting = false;
 app.on("before-quit", () => (isQuitting = true));
 // Handled where each window closes, because a window first stops its agents.
 app.on("window-all-closed", () => {});
-app.on("activate", () => windows.size === 0 && openWindow(settings.recent[0]));
+app.on("activate", () => windows.size === 0 && !isEnding && openWindow(settings.recent[0]));
 app.on("second-instance", (_event, _argv, _folder, data) => void openAgain((data as { folder?: string }).folder));
 /** A folder that the person dropped on the app's icon on a Mac, to start with it. */
 let dropped: string | undefined;
@@ -389,8 +405,13 @@ app.on("open-file", (event, folder) => {
   else dropped = folder;
 });
 
+let isEnding = false;
 /** For when the computer or a terminal ends the app. Then nobody is there to answer a question. */
 async function leaveNow(): Promise<void> {
+  if (isEnding) return;
+  isEnding = true;
+  // Electron shows an error in a box, and waits until somebody closes it.
+  process.on("uncaughtException", (error) => console.error(error));
   toolbox.close();
   await Promise.all([...windows.values()].map(closed));
   app.exit();

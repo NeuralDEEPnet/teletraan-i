@@ -12,6 +12,8 @@ export type Action =
   | { write: string; content: string }
   /** Read this file through the provider's own tool for that. */
   | { read: string }
+  /** Look for this text in all files below a folder, through Claude Code's own tool for that. */
+  | { find: string; below: string }
   /** Start a subagent that does this. */
   | { helper: Action }
   /** Use one of Teletraan I's own tools. */
@@ -89,6 +91,7 @@ function claudeTool(action: Doing, shell: string): [name: string, input: object]
   if ("use" in action) return [`mcp__teletraan__${action.use}`, action.with];
   if ("write" in action) return ["Write", { file_path: action.write, content: action.content }];
   if ("read" in action) return ["Read", { file_path: action.read }];
+  if ("find" in action) return ["Grep", { pattern: action.find, path: action.below, output_mode: "content" }];
   return [shell, { command: action.run, description: action.leave ?? "Test command", ...(action.leave ? { dangerouslyDisableSandbox: true } : {}) }];
 }
 
@@ -148,8 +151,9 @@ function codexTool(action: Doing, step: number): object | undefined {
     const patch = `*** Begin Patch\n*** Add File: ${action.write}\n+${action.content}\n*** End Patch`;
     return code(`text(await tools.apply_patch(${JSON.stringify(patch)}))`);
   }
-  // It has no tool of its own for that.
+  // It has no tools of its own for these.
   if ("read" in action) return code(`text(await tools.exec_command(${JSON.stringify({ cmd: `cat ${action.read}` })}))`);
+  if ("find" in action) return code(`text(await tools.exec_command(${JSON.stringify({ cmd: `grep -r ${action.find} ${action.below}` })}))`);
   const leaving = action.leave ? { sandbox_permissions: "require_escalated", justification: action.leave } : {};
   return code(`text(await tools.exec_command(${JSON.stringify({ cmd: action.run, ...leaving })}))`);
 }
@@ -195,7 +199,9 @@ function googleTool(action: Doing): [name: string, args: object] {
   if ("use" in action) return [action.use, action.with];
   if ("write" in action) return ["write_file", { Path: action.write, Content: action.content, Overwrite: true }];
   if ("read" in action) return ["read_file", { Path: action.read }];
-  return ["run_command", { CommandLine: action.run, WaitMsBeforeAsync: 10_000, toolSummary: action.leave ?? "Test command" }];
+  // It has no tool to search files, so it runs a command.
+  const [command, why] = "find" in action ? [`grep -r ${action.find} ${action.below}`] : [action.run, action.leave];
+  return ["run_command", { CommandLine: command, WaitMsBeforeAsync: 10_000, toolSummary: why ?? "Test command" }];
 }
 
 export const fakeGoogle = (script: Script) =>

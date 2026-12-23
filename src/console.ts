@@ -7,8 +7,10 @@ import { askWhatIsLeft } from "./plan.ts";
 import { nextSteps, type Lead, type Situation, type Step } from "./next.ts";
 import { removeRecord, type EarlierRoom } from "./records.ts";
 import { nameOf, push, pushCommand, PushProblem, targetOf, unsentOf, type Target } from "./remote.ts";
+import { problemWith, projectAt } from "./folder.ts";
+import { inOnePiece } from "./store.ts";
 import type { Answer, Provider } from "./types.ts";
-import { adviceOn, beginProject, branchOf, changedFiles, changesTo, changeSummary, headOf, holdsHome, keepChanges, mergeBranch, problemWith, removeWorkspace, standing, type Workspace } from "./workspace.ts";
+import { adviceFor, branchOf, changedFiles, changesTo, changeSummary, headOf, isRepo, keepChanges, lastMerge, mergeBranch, newsOf, removeWorkspace, standing, undoMerge, type Workspace } from "./workspace.ts";
 
 export const help = `/next                      what you can do now. To do one of these, type its number
 /approve <number>          allow one request, once. With --always, the same command every time
@@ -17,15 +19,16 @@ export const help = `/next                      what you can do now. To do one o
 /auto [steps|off]          let Teletraan go on by itself, for 5 steps if you leave out the number
 /status                    every agent, and what needs you
 /changes [name] [file]     what Teletraan or another agent changed, or its changes to one file
-/keep [name]               commit those changes to a branch of their own
-/merge [name]              keep them, and merge that branch into the one you are on
-/push [--yes]              push your branch, once you have seen what goes out
+/merge [name]              put those changes into your folder. With Git, that merges them into the branch you are on
+/undo [name]               take back what you merged last. What you did since then stays
+/keep [name]               with Git: commit the changes to a branch of their own, and don't merge them yet
+/push [--yes]              with Git: push your branch, once you have seen what goes out
 /builds                    how your builds on GitHub are doing
 /fix                       have Teletraan find out why a build failed, and fix it
 /show [name]               one agent, what it asks, and what it did last
 /tell <name> <message>     send an agent another message
 /stop <name|all>           stop now, and keep the files
-/launch <task> [--tool claude|codex] [--repo path] [--model name]
+/launch <task> [--tool claude|codex] [--folder path] [--model name]
                            start an agent on one task yourself
 /resume                    carry on with what you did here last time
 /clean [--yes]             delete old copies whose changes you kept. With --yes, all old copies
@@ -34,7 +37,6 @@ export const help = `/next                      what you can do now. To do one o
 /use <tool>                run Teletraan and new agents on this tool. Teletraan takes its work along
 /install [tool]            get a tool, with its maker's own installer
 /login [tool]              sign in, in each tool's own program
-/begin                     get this folder ready for agents, if Git doesn't keep it yet
 /help                      this list
 /quit                      stop every agent and leave`;
 
@@ -145,14 +147,14 @@ export function matching(words: string[]): (entry: Entry) => boolean {
 }
 
 export interface ConsoleOptions {
-  /** The repo that agents work on unless a command names another one. */
+  /** The folder that agents work on unless a command names another one. */
   repo: string;
   /** What Teletraan and new agents run on, until the person chooses another. If not given, the first tool that is ready. */
   tool?: string;
   logFile: string;
   autopilot: Autopilot;
   builds: BuildWatch;
-  /** What earlier runs left behind in this repo, newest first. */
+  /** What earlier runs left behind in this folder, newest first. */
   earlier: () => Promise<EarlierRoom[]>;
   /** Lets a program use the person's terminal, if there is one. Returns whether it did what it should. */
   runInTerminal?: (about: string, command: string[]) => Promise<boolean>;
@@ -201,13 +203,15 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
   };
   const withCopy = (name: string | undefined) => {
     const agent = find(name);
-    if (!agent.workspace) throw new Error(`${agent.name} has no copy of the repo yet.`);
+    if (!agent.workspace) throw new Error(`${agent.name} has no copy of the project yet.`);
     return { agent, workspace: agent.workspace };
   };
   const keep = (agent: Agent, workspace: Workspace) => {
     if (agent.state === "working") throw new Error(`${agent.name} is still working. Wait for it, or stop it first.`);
     return keepChanges(workspace, agent.task);
   };
+  /** Whether work would be lost together with its copy. */
+  const isOnlyHere = (where: Awaited<ReturnType<typeof standing>>) => where === "only here" || where === "taken back";
   const recent = async (matches: (entry: Entry) => boolean, count: number) =>
     (await lastEntries(logFile, matches, count)).map((entry) => `${new Date(entry.at).toLocaleString()}  ${describe(entry)}`).join("\n");
 
@@ -236,7 +240,7 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
     const isTeamCutOff = agents.some((agent) => agent.onTeam && isCutOff(agent));
     for (const agent of agents.filter(({ onTeam }) => !onTeam)) {
       if (agent.state !== "completed" || (agent.coordinates && isTeamCutOff)) return agent.task;
-      if ((await standing(agent.workspace!).catch(() => "")) === "only here") return agent.task;
+      if ((await standing(agent.workspace!, agent.repo).catch(() => "")) === "only here") return agent.task;
     }
     return undefined;
   };
@@ -244,21 +248,18 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
   const next = async (tools?: Situation["tools"]): Promise<Step[]> => {
     const agents = room.agents.filter(({ onTeam }) => !onTeam).toSorted((a, b) => Number(b.coordinates) - Number(a.coordinates));
     const leads = agents.map(async (agent): Promise<Lead> => {
-      const where = agent.workspace && (await standing(agent.workspace).catch(() => undefined));
+      const where = agent.workspace && (await standing(agent.workspace, agent.repo).catch(() => undefined));
       const isOpen = where === "only here" || where === "on its branch";
-      hasMerged ||= where === "merged";
+      hasMerged ||= where === "merged" || where === "elsewhere";
       return { ...agent, standing: room.standing(agent), changes: !isOpen ? "none" : seen.has(agent) ? "looked at" : "new" };
     });
     const task = agents.length === 0 ? await lastTime().catch(() => undefined) : undefined;
     // Not awaited, because GitHub can take a while. Without a sign-in, this only looks whether there is one now.
     if (builds.missing || Date.now() - builds.lookedAt > 60_000) void builds.look();
     tools ??= (await room.tools()).map(({ provider: { id, name, installer, helperOnly }, readiness: { state } }) => ({ id, name, state, helperOnly, canInstall: installer !== undefined }));
-    const isNew = agents.length === 0 && (await problemWith(repo)) !== undefined;
-    // No agent can work in the home folder, but it is as good as any to get the tools ready.
-    if (isNew && holdsHome(repo)) return nextSteps({ tools, leads: [] }).filter(({ does }) => "command" in does);
     const { broken, missing, hasWorkflows } = builds;
     return nextSteps({
-      isNew, tools: missing === "signed out" && hasWorkflows ? [...tools, { ...github, state: missing, isExtra: true }] : tools, leads: await Promise.all(leads), lastTime: task && short(task, 60),
+      isPlain: !(await isRepo(repo).catch(() => true)), tools: missing === "signed out" && hasWorkflows ? [...tools, { ...github, state: missing, isExtra: true }] : tools, leads: await Promise.all(leads), lastTime: task && short(task, 60),
       branch: await branchOf(repo).catch(() => undefined), ...(await pushAhead().catch(() => undefined)), broken: broken.length > 0 ? short(namesOf(broken), 60) : undefined,
     });
   };
@@ -292,12 +293,6 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
     login: () => "Signing in needs a terminal of its own. Open teletraan first, then type: /login",
     install: () => "Installing a tool needs a terminal of its own. Open teletraan first, then type: /install",
 
-    async begin() {
-      if (!(await problemWith(repo))) return "This folder is ready already.";
-      await beginProject(repo);
-      return "Git keeps this folder now, and what is in it is the first version. Agents work on copies of that.";
-    },
-
     async use([id]) {
       const tools = await room.tools();
       const found = tools.find(({ provider }) => provider.id === id);
@@ -327,10 +322,13 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
     },
 
     async launch(words) {
-      const options = { tool: { type: "string" }, repo: { type: "string", default: repo }, model: { type: "string" } } as const;
+      const options = { tool: { type: "string" }, folder: { type: "string" }, repo: { type: "string" }, model: { type: "string" } } as const;
       const { values, positionals } = parseArgs({ args: words, options, allowPositionals: true });
       if (positionals.length === 0) return 'Say what it should do: /launch "Fix the login page"';
-      const agent = room.launch(positionals.join(" "), { provider: values.tool ?? (await pickTool()), repo: values.repo, model: values.model });
+      const folder = values.folder ?? values.repo;
+      const problem = folder && (await problemWith(folder));
+      if (problem) return problem;
+      const agent = room.launch(positionals.join(" "), { provider: values.tool ?? (await pickTool()), repo: folder ? (await projectAt(folder)).top : repo, model: values.model });
       return agent.state === "waiting" ? `${agent.name} starts when another agent is finished.` : "";
     },
 
@@ -353,7 +351,7 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
       const about = [
         `${agent.name} ${room.standing(agent)}: ${clean(agent.task)}`,
         ...(agent.message ? [clean(agent.message)] : []),
-        ...(agent.workspace ? [`${agent.provider} in ${agent.workspace.path}, on branch ${agent.workspace.branch}`] : []),
+        ...(agent.workspace ? [`${agent.provider} in ${agent.workspace.path}${agent.workspace.parts ? "" : `, on branch ${agent.workspace.branch}`}`] : []),
       ];
       return [...about, await recent((entry) => entry.agent === agent.id, 12), ...pendingFor(agent).map((pending) => needsYou(pending, agent.name))].join("\n");
     },
@@ -379,12 +377,13 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
       const { agent, workspace } = withCopy(name);
       seen.add(agent);
       if (file) return clean(await changesTo(workspace, file)).trimEnd() || `${agent.name} did not change ${file}.`;
-      const advice = adviceOn(await changedFiles(workspace));
+      const advice = await adviceFor(workspace, await changedFiles(workspace));
       return clean([await changeSummary(workspace), advice].filter(Boolean).join("\n")).trimEnd() || `${agent.name} has not changed anything.`;
     },
 
     async keep([name]) {
       const { agent, workspace } = withCopy(name);
+      if (workspace.parts) return `A plain folder has no branches. To put its changes into yours: /merge ${agent.name.toLowerCase()}`;
       const isNew = await keep(agent, workspace);
       return isNew ? `Kept on branch ${workspace.branch}. To merge it into yours: /merge ${agent.name.toLowerCase()}` : `${agent.name} has nothing new to keep.`;
     },
@@ -392,15 +391,25 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
     async merge([name]) {
       const { agent, workspace } = withCopy(name);
       await keep(agent, workspace);
-      const where = await standing(workspace);
-      if (where !== "on its branch") return where === "merged" ? "That is merged already." : `${agent.name} has not changed anything.`;
-      await mergeBranch(agent.repo, workspace);
-      return `Merged ${workspace.branch} into your branch.`;
+      const where = await standing(workspace, agent.repo);
+      if (where === "merged") return "That is merged already.";
+      if (where === "no changes") return `${agent.name} has not changed anything.`;
+      if (!(await mergeBranch(agent.repo, workspace, agent.task))) return `Nothing had to change. ${workspace.parts ? "Your folder" : "Your branch"} holds all of that already.`;
+      return `${workspace.parts ? "Its changes are in your folder now." : `Merged ${workspace.branch} into your branch.`} To take that back, type: /undo`;
+    },
+
+    async undo([name]) {
+      const named = name ? withCopy(name) : undefined;
+      // An agent can work on another folder, and its merge can be the last one.
+      const places = [...new Set([repo, ...room.agents.map((agent) => agent.repo)])];
+      const last = named ? [] : await Promise.all(places.map(async (place) => ({ place, at: (await lastMerge(place).catch(() => undefined))?.at ?? 0 })));
+      const title = await undoMerge(named?.agent.repo ?? last.reduce((one, other) => (other.at > one.at ? other : one)).place, named?.workspace.branch);
+      return `Took back: ${short(title)}\nWhat you did since then is still there.`;
     },
 
     async push([word]) {
       const target = await targetOf(repo);
-      if (!target) return "Your branch has nowhere to go yet, because this project has no remote.";
+      if (!target) return (await isRepo(repo)) ? "Your branch has nowhere to go yet, because this project has no remote." : "There is nothing to push, because Git doesn't keep this folder.";
       const { count, titles, workflows } = await unsentOf(repo, target);
       const there = `${target.name} on ${nameOf(target)}`;
       if (count === 0) return `Your commits are all in ${there} already.`;
@@ -454,14 +463,14 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
       const left: string[] = [];
       let removed = 0;
       for (const { agents } of await earlier()) {
-        const lead = agents.find(({ agent }) => agent.coordinates)?.agent;
-        // What its agents did is in the coordinator's copy, once all of them finished.
-        const isTaken = lead?.state === "completed" && (await standing(lead.workspace!)) !== "only here";
+        const lead = agents.find(({ agent }) => agent.coordinates);
+        // What its agents did is in the coordinator's copy, once all of them finished and it read their reports.
+        const isTaken = lead?.agent.state === "completed" && lead.inbox.length === 0 && !isOnlyHere(await standing(lead.agent.workspace!, lead.agent.repo));
         for (const saved of agents) {
           const { name, task, state, onTeam } = saved.agent;
           const workspace = saved.agent.workspace!;
-          const where = await standing(workspace);
-          if (where === "only here" && word !== "--yes" && !(onTeam && isTaken && state === "completed")) {
+          const where = await standing(workspace, saved.agent.repo);
+          if (isOnlyHere(where) && word !== "--yes" && !(onTeam && isTaken && state === "completed")) {
             left.push(`  ${name}: ${short(task, 60)}\n    ${workspace.path}`);
             continue;
           }
@@ -471,7 +480,7 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
         }
       }
       const about = `Deleted ${removed === 1 ? "1 old copy" : `${removed} old copies`}.`;
-      return left.length === 0 ? about : `${about} These hold changes that you never kept. To delete them too, type: /clean --yes\n${left.join("\n")}`;
+      return left.length === 0 ? about : `${about} These hold changes that you never kept, or that you took back. To delete them too, type: /clean --yes\n${left.join("\n")}`;
     },
 
     log: async (words) => (await recent(matching(words), 40)) || "Nothing in the log matches that.",
@@ -485,10 +494,20 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
     }
   };
 
+  /** These write into the person's files or delete copies, in a few steps each. */
+  const wholes = ["merge", "undo", "keep", "clean"];
+
   return {
     async run([command = "", ...words]) {
       if (!Object.hasOwn(commands, command)) return `There is no command called ${command}. Type /help to see them all.`;
-      return orReason(() => commands[command]!(words));
+      const work = () => orReason(() => commands[command]!(words));
+      if (!wholes.includes(command)) return work();
+      return inOnePiece(async () => {
+        const said = await work();
+        // One that was cut off in another window is put back before anything else.
+        const news = await Promise.all([...new Set([repo, ...room.agents.map((agent) => agent.repo)])].map((place) => newsOf(place).catch(() => undefined)));
+        return [...news, said].filter(Boolean).join("\n");
+      });
     },
 
     say: (text) => orReason(() => say(text)),

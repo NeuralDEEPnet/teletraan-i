@@ -25,7 +25,7 @@ export type Outcome = "completed" | "stopped" | "failed";
 export type Answer = { allow: true; as?: "every time" | "our own" } | { allow: false; reason?: string };
 
 export interface ApprovalRequest {
-  /** "command", "file change", or the name of another tool. */
+  /** "command", "file change", "copy of your files", or the name of another tool. */
   action: string;
   /** Exactly what would run or change. */
   detail: string;
@@ -36,7 +36,7 @@ export interface ApprovalRequest {
 
 export type Approver = (request: ApprovalRequest, signal: AbortSignal) => Promise<Answer>;
 
-/** Something Teletraan I does for an agent. It runs without asking the person, so it must not reach anything new. */
+/** Something Teletraan I does for an agent. It runs without asking the person, so it must not reach anything new, or it asks by itself. */
 export interface HostTool {
   name: string;
   description: string;
@@ -69,6 +69,10 @@ export interface RunOptions {
   instructions?: string;
   /** The agent's own copy. It can change anything in here without asking. */
   cwd: string;
+  /** The person's own folder, which the copy was made of. Closed, also where it is outside of their home folder. */
+  origin?: string;
+  /** What stays out of the copy, such as files with keys. The person was told that no agent gets it, so it is closed also where programs are. */
+  kept?: string[];
   /** Paths outside the copy that its commands may read, but never change. */
   readOnly: string[];
   tools?: HostTool[];
@@ -137,7 +141,7 @@ export interface Provider {
 }
 
 /** Asks the approver, and treats any failure to answer as a no. */
-export async function ask(options: RunOptions, request: ApprovalRequest, signal: AbortSignal): Promise<Answer> {
+export async function ask(options: Pick<RunOptions, "approve" | "onEvent">, request: ApprovalRequest, signal: AbortSignal): Promise<Answer> {
   let answer: Answer = { allow: false };
   try {
     if (!signal.aborted) answer = await options.approve(request, signal);

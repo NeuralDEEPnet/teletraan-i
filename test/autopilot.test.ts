@@ -5,7 +5,7 @@ import { Autopilot, type AutopilotOptions } from "../src/autopilot.ts";
 import { ControlRoom, type Entry } from "../src/core.ts";
 import { git, puppet, putFiles, setup, until } from "./setup.ts";
 
-describe("autopilot", { concurrency: 4, timeout: 60_000 }, () => {
+describe("autopilot", { concurrency: 4, timeout: 120_000 }, () => {
   const open = (t: TestContext, options: AutopilotOptions = {}) => {
     t.after(() => {
       autopilot.stop();

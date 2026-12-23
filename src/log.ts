@@ -1,11 +1,16 @@
-import { appendFileSync, createReadStream, existsSync, mkdirSync } from "node:fs";
+import { appendFileSync, chmodSync, createReadStream, existsSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { createInterface } from "node:readline";
 import type { Entry } from "./core.ts";
 
-/** Adds one JSON line per event. Written straight away, so a crash loses nothing already seen. */
+/**
+ * Adds one JSON line per event. Written straight away, so a crash loses nothing already seen. Nobody else on this
+ * computer can look into its folder, which also holds the copies.
+ */
 export function openLog(file: string): (entry: Entry) => void {
-  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  const folder = dirname(file);
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  if (process.platform !== "win32") chmodSync(folder, 0o700);
   return (entry) => appendFileSync(file, JSON.stringify(entry) + "\n", { mode: 0o600 });
 }
 

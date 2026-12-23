@@ -8,6 +8,7 @@ import { createConsole, describeSteps, readLine } from "../src/console.ts";
 import { ControlRoom, type Entry } from "../src/core.ts";
 import { openLog } from "../src/log.ts";
 import { nextSteps, type Situation } from "../src/next.ts";
+import { allDone } from "../src/store.ts";
 import type { Provider } from "../src/types.ts";
 import { FakeGitHub, putOnGitHub } from "./fake-github.ts";
 import { git, puppet, putFiles, setup, until } from "./setup.ts";
@@ -65,7 +66,7 @@ describe("console", { concurrency: 4, timeout: 120_000 }, () => {
 
     assert.match(await type("/keep heron"), /^Kept on branch teletraan\/heron\S*\. To merge it into yours: \/merge heron$/);
     assert.equal(readFileSync(join(repo, "page.txt"), "utf8").replaceAll("\r", ""), "old\n");
-    assert.match(await type("/merge heron"), /^Merged \S+ into your branch\.$/);
+    assert.match(await type("/merge heron"), /^Merged \S+ into your branch\. To take that back, type: \/undo$/);
     assert.equal(await type("/merge heron"), "That is merged already.");
     assert.equal(readFileSync(join(repo, "page.txt"), "utf8").replaceAll("\r", ""), "new\n");
     assert.equal(git(repo, "log", "-1", "--format=%s"), "Fix the page");
@@ -74,6 +75,29 @@ describe("console", { concurrency: 4, timeout: 120_000 }, () => {
     assert.equal(await type("/log nothing like this"), "Nothing in the log matches that.");
     const entries = readFileSync(logFile, "utf8").trim().split("\n").map((line) => JSON.parse(line));
     assert.deepEqual(entries.map((entry) => entry.type), ["launched", "working", "started", "tool", "asked", "approval", "finished"]);
+  });
+
+  test("undo takes back the last merge, wherever it was, or the one of an agent", async (t) => {
+    const { type, runs, room, repo, home } = open(t);
+    const other = join(home, "other");
+    putFiles(other, { "page.txt": "old\n" });
+    git(other, "init", "-q", "-b", "main");
+    for (const setting of [["user.name", "Test"], ["user.email", "test@example.com"], ["commit.gpgSign", "false"]]) git(other, "config", ...setting);
+    git(other, "add", "-A");
+    git(other, "commit", "-q", "-m", "start");
+    await type('/launch "The first"');
+    await type(`/launch "The second" --folder "${other}"`);
+    await until(() => runs.length === 2);
+    for (const { options, finish } of runs) (putFiles(options.cwd, { "page.txt": "new\n" }), finish());
+    await until(() => room.agents.every(({ state }) => state === "completed"));
+    const page = (folder: string) => readFileSync(join(folder, "page.txt"), "utf8").trim();
+    for (const name of ["heron", "swift"]) assert.match(await type(`/merge ${name}`), /^Merged /);
+    assert.deepEqual([page(repo), page(other)], ["new", "new"]);
+    assert.match(await type("/undo heron"), /^Took back: The first/);
+    assert.deepEqual([page(repo), page(other)], ["old", "new"]);
+    assert.match(await type("/undo"), /^Took back: The second/);
+    assert.deepEqual([page(repo), page(other)], ["old", "old"]);
+    assert.match(await type("/undo"), /^Nothing that Teletraan I merged here is left/);
   });
 
   test("a command can be allowed every time, until the person takes that back", async (t) => {
@@ -231,7 +255,6 @@ describe("console", { concurrency: 4, timeout: 120_000 }, () => {
     type State = Situation["tools"][number]["state"];
     const tools = (one: State, two: State): Situation["tools"] => [{ id: "one", name: "One", state: one, canInstall: true }, { id: "two", name: "Two", state: two, canInstall: true }];
     const list = (situation: Partial<Situation>) => nextSteps({ tools: [], leads: [], ...situation }).map(({ title }) => title);
-    assert.deepEqual(list({ isNew: true, tools: tools("not installed", "ready") }), ["Get this folder ready for agents"]);
     assert.deepEqual(list({ tools: tools("not installed", "not installed") }), ["Install One", "Install Two"]);
     assert.deepEqual(list({ tools: tools("not installed", "signed out") }), ["Sign in to Two", "Install One"]);
     assert.deepEqual(list({ tools: tools("not installed", "ready") }), ["Look around, and suggest what to do"]);
@@ -301,6 +324,19 @@ describe("console", { concurrency: 4, timeout: 120_000 }, () => {
     await until(() => runs.length === 2);
     assert.match(runs[1]!.options.prompt, /^The build of main on GitHub failed\./);
     assert.equal(room.coordinator!.task, "Fix what failed on GitHub: test (windows-latest)", "after a merge, this is something new");
+  });
+
+  test("a merge goes on to its end before the program closes", async (t) => {
+    const { type, room, runs, repo } = open(t);
+    await type('/launch "Fix the page"');
+    await until(() => runs.length === 1);
+    putFiles(runs[0]!.options.cwd, { "page.txt": "new\n" });
+    runs[0]!.finish();
+    await until(() => room.agents[0]!.state === "completed");
+    const merging = type("/merge heron");
+    await allDone();
+    assert.equal(readFileSync(join(repo, "page.txt"), "utf8").trim(), "new");
+    assert.match(await merging, /^Merged /);
   });
 
   test("a push needs no agent, and the next number goes ahead with it", async (t) => {

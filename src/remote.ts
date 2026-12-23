@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { commandFor, gitProgram } from "./which.ts";
-import { branchOf, git } from "./workspace.ts";
+import { git } from "./git.ts";
+import { branchOf } from "./workspace.ts";
 
 /** Where the person's branch goes when they push it. */
 export interface Target {

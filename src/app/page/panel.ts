@@ -1,11 +1,11 @@
 import { h, type ComponentChild } from "preact";
 import type { Entry } from "../../core.ts";
 import type { Answer } from "../../types.ts";
-import type { AgentView, ChangeView, RequestView } from "../view.ts";
+import type { AgentView, ChangeView, RequestView, ToolView } from "../view.ts";
 import { buildsPanel } from "./builds.ts";
 import { nextList } from "./next.ts";
 import { firstLine, icon, pill, written } from "./parts.ts";
-import { agents, call, canSignIn, change, coordinator, isAnyReady, listed, plural, requestsOf, run, selected, settling, toolName, trailOf, ui, view } from "./state.ts";
+import { agents, call, change, changeAndThen, coordinator, firstTitle, isAnyReady, listed, plural, requestsOf, run, selected, settling, toolName, trailOf, ui, view } from "./state.ts";
 import { toolList } from "./tools.ts";
 
 // The panel on the right: one agent, or the coordinator. What it said and did, its changes, and what it asks.
@@ -41,11 +41,11 @@ export function approve(request: RequestView): void {
   // What can't be undone takes two separate presses.
   if (request.risks.length > 0) {
     if (!isArmed(request)) {
-      const armed = { number: request.number, at: Date.now() };
+      const armed: typeof ui.armed = { number: request.number };
       setTimeout(() => ui.armed === armed && change({ armed: undefined }), 7000);
-      return change({ armed });
+      return changeAndThen({ armed }, () => (armed.at = Date.now()));
     }
-    if (Date.now() - ui.armed!.at < 500) return;
+    if (Date.now() - (ui.armed!.at ?? Infinity) < 500) return;
   }
   change({ armed: undefined });
   void run("approve", String(request.number), ...(request.risks.length > 0 ? ["--yes"] : []));
@@ -63,7 +63,7 @@ export function refuse(request: RequestView): void {
   change({ armed: undefined });
 }
 
-const wants: Record<string, string> = { "command": "wants to run a command", "file change": "wants to change a file outside its copy", "plan": "has a plan, and waits for your word" };
+const wants: Record<string, string> = { "command": "wants to run a command", "file change": "wants to change a file outside its copy", "copy of your files": "wants a copy of your files", "plan": "has a plan, and waits for your word" };
 
 /** Letters that can pass for Latin ones. The odd parts after a split are these letters. */
 const lookAlikes = /([\p{Script=Cyrillic}\p{Script=Greek}]+)/u;
@@ -175,13 +175,21 @@ function changesTab(agent: AgentView): ComponentChild {
   loadChanges(agent);
   const { view: found, diffs } = changes.get(agent.id)!;
   if (!found) return h("p", { class: "quiet" }, "Looking at its copy.");
-  if (found.files.length === 0) return h("p", { class: "quiet" }, "It has not changed anything.");
-  const isBusy = agent.standing === "working" || agent.standing === "needs you";
+  // What the person took back is not in its copy any more once it did something else.
+  if (found.files.length === 0 && agent.changes !== "taken back") return h("p", { class: "quiet" }, "It has not changed anything.");
+  const isBusy = agent.standing === "working" || agent.standing === "needs you" || ui.isMerging;
+  const merge = (...words: string[]) => {
+    change({ isMerging: true });
+    void run(...words).finally(() => change({ isMerging: false }));
+  };
+  const isPlain = view.desk!.project.isPlain;
   const about = {
     "none": agent.onTeam ? "Teletraan takes these over when they are good." : "",
     "to look over": "Only in its own copy so far. Your files are as you left them.",
     "kept": `Kept on branch ${found.branch}, and not in yours yet.`,
-    "merged": "Merged into your branch.",
+    "elsewhere": "Merged into another branch of yours, but not into the one that you are on.",
+    "merged": isPlain ? "In your folder now." : "Merged into your branch.",
+    "taken back": "You took this back. Your files are as they were before it, with what you did since.",
   }[agent.changes];
   return h("div", { class: "changes" },
     h("p", { class: "quiet" }, about),
@@ -191,33 +199,40 @@ function changesTab(agent: AgentView): ComponentChild {
         h("summary", null, h("code", null, file), h("span", null, added === undefined ? "not text" : `+${added} −${removed}`)),
         h("pre", { class: "diff" }, diffLines(diffs.get(file) ?? "").map((line) => h("span", { class: { "+": "added", "-": "removed", "@": "place" }[line[0] ?? ""] ?? "" }, line || " "))))),
     !agent.onTeam && agent.changes !== "merged" && h("div", { class: "actions" },
-      h("button", { class: "go", disabled: isBusy, onClick: () => void run("merge", agent.name) }, "Merge into my branch"),
-      agent.changes !== "kept" && h("button", { disabled: isBusy, onClick: () => void run("keep", agent.name) }, "Keep on a branch")));
+      h("button", { class: "go", disabled: isBusy, onClick: () => merge("merge", agent.name) }, agent.changes === "taken back" ? "Put it back in" : isPlain ? "Put into my folder" : "Merge into my branch"),
+      !isPlain && agent.changes === "to look over" && h("button", { disabled: isBusy, onClick: () => merge("keep", agent.name) }, "Keep on a branch")),
+    agent.canUndo && h("div", { class: "actions" }, h("button", { disabled: isBusy, onClick: () => merge("undo", agent.name) }, "Take it back")));
 }
 
 // ---------- What it may do ----------
 
-const ownCopy = "Read and change the files in its own copy of the project";
-const tools = "Read your development tools and downloaded packages";
 const othersKeys = "See the keys of other services";
-const behindWalls = ["Change your own files or your Git branches", "Look into the rest of your home folder", othersKeys];
 
-const limitsOf = {
-  sandbox: {
-    may: [ownCopy, "Run commands in there", "Download public packages, such as with npm", tools],
-    asks: ["Uses the network for anything else", "Does anything outside its copy"],
-    cant: behindWalls,
-  },
-  sandboxWithoutGate: {
-    may: [ownCopy, "Run commands in there", tools],
-    asks: ["Uses the network", "Does anything outside its copy"],
-    cant: behindWalls,
-  },
-  bare: {
-    may: [ownCopy, "Read files on this computer"],
-    asks: ["Runs any command", "Uses the network", "Does anything outside its copy"],
-    cant: ["Change your own files or your Git branches", othersKeys],
-  },
+type Limits = Record<"may" | "asks" | "cant", (string | false)[]>;
+
+/** What holds for a tool whose commands run on this computer, in a sandbox or each with a yes. */
+function limitsHere({ asksFirst, seesNames }: AgentView, downloads: boolean): Limits {
+  return {
+    may: [
+      "Read and change the files in its own copy of the project",
+      seesNames && "See the names, sizes and dates of what is in your folder",
+      ...(asksFirst ? ["Read files on this computer"] : ["Run commands in there", downloads && "Download public packages, such as with npm", "Read your development tools and downloaded packages"]),
+    ],
+    asks: [
+      asksFirst === true && "Runs any command",
+      downloads && !asksFirst ? "Uses the network for anything else" : "Uses the network",
+      seesNames && "Gets a copy of something in your folder",
+      "Does anything outside its copy",
+    ],
+    cant: [
+      view.desk!.project.isPlain ? "Change your own files" : "Change your own files or your Git branches",
+      !asksFirst && (seesNames ? "Read the rest of your files, apart from places where programs are" : "Look into the rest of your home folder"),
+      othersKeys,
+    ],
+  };
+}
+
+const limitsWithoutSandbox: Record<NonNullable<ToolView["commands"]>, Limits> = {
   // A command that the person approves has all of their rights.
   ask: {
     may: ["Read the files in its own copy of the project, and change all but hidden ones", "Search the web"],
@@ -229,13 +244,13 @@ const limitsOf = {
     asks: ["Gets a question, because each one leaves this computer and uses your plan or credits"],
     cant: ["Read or change anything on this computer", othersKeys],
   },
-} satisfies Record<string, { may: string[]; asks: string[]; cant: string[] }>;
+};
 
 function limitsTab(agent: AgentView): ComponentChild {
   const { detail, commands, canDownload } = view.tools.find(({ id }) => id === agent.provider) ?? {};
-  const { may, asks, cant } = limitsOf[commands ?? (agent.asksFirst ? "bare" : canDownload === false ? "sandboxWithoutGate" : "sandbox")];
+  const { may, asks, cant } = commands ? limitsWithoutSandbox[commands] : limitsHere(agent, canDownload !== false);
   const known = commands === "elsewhere" ? [] : view.desk?.everyTime ?? [];
-  const list = (title: string, items: ComponentChild[]) => [h("h4", null, title), h("ul", null, items.map((item) => h("li", null, item)))];
+  const list = (title: string, items: ComponentChild[]) => [h("h4", null, title), h("ul", null, items.filter(Boolean).map((item) => h("li", null, item)))];
   return h("div", { class: "limits" },
     list("It may, without asking", may),
     known.length > 0 && [
@@ -271,7 +286,9 @@ const messageBox = (label: string) =>
     }),
     h("button", { title: "Enter sends, Shift+Enter starts a new line" }, "Send"));
 
-const examples = ["Find out why a test fails, and fix it", "Explain how this project is built and where to start", "Review my last commit for mistakes"];
+const examples = () => (view.desk!.project.isPlain
+  ? ["Explain what is in this folder and where to start", "Start a small website here, and explain how to open it", "Find what looks broken here, and fix it"]
+  : ["Find out why a test fails, and fix it", "Explain how this project is built and where to start", "Review my last commit for mistakes"]);
 /** Puts a text in the message box, for the person to change and send. */
 function fill(text: string): void {
   const box = document.querySelector<HTMLTextAreaElement>("#message")!;
@@ -282,11 +299,11 @@ function fill(text: string): void {
 function welcome(): ComponentChild {
   const isReady = isAnyReady();
   return h("div", { class: "scroll welcome" },
-    h("h2", null, isReady ? "What do you want done?" : canSignIn() ? "First, sign in once" : "First, get a tool"),
+    h("h2", null, isReady ? "What do you want done?" : firstTitle()),
     h("p", null, isReady ? "Say it in your own words. Teletraan I plans the work, runs the agents, checks what they did, and asks you before anything leaves their copies." : "Teletraan I runs on the coding tools of your own subscriptions. Each one signs in with its own program, in your browser. Teletraan I never sees a password."),
     !isReady && toolList(),
     isReady && nextList("Or start with one of these"),
-    isReady && h("div", { class: "examples" }, h("h3", null, "You could also write"), examples.map((text) => h("button", { onClick: () => fill(text) }, text))));
+    isReady && h("div", { class: "examples" }, h("h3", null, "You could also write"), examples().map((text) => h("button", { onClick: () => fill(text) }, text))));
 }
 
 const tabs = { activity: "Activity", changes: "Changes", limits: "Limits" } as const;
@@ -302,7 +319,7 @@ export function panel(): ComponentChild {
   return h("aside", { class: "screen panel", key: agent.id, "aria-label": agent.name },
     h("header", null,
       h("div", null, h("h2", null, agent.name), pill(agent), !agent.coordinates && coordinator() && h("button", { class: "small", onClick: () => change({ selected: undefined, tab: "activity" }) }, "Back to Teletraan")),
-      h("p", { class: "quiet" }, `${toolName(agent.provider)}${agent.onTeam ? ", for Teletraan" : ""}${agent.branch ? `, on ${agent.branch}` : ""}`),
+      h("p", { class: "quiet" }, `${toolName(agent.provider)}${agent.onTeam ? ", for Teletraan" : ""}${agent.branch && !view.desk!.project.isPlain ? `, on ${agent.branch}` : ""}`),
       h("nav", { role: "tablist" }, Object.entries(tabs).map(([tab, label]) =>
         h("button", { role: "tab", "aria-selected": ui.tab === tab, onClick: () => change({ tab: tab as typeof ui.tab }) }, label, tab === "changes" && agent.files > 0 && h("small", null, agent.files))))),
     h("div", { class: "scroll", key: ui.tab, "data-follow": ui.tab === "activity" }, { activity, changes: changesTab, limits: limitsTab }[ui.tab](agent)),

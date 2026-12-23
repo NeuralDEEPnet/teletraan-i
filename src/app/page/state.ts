@@ -25,10 +25,12 @@ export const ui = {
   tab: "activity" as "activity" | "changes" | "limits",
   drawer: undefined as "log" | "command" | undefined,
   dialog: undefined as "launch" | "tools" | "help" | "push" | undefined,
+  /** Whether something goes into the person's files right now, or out of them again. */
+  isMerging: false,
   /** The last answer from the app that the person should read. */
   note: "",
-  /** The request that got a first press, where it takes two. */
-  armed: undefined as { number: number; at: number } | undefined,
+  /** The request that got a first press, where it takes two, and since when the person can see that. */
+  armed: undefined as { number: number; at?: number } | undefined,
   /** Requests that the person had on screen up to the end, and since when. */
   seen: new Map<number, number>(),
   /** The command line's lines. */
@@ -57,6 +59,13 @@ export function change(part: Partial<typeof ui> = {}): void {
     isDrawing = false;
     draw();
   });
+}
+
+/** Changes that, and does something as soon as it is on the screen. A slow computer can take a second for that. */
+export function changeAndThen(part: Partial<typeof ui>, act: () => void): void {
+  change(part);
+  // The page is drawn right before this.
+  requestAnimationFrame(act);
 }
 
 /** Asks the app for something. If there is a problem, the person reads what it is. */
@@ -96,8 +105,15 @@ export const requestsOf = (agent: AgentView | undefined): RequestView[] => view.
 /** The tools that Teletraan I itself can run on now. */
 export const mainTools = () => view.tools.filter(({ state, helperOnly }) => state === "ready" && !helperOnly);
 export const isAnyReady = () => mainTools().length > 0;
+/** Whether it is not known yet if there is one. */
+export const isLooking = () => !isAnyReady() && (view.tools.length === 0 || view.tools.some(({ state, helperOnly }) => state === "looking" && !helperOnly));
 /** Whether a sign-in is all that is missing. */
 export const canSignIn = () => view.tools.some(({ state, helperOnly }) => state === "signed out" && !helperOnly);
+/** What a person without such a tool has to do. */
+export const firstTitle = () => isLooking() ? "Looking for your tools" : canSignIn() ? "First, sign in once" : "First, get a tool";
+/** The tools that Teletraan I can run on, or those that only help it, by name. */
+export const toolNames = (type: "conjunction" | "disjunction", areHelpers: boolean) =>
+  new Intl.ListFormat("en", { type }).format(view.tools.filter(({ helperOnly = false }) => helperOnly === areHelpers).map(({ name }) => name));
 export const toolName = (id: string) => view.tools.find((tool) => tool.id === id)?.name ?? id;
 
 /** Agents that need the person, the most urgent first. */

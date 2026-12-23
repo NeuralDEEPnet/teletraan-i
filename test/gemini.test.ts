@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { existsSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test, type TestContext } from "node:test";
@@ -10,7 +10,9 @@ import type { AgentEvent, Answer, ApprovalRequest, Approver } from "../src/types
 import { findExecutable } from "../src/which.ts";
 import { createWorkspace } from "../src/workspace.ts";
 import { fakeGoogle, type Action } from "./fake-models.ts";
-import { cleanEnv, putFiles, setup, until } from "./setup.ts";
+import { cleanEnv, putFiles, setup, until, useOwnHome } from "./setup.ts";
+
+useOwnHome();
 
 const yes: Answer = { allow: true };
 const no: Answer = { allow: false };
@@ -39,12 +41,14 @@ interface Setting {
   model?: string;
   files?: Record<string, string>;
   homeFiles?: (home: string) => Record<string, string>;
+  /** What it gets a copy of, if that is not a Git repository. */
+  folder?: string;
 }
 
 async function begin(t: TestContext, plan: Action | ((place: { home: string; copy: string }) => Action), setting: Setting = {}) {
   const { repo, home, worktrees } = setup(t, setting.files);
   putFiles(home, setting.homeFiles?.(home) ?? {});
-  const workspace = await createWorkspace(repo, "gemini", worktrees);
+  const workspace = await createWorkspace(setting.folder ?? repo, "gemini", worktrees);
   const model = await fakeGoogle(typeof plan === "function" ? plan({ home, copy: workspace.path }) : plan);
   t.after(() => model.close());
   const events: AgentEvent[] = [];
@@ -176,6 +180,18 @@ describe("gemini, through the real Antigravity", { concurrency: 4, skip }, () =>
     const { run, asked, story, model } = await begin(t, ({ home }) => ({ read: join(home, "secret.txt") }), { homeFiles: () => ({ "secret.txt": "THE-SECRET" }) });
     await run.done;
     assert.equal(asked.length, 1, story());
+    assert.ok(!model.requests.some((request) => request.includes("THE-SECRET")));
+  });
+
+  check("in a folder without Git, what stays out of the copy asks too", async (t) => {
+    // In the computer's temp folder, which Antigravity would open for its agent if it had none of its own.
+    const folder = realpathSync.native(mkdtempSync(join(tmpdir(), "teletraan-")));
+    t.after(() => rmSync(folder, { recursive: true, force: true }));
+    putFiles(folder, { "page.txt": "old\n", ".env": "KEY=THE-SECRET\n" });
+    const { run, asked, inCopy, model, story } = await begin(t, { read: join(folder, ".env") }, { folder });
+    assert.equal(await run.done, "completed", story());
+    assert.deepEqual(asked.map(({ action, detail }) => [action, detail]), [["file read", join(folder, ".env")]]);
+    assert.deepEqual([existsSync(inCopy("page.txt")), existsSync(inCopy(".env"))], [true, false]);
     assert.ok(!model.requests.some((request) => request.includes("THE-SECRET")));
   });
 

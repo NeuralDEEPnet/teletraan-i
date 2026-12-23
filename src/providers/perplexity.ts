@@ -20,7 +20,7 @@ export const perplexity: Provider = {
   signIn: ["login", "--account-only"],
   commands: "elsewhere",
   helperOnly: true,
-  about: "web research with sources. It can't see the repository, so put what it needs in the task. The person must approve each use, because it can cost credits",
+  about: "web research with sources. It can't see any files, so put what it needs in the task. The person must approve each use, because it can cost credits",
 
   async check(from): Promise<Readiness> {
     const env = ownEnv(from);

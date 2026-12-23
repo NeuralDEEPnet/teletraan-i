@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { text } from "node:stream/consumers";
 import { describe, test, type TestContext } from "node:test";
 import { fakeAnthropic } from "./fake-models.ts";
-import { cleanEnv, setup } from "./setup.ts";
+import { cleanEnv, putFiles, setup } from "./setup.ts";
 
 describe("command line, without a terminal", { concurrency: 4, timeout: 60_000 }, () => {
   const run = async (t: TestContext, args: string[], extra: NodeJS.ProcessEnv = {}) => {
@@ -56,9 +57,65 @@ describe("command line, without a terminal", { concurrency: 4, timeout: 60_000 }
     if (process.platform !== "win32") assert.match(out, /Teletraan is finished\. It changed 1 file\./);
   });
 
+  test("it works in any folder, but not in one that is not there", async (t) => {
+    const model = await fakeAnthropic({ write: "", content: "" });
+    t.after(() => model.close());
+    const { home } = setup(t);
+    putFiles(home, { "things/a.txt": "a\n" });
+    const { out, code } = await run(t, ["--folder", join(home, "things"), "launch", "Look at it"], useModel(model.url));
+    assert.match(out, /Heron is finished\./);
+    assert.equal(code, 0, out);
+    const { err, code: lost } = await run(t, ["--folder", join(home, "nothing"), "launch", "Look at it"]);
+    assert.match(err, /^There is no folder called/);
+    assert.equal(lost, 1);
+  });
+
   test("a launch that can't work ends with a failure", async (t) => {
     const { out, code } = await run(t, ["launch", "--tool", "nothing", "Fix it"]);
     assert.match(out, /There is no tool called nothing/);
     assert.equal(code, 1);
   });
+});
+
+/** Opens a program in a terminal's window, closes that window once the program greets, and tells how the program ended. */
+const inWindow = `
+import os, pty, signal, sys
+pid, window = pty.fork()
+if pid == 0: os.execv(sys.argv[1], sys.argv[1:])
+said, waitsFor = b"", "its greeting"
+def late(*_):
+    os.kill(pid, signal.SIGKILL)
+    print("still waited for", waitsFor, said)
+    sys.stdout.flush()
+    os._exit(1)
+signal.signal(signal.SIGALRM, late)
+signal.alarm(45)
+while b"/help" not in said:
+    more = os.read(window, 65536)
+    if not more: sys.exit("it ended early: " + repr(said))
+    said += more
+waitsFor = "its window to close"
+os.close(window)
+waitsFor = "its end"
+print(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))`;
+const hasWindows = process.platform !== "win32" && spawnSync("python3", ["-c", "import os; os.waitstatus_to_exitcode"]).status === 0;
+
+test("when its window is closed, it still ends what it writes", { skip: !hasWindows, timeout: 60_000 }, async (t) => {
+  const { repo, home } = setup(t, { "page.txt": "old\n" });
+  const file = join(home, "written.txt");
+  const slow = join(home, "slow.mjs");
+  writeFileSync(slow, `
+import { once } from "node:events";
+import { writeFile } from "node:fs/promises";
+import { setTimeout as sleep } from "node:timers/promises";
+import { inTurn } from ${JSON.stringify(pathToFileURL(resolve("src/store.ts")).href)};
+void inTurn("here", async () => {
+  await once(process, "SIGHUP");
+  await sleep(2000);
+  await writeFile(${JSON.stringify(file)}, "all of it");
+});`);
+  const child = spawn("python3", ["-c", inWindow, process.execPath, "--no-warnings", "--import", pathToFileURL(slow).href, resolve("src/cli.ts"), "--repo", repo], { env: { ...cleanEnv(home), TERM: "xterm" }, stdio: ["ignore", "pipe", "pipe"] });
+  const [out, err] = await Promise.all([text(child.stdout), text(child.stderr)]);
+  assert.equal(out.trim(), "0", err);
+  assert.equal(readFileSync(file, "utf8"), "all of it");
 });

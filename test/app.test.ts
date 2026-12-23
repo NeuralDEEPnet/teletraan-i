@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
-import { delimiter, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { describe, test, type TestContext } from "node:test";
+import type { BrowserWindow } from "electron";
 import { _electron, type ElectronApplication, type Page } from "playwright-core";
 import { terminalMark } from "../src/app/terminal.ts";
 import { FakeGitHub, putOnGitHub } from "./fake-github.ts";
@@ -66,6 +68,14 @@ describe("app", { concurrency: 2, timeout: 180_000, skip }, () => {
       watcher.observe(document.body, { childList: true, subtree: true, characterData: true });
     }, [key, selector, words]);
 
+  /** Has the page show each change only after this time, as on a computer that has too much to do. */
+  const drawLate = (page: Page, wait: number) =>
+    page.evaluate((wait) => {
+      const own = window as Window & { inTime?: typeof requestAnimationFrame };
+      const inTime = (own.inTime ??= window.requestAnimationFrame.bind(window));
+      window.requestAnimationFrame = wait > 0 ? (act) => window.setTimeout(() => inTime(act), wait) : inTime;
+    }, wait);
+
   test("a job from the goal to the merge", async (t) => {
     const { start, repo } = await open(t, { run: "echo new> page.txt; echo {}> package.json", leave: "I <b>need</b> this" });
     const { app, page } = await start(repo);
@@ -91,6 +101,40 @@ describe("app", { concurrency: 2, timeout: 180_000, skip }, () => {
     await page.keyboard.press("g");
     await page.locator("#search").fill("approved echo");
     await page.locator(".drawer p", { hasText: "Teletraan's request was approved: echo new> page.txt" }).waitFor();
+  });
+
+  test("the first start leads through the sign-in to a folder, which can be a plain one", async (t) => {
+    const { startWith, env, home } = await open(t, { run: "echo new> page.txt" });
+    const folder = join(home, "my things");
+    putFiles(folder, { "page.txt": "old\n", ".env": "KEY=1\n" });
+    // A computer with Git, and without any of the tools.
+    const [git = ""] = execFileSync(process.platform === "win32" ? "where" : "which", ["git"]).toString().split(/\r?\n/);
+    const { app, page } = await startWith({ ...env, [terminalMark]: "1", PATH: dirname(git) });
+    await page.getByRole("heading", { name: "First, get a tool" }).waitFor();
+    await page.getByText("Teletraan I has no account of its own. It runs on Claude Code or Codex, with your own subscription, and one is enough. Gemini and Perplexity can help it then.").waitFor();
+    await page.getByRole("heading", { name: "Then, choose a folder" }).waitFor();
+    await app.close();
+
+    const next = await startWith({ ...env, [terminalMark]: "1" });
+    await next.page.getByRole("heading", { name: "Which folder shall we work on?" }).waitFor();
+    await next.app.evaluate(({ dialog }, folder) => void (dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] })), folder);
+    await next.page.getByRole("button", { name: "Choose a folder" }).click();
+    await say(next.page, "Renew the page");
+    await next.page.getByText("No agent gets these files, because they can hold a key or are very big: .env").waitFor();
+    const { page: again } = next;
+    const isOver = again.locator(".lead", { hasText: "Teletraan is finished" });
+    // On an older Windows, every command asks.
+    await isOver.or(again.getByRole("button", { name: "Approve once" })).waitFor();
+    if (!(await isOver.isVisible())) await again.getByRole("button", { name: "Approve once" }).click();
+    await isOver.waitFor();
+    await again.getByRole("tab", { name: "Changes" }).click();
+    assert.equal(await again.getByRole("button", { name: "Keep on a branch" }).count(), 0);
+    await again.getByRole("button", { name: "Put into my folder" }).click();
+    await again.getByRole("button", { name: "Take it back" }).waitFor();
+    assert.match(readFileSync(join(folder, "page.txt"), "utf8"), /n.?e.?w/);
+    await again.getByRole("button", { name: "Take it back" }).click();
+    await again.getByRole("button", { name: "Put it back in" }).waitFor();
+    assert.equal(readFileSync(join(folder, "page.txt"), "utf8"), "old\n");
   });
 
   test("what comes next is one key away, and autopilot shows what it is about to do", async (t) => {
@@ -154,7 +198,8 @@ describe("app", { concurrency: 2, timeout: 180_000, skip }, () => {
     await page.getByRole("tab", { name: "Changes" }).click();
     await page.getByRole("button", { name: "Merge into my branch" }).click();
 
-    // A second press that comes too fast must not push.
+    // A second press that comes too fast must not push, also if it took a while until there was something to read.
+    await drawLate(page, 1000);
     await page.evaluate(() => {
       const watcher = new MutationObserver(() => {
         const button = document.querySelector<HTMLElement>("dialog .go");
@@ -168,7 +213,23 @@ describe("app", { concurrency: 2, timeout: 180_000, skip }, () => {
     await page.locator("dialog li", { hasText: "Fix what failed on GitHub: test (windows-latest)" }).waitFor();
     await page.waitForTimeout(1000);
     assert.equal(there(), before);
-    await page.locator("dialog").getByRole("button", { name: "Push" }).click();
+    // Closed, and asked again before the page has drawn that. The browser says a moment later that it is closed.
+    await page.locator("dialog").evaluate((dialog: HTMLDialogElement) => new Promise((resolve) => {
+      dialog.addEventListener("close", resolve, { once: true });
+      dialog.close();
+    }));
+    await page.keyboard.press("1");
+    await page.waitForTimeout(1500);
+    await page.locator("dialog li").waitFor();
+    await drawLate(page, 0);
+    // Somebody can press Enter before there is something to see.
+    await page.keyboard.press("Enter");
+    await page.locator("dialog").waitFor({ state: "detached" });
+    assert.equal(there(), before);
+    await lead.getByRole("button", { name: "Push main to GitHub" }).click();
+    await page.locator("dialog .go[aria-disabled=false]").waitFor();
+    await page.locator("dialog h2").click();
+    await page.keyboard.press("y");
     await board.getByText("GitHub is about to start them.").waitFor();
     const head = git(repo, "rev-parse", "HEAD");
     assert.equal(there(), head);
@@ -191,10 +252,18 @@ describe("app", { concurrency: 2, timeout: 180_000, skip }, () => {
     await pressTooEarly(page, "a", ".ask", "git push");
     await launch("Show the page");
     assert.equal(await pressed.count(), 0, "nobody can have read it that fast");
-    await page.getByRole("button", { name: "Approve once" }).click();
+    const once = page.locator(".ask .go:enabled", { hasText: "Approve once" });
+    await once.waitFor();
+    await drawLate(page, 1000);
+    // The second press comes before the person can see that it takes one.
+    await once.evaluate((button: HTMLElement) => {
+      button.click();
+      setTimeout(() => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true })), 600);
+    });
     await pressed.waitFor();
     assert.equal(await page.locator(".event", { hasText: "Approved" }).count(), 0);
-    await page.waitForTimeout(600);
+    await drawLate(page, 0);
+    await page.waitForTimeout(1200);
     await page.keyboard.press("a");
     await page.locator(".ask").waitFor({ state: "detached" });
 
@@ -268,6 +337,29 @@ describe("app", { concurrency: 2, timeout: 180_000, skip }, () => {
     const outside = await page.locator("button").evaluateAll((buttons) => buttons.filter((button) => button.getBoundingClientRect().right > innerWidth || button.getBoundingClientRect().bottom > innerHeight).map(({ textContent }) => textContent));
     assert.deepEqual(outside, [], "a small window still shows everything");
 
+    // Windows sometimes never says that a page is ready to be seen. Then it loads once more, and nobody is left without a window.
+    await app.evaluate(({ app }) => void app.once("browser-window-created", (_event, window) => {
+      const emit = window.emit.bind(window) as (...event: unknown[]) => boolean;
+      window.emit = (...event: unknown[]) => (event[0] === "ready-to-show" ? false : emit(...event));
+    }));
+    const [second] = await Promise.all([
+      app.waitForEvent("window"),
+      app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.items.find(({ label }) => label === "File")!.submenu!.items[0]!.click()),
+    ]);
+    const window = await app.browserWindow(second);
+    await until(() => window.evaluate((window: BrowserWindow) => window.isVisible()), "the second window");
+    await until(() => second.evaluate(() => (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming).type === "reload").catch(() => false), "its page to load once more");
+    await second.locator("h1").first().waitFor();
+
+    // On a Mac, a page can still get ready after its window is gone. An error then would keep the app open, behind a box.
+    await window.evaluate(async (second: BrowserWindow) => {
+      const page = second.webContents;
+      const gone = new Promise<void>((resolve) => second.once("closed", () => resolve()));
+      second.close();
+      await gone;
+      page.emit("dom-ready");
+    });
+
     // On a Mac, an app stays open without a window, so this ends the app itself.
     const quit = () => app.evaluate(({ app }) => app.quit());
     await answer(app, 1);
@@ -280,7 +372,8 @@ describe("app", { concurrency: 2, timeout: 180_000, skip }, () => {
     assert.deepEqual(await ended, [0, null]);
 
     const { app: next, page: again } = await start();
-    assert.deepEqual([await placeOf(next), await sizeOf(next)], [place, "0.80"], "the window is as it was");
+    await until(async () => (await sizeOf(next)) === "0.80", "everything to be as big as it was");
+    assert.deepEqual(await placeOf(next), place, "the window is as it was");
     await again.locator(".next button", { hasText: "Carry on with: Renew the page" }).click();
     await again.locator(".tile", { hasText: "Stopped" }).waitFor();
     assert.equal(await again.locator(".note").count(), 0);

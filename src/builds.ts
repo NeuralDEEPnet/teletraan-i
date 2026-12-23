@@ -7,7 +7,8 @@ import { pathOf } from "./reach.ts";
 import { isGitHub, targetOf, type Place } from "./remote.ts";
 import type { Readiness } from "./types.ts";
 import { commandFor } from "./which.ts";
-import { commonDirOf, git } from "./workspace.ts";
+import { git } from "./git.ts";
+import { commonDirOf } from "./workspace.ts";
 
 // What GitHub builds and tests for the person's branch. All of it comes through the person's own program for GitHub.
 

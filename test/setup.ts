@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
-import type { TestContext } from "node:test";
+import { after, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ask, type Answer, type Outcome, type Provider, type RunOptions, type UsedUp } from "../src/types.ts";
 
@@ -47,6 +47,16 @@ export function installProgram(home: string, name: string, script: string): stri
   return [folder, process.env.PATH].join(delimiter);
 }
 
+/** Has this whole test file use an empty home folder, which is where Teletraan I keeps what it knows about plain folders. */
+export function useOwnHome(): string {
+  const base = join(homedir(), ".teletraan-test");
+  mkdirSync(base, { recursive: true });
+  const home = realpathSync.native(mkdtempSync(join(base, "own-")));
+  Object.assign(process.env, { HOME: home, USERPROFILE: home });
+  after(() => rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
+  return home;
+}
+
 /** A clean environment, so that no real account, key or setting can reach a test. */
 export function cleanEnv(home: string): NodeJS.ProcessEnv {
   const kept = ["PATH", "PATHEXT", "SystemRoot", "SystemDrive", "ComSpec", "ProgramFiles", "ProgramData", "TEMP", "TMP", "TMPDIR"];
@@ -62,7 +72,8 @@ export function cleanEnv(home: string): NodeJS.ProcessEnv {
 }
 
 export async function until(isTrue: () => unknown, what = String(isTrue)): Promise<void> {
-  const deadline = Date.now() + 30_000;
+  // Windows takes long to start a program, above all when many tests do that at once.
+  const deadline = Date.now() + (process.platform === "win32" ? 90_000 : 30_000);
   while (!(await isTrue())) {
     assert.ok(Date.now() < deadline, `waited too long for ${what}`);
     await sleep(10);
@@ -83,6 +94,8 @@ export function puppet() {
       let settle!: (outcome: Outcome) => void;
       const done = new Promise<Outcome>((resolve) => (settle = resolve));
       const finish = (outcome: Outcome = "completed", message?: string, usedUp?: UsedUp) => {
+        // As with the real ones, a run ends once, also if it is stopped in the moment in which it finishes.
+        if (abort.signal.aborted) return;
         abort.abort();
         options.onEvent({ type: "finished", outcome, message, usedUp });
         settle(outcome);

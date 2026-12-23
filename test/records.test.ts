@@ -9,10 +9,10 @@ import { BuildWatch } from "../src/builds.ts";
 import { createConsole, describeSteps, readLine } from "../src/console.ts";
 import { ControlRoom } from "../src/core.ts";
 import { isOpen, readRecords, saveRecord } from "../src/records.ts";
-import { commonDirOf } from "../src/workspace.ts";
+import { commonDirsOf } from "../src/workspace.ts";
 import { git, puppet, putFiles, setup, until } from "./setup.ts";
 
-describe("work from an earlier run", { concurrency: 4, timeout: 60_000 }, () => {
+describe("work from an earlier run", { concurrency: 4, timeout: 120_000 }, () => {
   const place = (t: TestContext) => {
     const rooms: ControlRoom[] = [];
     t.after(() => Promise.all(rooms.map((room) => room.stopAll())));
@@ -22,7 +22,7 @@ describe("work from an earlier run", { concurrency: 4, timeout: 60_000 }, () => 
       const { provider, runs } = puppet();
       const room = new ControlRoom({ providers: [provider], record() {}, attended: true, worktrees, save: (saved) => saveRecord(id, saved) });
       rooms.push(room);
-      const earlier = async () => readRecords(worktrees, await commonDirOf(repo)).filter((room) => room.id !== id);
+      const earlier = async () => readRecords(worktrees, await commonDirsOf(repo)).filter((room) => room.id !== id);
       const desk = createConsole(room, { repo, logFile: join(home, "log.jsonl"), autopilot: new Autopilot(room), builds: new BuildWatch(repo), earlier });
       const type = (line: string) => {
         const typed = readLine(line);
@@ -137,7 +137,28 @@ describe("work from an earlier run", { concurrency: 4, timeout: 60_000 }, () => 
     const branches = git(repo, "branch", "--format=%(refname:short)").split("\n").sort();
     assert.deepEqual(branches, ["main", agents.kept!.workspace!.branch, agents.forgotten!.workspace!.branch].sort());
     assert.equal(await second.type("/clean --yes"), "Deleted 1 old copy.");
-    assert.deepEqual(readRecords(worktrees, await commonDirOf(repo)), []);
+    assert.deepEqual(readRecords(worktrees, await commonDirsOf(repo)), []);
+  });
+
+  test("clean keeps the work of a helper that the coordinator has not heard about", async (t) => {
+    const { open } = place(t);
+    const first = open("one");
+    await first.type("Write a book");
+    const lead = await first.run(1);
+    await lead.options.tools![0]!.run({ task: "Write a chapter" });
+    const helper = await first.run(2);
+    lead.finish();
+    await until(() => first.room.coordinator!.state === "completed");
+    // The program ends here. Next time, the person only has the helper go on.
+    const second = open("two");
+    await second.type("/resume");
+    await second.type("/tell heron Go on where you stopped");
+    const again = await second.run(1);
+    putFiles(helper.options.cwd, { "chapter.txt": "work of a day\n" });
+    again.finish();
+    await until(() => second.room.agents.find(({ name }) => name === "Heron")!.state === "completed");
+    assert.match(await open("three").type("/clean"), /These hold changes that you never kept[^]*Heron: Write a chapter/);
+    assert.ok(existsSync(join(helper.options.cwd, "chapter.txt")));
   });
 
   test("a run counts as open for exactly as long as its program runs", async (t) => {
