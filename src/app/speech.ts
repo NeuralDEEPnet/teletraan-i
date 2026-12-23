@@ -28,7 +28,7 @@ export interface SpeechOptions {
 const version = "1";
 const from = (project: string, commit: string) => `https://huggingface.co/${project}/resolve/${commit}`;
 const parakeet = from("csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8", "47ae16ffe8296c615b38407145d645adf5f9e8c0");
-const supertonic = from("csukuangfj2/sherpa-onnx-supertonic-tts-int8-2026-03-06", "5dec5897b86e2b293790eedb5e1f561a3295651f");
+const supertonic = from("csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11", "cca5a0e6c96e1d2c720986bf7e75fcc81dee3ae4");
 
 const programs: Record<string, [bytes: number, sha256: string]> = {
   "win-x64": [9321134, "c06fd841b2b3c62b2c4f31b47a5262c4924d30872c2f4b6ba415f8cc40e44cee"],
@@ -53,13 +53,13 @@ function parcelsFor(system: string): Parcel[] {
     { file: "ears/joiner.int8.onnx", from: `${parakeet}/joiner.int8.onnx`, bytes: 6355277, sha256: "cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98" },
     { file: "ears/tokens.txt", from: `${parakeet}/tokens.txt`, bytes: 93939, sha256: "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d" },
     { file: "ears/silero_vad.onnx", from: `${from("csukuangfj/vad", "fba88cd2e921609e7675c3aaf51e0b9b295da4bc")}/silero_vad_v5.onnx`, bytes: 2313101, sha256: "6b99cbfd39246b6706f98ec13c7c50c6b299181f2474fa05cbc8046acc274396" },
-    { file: "voice/duration_predictor.int8.onnx", from: `${supertonic}/duration_predictor.int8.onnx`, bytes: 1521526, sha256: "6d556b3691165c364be91dc0bd894656b5949f5acd2750d8ec2f954010845011" },
-    { file: "voice/text_encoder.int8.onnx", from: `${supertonic}/text_encoder.int8.onnx`, bytes: 27431318, sha256: "dd5f535ed629f7df86071043e15f541ce1b2ab7f1bdbce4c7892b307bca79fa3" },
-    { file: "voice/vector_estimator.int8.onnx", from: `${supertonic}/vector_estimator.int8.onnx`, bytes: 40686657, sha256: "9cce89801068dc998719fbc91777f99f3f4d16ee36592281f8703f32e305daa2" },
-    { file: "voice/vocoder.int8.onnx", from: `${supertonic}/vocoder.int8.onnx`, bytes: 25977132, sha256: "db99c36fb871fbfb128b903662995f2e22213e875f2434f319f8d10ee0f10e90" },
-    { file: "voice/tts.json", from: `${supertonic}/tts.json`, bytes: 8699, sha256: "ee531d9af9b80438a2ed703e22155ee6c83b12595ab22fd3bb6de94c7502fe96" },
-    { file: "voice/unicode_indexer.bin", from: `${supertonic}/unicode_indexer.bin`, bytes: 262144, sha256: "06557ec23778a2c67130a99e28f5f550b9598fc1f04049cbb35d864549913154" },
-    { file: "voice/voice.bin", from: `${supertonic}/voice.bin`, bytes: 517168, sha256: "12e0919ffc641ff20858026a4c655fbd9e5c414800bb1b756c9d4011e2536325" },
+    { file: "voice/duration_predictor.int8.onnx", from: `${supertonic}/duration_predictor.int8.onnx`, bytes: 3700147, sha256: "c3eb91414d5ff8a7a239b7fe9e34e7e2bf8a8140d8375ffb14718b1c639325db" },
+    { file: "voice/text_encoder.int8.onnx", from: `${supertonic}/text_encoder.int8.onnx`, bytes: 36416150, sha256: "c7befd5ea8c3119769e8a6c1486c4edc6a3bc8365c67621c881bbb774b9902ff" },
+    { file: "voice/vector_estimator.int8.onnx", from: `${supertonic}/vector_estimator.int8.onnx`, bytes: 78400833, sha256: "20cd86fa5c6effedfda0e7cffe5b0569ca401c440a0c3a1d72bf39286c0db3fd" },
+    { file: "voice/vocoder.int8.onnx", from: `${supertonic}/vocoder.int8.onnx`, bytes: 25991073, sha256: "e923d60f53f95eb1ce235f1dc33ec56d9c057823c96fa6f8acf98f32b0da6152" },
+    { file: "voice/tts.json", from: `${supertonic}/tts.json`, bytes: 8253, sha256: "42078d3aef1cd43ab43021f3c54f47d2d75ceb4e75f627f118890128b06a0d09" },
+    { file: "voice/unicode_indexer.bin", from: `${supertonic}/unicode_indexer.bin`, bytes: 262144, sha256: "8402ca48e5189a8950138580b0fff64db6f072f24ac07cd54ba8b2fbb9883b30" },
+    { file: "voice/voice.bin", from: `${supertonic}/voice.bin`, bytes: 517168, sha256: "67d5209b0ee8ce6c74105ffbe12fe6a7628aea3b4ba2fcb308a4a67938a93ce8" },
   ];
 }
 

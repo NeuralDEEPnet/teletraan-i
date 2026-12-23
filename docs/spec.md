@@ -82,7 +82,7 @@ TypeScript on Node, because the official ways to run both tools work well from i
 - **Names are compared by their sound,** because no computer spells "Teletraan" the way we do.
 - **An agent hears that something was said out loud,** so that it goes by what makes sense where a word is odd. It also knows that the beginning of its answer is read out.
 - **Whoever is asked answers.** Our own sentences say what happened. Only an answer to somebody who talks is read from what an agent wrote: the beginning, without code, lists or paths. It is on the screen as well, and nothing that is read out can approve anything.
-- **Why these models:** in our trials on all three systems, Parakeet understood 26 of 27 sentences and was done within half a second for most of them. Smaller ones lost short words such as "stop". Supertonic also says words that it never saw, such as the names of programs. Other voices of that size left them out.
+- **Why these models:** in our trials on all three systems, Parakeet understood 26 of 27 sentences and was done within half a second for most of them. Smaller ones lost short words such as "stop". Supertonic also says words that it never saw, such as the names of programs. Other voices of that size left them out. It has to be version 3: we had Parakeet listen to 200 very short sentences, such as "Approved.", and version 2 garbled or swallowed half of them.
 
 ## How the coordinator works
 
