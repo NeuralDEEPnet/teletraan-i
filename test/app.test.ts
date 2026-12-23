@@ -213,8 +213,11 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
     await page.locator("dialog li", { hasText: "Fix what failed on GitHub: test (windows-latest)" }).waitFor();
     await page.waitForTimeout(1000);
     assert.equal(there(), before);
-    // Closed, and asked again before the page has drawn that.
-    await page.keyboard.press("Escape");
+    // Closed, and asked again before the page has drawn that. The browser says a moment later that it is closed.
+    await page.locator("dialog").evaluate((dialog: HTMLDialogElement) => new Promise((resolve) => {
+      dialog.addEventListener("close", resolve, { once: true });
+      dialog.close();
+    }));
     await page.keyboard.press("1");
     await page.waitForTimeout(1500);
     await page.locator("dialog li").waitFor();
