@@ -99,7 +99,7 @@ const sentences: [means: (part: string | undefined, situation: Situation) => Ord
 
   [(name) => ({ does: "changes", name }), `((${show}|what are|read) )?${the}changes`, "what (has |is )?changed", "what did (you|it|he|she|they) change", "what (did|has) NAME changed?", `(${show}|what are|read) (the )?changes (of|by|from) NAME`, `(${show} )?NAMEs changes`],
   [(name) => ({ does: "merge", name }), `merge${it}( (in|into|to|with)( my| the| our)?( folder| branch| project| files| repo| code| main)?)?`, "(put|bring) (it|them|that|this|the changes) (in|into)( my| the)? (folder|branch|project|files)", "merge (what )?NAME( did| changes)?( in)?", "merge NAMEs (changes|work)"],
-  [() => ({ does: "undo" }), `(undo|revert)${it}( last)?( merge)?`, "(undo|revert) the( last)? merge", "(take|put) (it|that|them|everything) back"],
+  [() => ({ does: "undo" }), `(undo|revert)${it}( last)?( merge)?`, "(undo|revert|under|undue) the( last)? merge", "(take|put) (it|that|them|everything) back"],
   [() => ({ does: "push", isSure: false }), `push(${it}| (my|the) (branch|work|commits)| main)( up| out)?( (to|on) (git ?hub|the server|main|origin))?`],
   [() => ({ does: "builds" }), `((${show}|how (is|are|did)) )?${the}(builds?|ci)( status| doing| going| go)?`, `(did|is|are|has) ${the}(builds?|ci) (pass|passed|fail|failed|green|red|done|finished|okay|ready)( yet)?`],
   [() => ({ does: "fix" }), `fix ${the}(builds?|ci|what failed|failed builds?|broken builds?)`],

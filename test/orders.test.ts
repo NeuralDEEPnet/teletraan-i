@@ -52,7 +52,8 @@ describe("what the person says", () => {
     check(calm, [["Everyone.", tell("Everyone.")], ["To GitHub.", tell("To GitHub.")]]);
   });
 
-  test("a name that was heard as two words", () => {
+  test("a name that was heard as two words, and an undo as an under", () => {
+    check(calm, [["Under the merge.", { does: "undo" }]]);
     check(calm, [["Stop here on.", { does: "stop", name: "Heron" }], ["Stop here and", { does: "stop", name: "Heron" }], ["Stop hearing.", { does: "stop", name: "Heron" }], ["How is here on doing?", { does: "status", name: "Heron" }]]);
     check(calm, [["Stop here.", { does: "stop", name: undefined }]]);
     for (const text of ["Stop there and then.", "Open the menu and close it."]) check(calm, [[text, tell(text)]]);
