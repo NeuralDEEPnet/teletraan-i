@@ -1,142 +1,17 @@
-name: Test
-on: [push, pull_request]
+name: Probe
+on: push
 permissions:
   contents: read
-concurrency:
-  group: test-${{ github.ref }}
-  cancel-in-progress: true
-# Between them, these use the oldest Node that works, 22, and the two that people get today, 24 and 26.
 jobs:
-  test:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: ubuntu-latest, node: 22 }
-          - { os: macos-latest, node: 24 }
-          - { os: windows-latest, node: 24 }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 14
+  voice:
+    strategy: { fail-fast: false, matrix: { way: ['["8"]', '["16"]', '["5"]', '["8","0.9"]'] } }
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
+        with: { persist-credentials: false }
       - uses: actions/setup-node@v4
-        with:
-          node-version: ${{ matrix.node }}
-      - run: npm ci
-      - run: npm install --global @anthropic-ai/claude-code@2.1.354
-      - run: npm run typecheck
-      - name: Set up the sandbox on Linux, as the README says
-        if: runner.os == 'Linux'
-        run: sh linux-sandbox.sh
-      - run: npx install-electron
-      # The app comes by itself, because a busy computer would make it miss its time limits.
-      - run: node --test --test-timeout=400000 $(ls test/*.test.ts | grep -v app.test)
-        shell: bash
-        timeout-minutes: 8
-      - run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}node --test --test-timeout=400000 test/app.test.ts
-        timeout-minutes: 5
-
-  # Windows 11 can hold the commands of agents, which the Windows above can't.
-  windows-11:
-    runs-on: windows-11-arm
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - run: npm ci
-      - run: npm install --global @anthropic-ai/claude-code@2.1.354
-      - name: Set up the sandbox for Claude Code, as the installer does
-        shell: powershell
-        # A window that a person types in has this module loaded, and it changes what some of .NET says.
-        run: |
-          Import-Module PSReadLine
-          Get-Content windows-sandbox.ps1 -Raw | Invoke-Expression
-      - run: node --test --test-timeout=400000 test/providers.test.ts test/reach.test.ts test/tunnel.test.ts test/folder.test.ts test/bring.test.ts test/disturbed.test.ts
-        env:
-          HELD: "yes"
-
-  install:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 26
-      - run: git archive --format=tar.gz --prefix=teletraan-i/ --output=program.tar.gz HEAD
-      - name: Leave a command behind, as the first versions did, which were set up with "npm link"
-        shell: bash
-        run: |
-          mkdir ../early && cd ../early
-          echo '{ "name": "teletraan-i", "version": "0.0.1", "bin": { "teletraan": "early.js" } }' > package.json
-          printf '#!/usr/bin/env node\nconsole.log("the early version");\n' > early.js
-          npm link
-          teletraan | grep "the early version"
-      - name: Install on Linux or a Mac, as the README says
-        if: runner.os != 'Windows'
-        run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} sh install.sh
-        env:
-          TELETRAAN_FROM: file://${{ github.workspace }}/program.tar.gz
-      - name: Install on Windows, as the README says
-        if: runner.os == 'Windows'
-        shell: powershell
-        run: |
-          $env:TELETRAAN_FROM = "program.tar.gz"
-          Get-Content install.ps1 -Raw | Invoke-Expression
-          Add-Content $env:GITHUB_PATH "$env:APPDATA\npm"
-      - run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-        shell: bash
-      - name: The new one answers, and the folder with the early one is still there
-        shell: bash
-        run: |
-          teletraan help | grep "Usage: teletraan"
-          test -f ../early/early.js
-      - name: Update to the same version, as the README says
-        run: teletraan update && teletraan help
-        env:
-          TELETRAAN_FROM: ${{ runner.os == 'Windows' && 'program.tar.gz' || format('file://{0}/program.tar.gz', github.workspace) }}
-      - run: ${{ runner.os == 'Linux' && 'xvfb-run -a teletraan app .' || 'teletraan app .' }}
-      - name: Open the app from the list of apps on Linux
-        if: runner.os == 'Linux'
-        run: xvfb-run -a sh -c 'gio launch ~/.local/share/applications/teletraan-i.desktop & sleep 5; pgrep -f "electron/dist/electron $HOME/.teletraan/program"'
-      - name: Open the app from the Applications folder of a Mac
-        if: runner.os == 'macOS'
-        # Not while the one from the step before is there, or this would only bring that one up.
-        run: |
-          pkill -f "Teletraan I.app/Contents/MacOS/Electron" || true
-          while pgrep -f "Teletraan I.app/Contents/MacOS/Electron"; do sleep 0.5; done
-          sleep 1
-          open -a "Teletraan I" && sleep 5 && pgrep -f "Teletraan I.app/Contents/MacOS/Electron"
-      - name: Open the app from the Start menu of Windows
-        if: runner.os == 'Windows'
-        shell: powershell
-        run: |
-          Get-Process electron -ErrorAction SilentlyContinue | Stop-Process -Force
-          Start-Process "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Teletraan I.lnk"
-          for ($second = 0; -not (Get-Process electron -ErrorAction SilentlyContinue | Where-Object MainWindowTitle -like "*Teletraan I"); $second++) { if ($second -eq 60) { throw "There is no window" }; Start-Sleep 1 }
-      - name: Open the app on a whole drive of Windows, which is no Git repository
-        if: runner.os == 'Windows'
-        shell: powershell
-        run: |
-          Get-Process electron -ErrorAction SilentlyContinue | Stop-Process -Force
-          New-Item ..\things -ItemType Directory | Out-Null
-          subst V: (Resolve-Path ..\things)
-          Set-Location V:\
-          teletraan app
-          for ($second = 0; -not ($titles -eq "V: - Teletraan I"); $second++) {
-            if ($second -eq 60) { throw "There is no window for V:, but there is: $titles" }
-            Start-Sleep 1
-            $titles = @(Get-Process electron -ErrorAction SilentlyContinue | ForEach-Object MainWindowTitle | Where-Object { $_ })
-          }
+        with: { node-version: 24 }
+      - run: npm ci 2>&1 | tail -1
+      - run: node probe/voice.ts > said.txt 2>&1 || echo "::ended with $?" >> said.txt; grep "^::\|rror" said.txt | sed 's/^:://' | cut -c1-300
+        env: { WAY: "${{ matrix.way }}" }

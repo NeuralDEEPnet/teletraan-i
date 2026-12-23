@@ -40,7 +40,7 @@ const programs: Record<string, [bytes: number, sha256: string]> = {
 };
 
 /** What it takes on this kind of computer: a program, what it needs to understand 25 languages, and ten voices that speak English. */
-function parcelsFor(system: string): Parcel[] {
+export function parcelsFor(system: string): Parcel[] {
   const found = programs[system];
   if (!found) throw new Error(`There is no program for speech on this computer (${system}).`);
   const [bytes, sha256] = found;
