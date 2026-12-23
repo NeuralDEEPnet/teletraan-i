@@ -4,7 +4,7 @@ permissions:
   contents: read
 jobs:
   audio:
-    strategy: { fail-fast: false, matrix: { os: [macos-latest, ubuntu-latest, windows-latest] } }
+    strategy: { fail-fast: false, matrix: { os: [macos-latest] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 6
     defaults: { run: { shell: bash } }
@@ -18,3 +18,14 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}node probe/audio.ts > said.txt 2>&1; grep "^::\|rror" said.txt
+  speech:
+    runs-on: windows-latest
+    timeout-minutes: 6
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci 2>&1 | tail -1
+      - run: node --test --test-timeout=60000 --test-reporter=spec test/speech.test.ts test/race.test.ts

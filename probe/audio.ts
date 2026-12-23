@@ -7,11 +7,11 @@ import { terminalMark } from "../src/app/terminal.ts";
 
 const log = (...words: unknown[]) => console.log("::", ...words);
 const ends: (() => unknown)[] = [];
-for (const way of ["both", "one", "none", "beep"]) {
+for (const way of ["open", "beep"]) {
   const { home, repo } = setup({ after: (end: () => unknown) => void ends.unshift(end) } as any, { "page.txt": "old\n" });
   const speech = putSpeech(home);
   const [device, services, file] = speech.flags as [string, string, string];
-  const flags = { both: [device, services, file], one: [device, "--disable-features=AudioServiceSandbox", file], none: [device, file], beep: [device] }[way]!;
+  const flags = { open: [device, file, "--no-sandbox"], beep: [device] }[way]!;
   const isLinux = process.platform === "linux";
   const env = { ...cleanEnv(home), ...(isLinux ? { DISPLAY: process.env.DISPLAY, XAUTHORITY: process.env.XAUTHORITY } : {}), [terminalMark]: "1" };
   const app = await _electron.launch({ args: [...flags, `--user-data-dir=${join(home, "app")}`, ".", repo], env: JSON.parse(JSON.stringify(env)) });
@@ -20,6 +20,21 @@ for (const way of ["both", "one", "none", "beep"]) {
     const page = await app.firstWindow();
     page.on("console", (message) => log("page:", message.text().slice(0, 300)));
     await page.waitForLoadState();
+    for (let round = 0; round < 4; round++) log(process.platform, way, "play", JSON.stringify(await page.evaluate(async () => {
+      const { play } = await import("/sound.ts" as string);
+      const start = performance.now();
+      const sound = Int16Array.from({ length: 44_100 }, (_, at) => Math.sin(at / 20) * 8000);
+      await play({ sound, rate: 44_100 }, false, new AbortController().signal);
+      const took = Math.round(performance.now() - start);
+      const context = new AudioContext();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const [clock, time] = [context.currentTime, performance.now()];
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      const speed = ((context.currentTime - clock) / ((performance.now() - time) / 1000)).toFixed(3);
+      const about = `${context.state} ${context.sampleRate} ${context.baseLatency.toFixed(3)} ${context.outputLatency.toFixed(3)}`;
+      await context.close();
+      return { took, speed, about, devices: (await navigator.mediaDevices.enumerateDevices()).map(({ kind, label }) => `${kind} ${label}`) };
+    }).catch((error) => String(error).slice(0, 300))));
     for (const [name, options, processing] of [["silent sink", { sampleRate: 16_000, sinkId: { type: "none" } }, true], ["default sink", { sampleRate: 16_000 }, true], ["silent sink, raw", { sampleRate: 16_000, sinkId: { type: "none" } }, false], ["default rate, silent", { sinkId: { type: "none" } }, true]] as const) {
       const result = await page.evaluate(async ([options, processing]) => {
         const start = performance.now();
