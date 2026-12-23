@@ -40,7 +40,10 @@ describe("app", { concurrency: 2, timeout: 300_000, skip }, () => {
       const app = await _electron.launch({ args: [...asRoot, `--user-data-dir=${join(home, "app")}`, ".", ...args], env: JSON.parse(JSON.stringify(env)) });
       apps.push(app);
       await answer(app, 0);
-      return { app, page: await app.firstWindow() };
+      const page = await app.firstWindow();
+      // Windows takes long to start a program, and a race starts many.
+      if (process.platform === "win32") page.setDefaultTimeout(90_000);
+      return { app, page };
     };
     return { start, startWith, env, home, repo, anthropic, openai };
   };
