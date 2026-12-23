@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { createReadStream, type Stats } from "node:fs";
-import { chmod, lstat, lutimes, mkdir, open, readdir, readFile, readlink, rename, rm, rmdir, statfs, symlink, unlink, writeFile } from "node:fs/promises";
+import { chmod, copyFile, lstat, lutimes, mkdir, open, readdir, readFile, readlink, rename, rm, rmdir, statfs, symlink, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -217,6 +217,13 @@ export const bringInto = (project: Plain, theirs: string, rights: Rights = {}): 
 
 /** Whether nobody touched a file between two looks at it. */
 const isUntouched = (one: Facts | undefined, other: Facts | undefined) => (["size", "mtimeMs", "ino"] as const).every((fact) => one?.[fact] === other?.[fact]);
+/** Somebody changed a file after we looked at it. */
+class Changed extends Error {}
+async function lookAgain(top: string, name: string, was: Facts | undefined): Promise<Stats | undefined> {
+  const there = await look(join(top, name));
+  if (!isUntouched(factsOf(there), was)) throw new Changed(`${name} changed at this very moment.`);
+  return there;
+}
 /** The folders around a file, from the inside. */
 const foldersAround = (name: string): string[] => (dirname(name) === "." ? [] : [dirname(name), ...foldersAround(dirname(name))]);
 
@@ -250,17 +257,19 @@ const sign = (work: string, name: string) => writeFile(join(work, name), "");
 const hasSign = (work: string, name: string) => succeeds(lstat(join(work, name)));
 
 const staying = new Set<string>();
-async function keepOld(work: string): Promise<string> {
+/** Keeps such a folder, and returns where it is now. */
+async function keep(work: string): Promise<string> {
   staying.add(work);
   // Windows doesn't rename it for as long as a virus scanner reads something in there.
   await sign(work, signs.stays).catch(() => {});
   const place = join(dirname(work), basename(work).replace(working, kept));
   for (let tries = 0; tries < 5; tries++) {
-    if (await succeeds(rename(work, place))) return `As they were before, they are in ${join(place, "old")}.`;
+    if (await succeeds(rename(work, place))) return place;
     await sleep(200);
   }
-  return `As they were before, they are in ${join(work, "old")}.`;
+  return work;
 }
+const keepOld = async (work: string) => `As they were before, they are in ${join(await keep(work), "old")}.`;
 /** Deletes such a folder, unless it must stay. The plan goes first, so that nobody follows it once more. */
 async function discard(work: string): Promise<void> {
   if (staying.has(work) || (await hasSign(work, signs.stays))) return;
@@ -272,14 +281,16 @@ async function discard(work: string): Promise<void> {
 interface HowToPut {
   isProgram?: boolean;
   rights?: number;
-  /** Is called as soon as the file is not as it was. Until then, all that happens to it is somebody else's doing. */
-  touched: () => void;
+  /** How the file was when we decided to do this. */
+  was: Facts | undefined;
+  /** Is called if this fails after it changed something, with what it left there. If something else is there later, that is the person's. */
+  left: (there: Facts | undefined) => void;
 }
 /** Puts one version of a file in its place. */
 async function write({ top, store }: Plain, work: string, { name, now, next, about }: Step, version: "old" | "new", how: HowToPut): Promise<void> {
   const entry = (version === "old" ? now : next)!;
   // Git for Windows would make a text of a link.
-  await put(isLink(entry) ? { target: String(await contentOf(store, entry.blob)) } : { file: join(work, version, name) }, join(top, name), about, how);
+  await put(isLink(entry) ? { target: String(await contentOf(store, entry.blob)) } : { file: join(work, version, name) }, top, name, about, how);
 }
 
 /** Whether there is exactly this version of a file. Its time and size would not tell that for sure. */
@@ -327,7 +338,11 @@ async function putBack(project: Plain, work: string, { steps, around, fresh }: P
   let waits = process.platform === "win32" ? 25 : 0;
   // First what makes room, because the drive can be full: new files go, and then those come first that get smaller, or grow the least.
   const growth = new Map<Step, number>();
-  for (const step of steps) growth.set(step, step.now ? (step.about?.size ?? 0) - ((await look(join(top, step.name)).catch(() => undefined))?.size ?? 0) : -Infinity);
+  const atFirst = new Map<Step, Facts | undefined>();
+  for (const step of steps) {
+    await look(join(top, step.name)).then((there) => atFirst.set(step, factsOf(there)), () => {});
+    growth.set(step, step.now ? (step.about?.size ?? 0) - (atFirst.get(step)?.size ?? 0) : -Infinity);
+  }
   for (const step of [...steps].sort((one, other) => (growth.get(one)! < growth.get(other)! ? -1 : 1))) {
     const { name, now, about } = step;
     const place = join(top, name);
@@ -336,35 +351,41 @@ async function putBack(project: Plain, work: string, { steps, around, fresh }: P
       // Only folders of ours can have come here.
       return found?.isDirectory() ? undefined : factsOf(found);
     };
-    /** How the last try that got to write left it, which can be half of it. */
-    let left: { there: Facts | undefined } | undefined;
-    let isTouched = false;
+    /** How it was at first, or how our own last try left it, which can be half of it. */
+    let known: { there: Facts | undefined } | undefined;
+    let isOurs = false;
     const restore = async () => {
-      isTouched = false;
       const there = await lookThere();
+      // What is not there any more can have been behind a link of ours that is gone by now.
+      known ??= { there: there && atFirst.has(step) ? atFirst.get(step) : there };
       const setTimes = async () => about && (await lutimes(place, about.atimeMs / 1000, about.mtimeMs / 1000).catch(() => {}));
       if (await holds(project, work, step, "old", there)) {
         if (there && there.mtimeMs !== about?.mtimeMs) await setTimes();
         return there?.isFile && about && there.mode !== about.mode ? chmod(place, about.mode & 0o7777) : undefined;
       }
-      const isLeft = left && isUntouched(left.there, there);
-      if (!isLeft && !(await holds(project, work, step, "new", there)) && (await isTheirs(step, there))) return void saved.push(name);
-      if (!now) return void (await unlink(place).catch(isGone));
+      // What changes in this time is the person's, whatever it is.
+      if (!isUntouched(known.there, there)) return void saved.push(name);
+      if (!isOurs && !(await holds(project, work, step, "new", there)) && (await isTheirs(step, there))) return void saved.push(name);
+      isOurs = true;
+      if (!now) {
+        await lookAgain(top, name, there);
+        return void (await unlink(place).catch(isGone));
+      }
       for (const folder of foldersAround(name).reverse()) {
         const isNew = await mkdir(join(top, folder)).then(() => true, () => false);
         // The person must still be able to use it.
         if (isNew) await chmod(join(top, folder), ((around[folder] ?? 0o777) & 0o7777) | 0o700).catch(() => {});
       }
       await removeEmpty(place);
-      await write(project, work, step, "old", { rights: about && about.mode & 0o777, touched: () => (isTouched = true) });
+      await write(project, work, step, "old", { rights: about && about.mode & 0o777, was: there, left: (there) => (known = { there }) });
       await setTimes();
       if (about?.isFile) written.push(name);
     };
     const restoreInTime = (): Promise<void> => restore().catch(async (error) => {
-      if (!isClosed(error) || waits-- <= 0) throw error;
-      // If we didn't get to it, that can be the person, who saves it right now.
-      if (isTouched) left = { there: await lookThere() };
-      await sleep(200);
+      if (!(error instanceof Changed)) {
+        if (!isClosed(error) || waits-- <= 0) throw error;
+        await sleep(200);
+      }
       return restoreInTime();
     });
     // Where a link led to is in no file.
@@ -402,7 +423,7 @@ export async function mend(project: Plain): Promise<string | undefined> {
       const work = join(store, name);
       const about = `Teletraan I was ended in the middle of a merge into ${top}.`;
       if (await hasSign(work, signs.stays)) {
-        await keepOld(work);
+        await keep(work);
         continue;
       }
       // If it is there and nobody can look at it, the old versions must not go.
@@ -426,14 +447,26 @@ export async function mend(project: Plain): Promise<string | undefined> {
           await gitIn(project, ["read-tree", plan.after], { GIT_INDEX_FILE: index });
           await copyOut(project, index, work, "new", names);
         }).catch(() => {});
-        const { saved, lost } = await putBack(project, work, plan, async (step, there) => !(await isCutOff(project, work, step, there)));
+        const half = new Set<string>();
+        const { saved, lost } = await putBack(project, work, plan, async (step, there) => {
+          if (!(await isCutOff(project, work, step, there))) return true;
+          if (!there?.size) return false;
+          // It looks the same when the person took away the end of it. So what is in it stays, too, if there is room for it.
+          const copy = join(work, "half", step.name);
+          await mkdir(dirname(copy), { recursive: true }).then(() => copyFile(join(top, step.name), copy)).then(() => half.add(step.name), (error) => {
+            if (isClosed(error)) throw error;
+          });
+          return false;
+        });
         const isWhole = saved.length + lost.length === 0;
+        const folder = isWhole && half.size === 0 ? "" : await keep(work);
         said.push([
           about,
           isWhole && "Your files are as they were before it, and the work is still in its copy.",
           lost.length > 0 && `These files could not be put back: ${listed(lost)}.`,
           saved.length > 0 && `These hold something else by now, so they stay as they are: ${listed(saved)}.`,
-          !isWhole && (await keepOld(work)),
+          !isWhole && `As they were before, they are in ${join(folder, "old")}.`,
+          half.size > 0 && `These were only half written: ${listed([...half])}. If you shortened one of them yourself, that version is in ${join(folder, "half")}.`,
         ].filter(Boolean).join(" "));
       }
       await discard(work);
@@ -453,7 +486,7 @@ async function change(project: Plain, after: string, steps: Step[], work: string
   const [going, coming] = [steps.filter(({ next }) => !next), steps.filter(({ next }) => next)];
   const plan: Plan = { folder: await identityOf(top), after, steps, around: {}, fresh: [] };
   const begun: Step[] = [];
-  /** How our own writes left the files that they stopped in. Anything else that is neither old nor new, the person saved. */
+  /** What our own writes left of the files that they stopped in. Anything else that is neither old nor new is the person's. */
   const half = new Map<string, Facts | undefined>();
   const goOn = async () => {
     if (!(await isMine())) throw new Error("Another window took over.");
@@ -461,7 +494,7 @@ async function change(project: Plain, after: string, steps: Step[], work: string
   const begin = async (step: Step) => {
     await goOn();
     // The person can have saved it a moment ago.
-    if (!isUntouched(factsOf(await look(join(top, step.name))), step.about)) throw new Error(`${step.name} changed at this very moment.`);
+    await lookAgain(top, step.name, step.about);
     begun.push(step);
   };
   const allAround = (folder: string): number => foldersAround(`${folder}/x`).reduce((all, folder) => all & (plan.around[folder] ?? 0o777), 0o777);
@@ -520,11 +553,7 @@ async function change(project: Plain, after: string, steps: Step[], work: string
         await makeRoom(name, known.around);
         await begin(step);
         const allowed = rights[name] ?? (fresh.has(dirname(name)) ? known.file : known.file & known.around);
-        let isTouched = false;
-        await write(project, work, step, "new", { isProgram: now && runs(now) !== runs(next!) ? runs(next!) : undefined, rights: allowed, touched: () => (isTouched = true) }).catch(async (error) => {
-          if (isTouched) half.set(name, factsOf(await look(join(top, name)).catch(() => undefined)));
-          throw error;
-        });
+        await write(project, work, step, "new", { isProgram: now && runs(now) !== runs(next!) ? runs(next!) : undefined, rights: allowed, was: step.about, left: (there) => half.set(name, there) });
       });
     }
     // Once this is noted as done, the old versions go.
@@ -540,12 +569,12 @@ async function change(project: Plain, after: string, steps: Step[], work: string
     }
     const { message } = error as Error;
     const { saved, lost } = await putBack(project, work, { ...plan, steps: begun }, ({ name }, there) => !half.has(name) || !isUntouched(half.get(name), there));
-    if (lost.length > 0) throw new Error(`Something went wrong, and these files could not be put back: ${listed(lost)}. ${await keepOld(work)}\n${message}`);
-    const why = isClosed(error as Error) ? " Another program may have a file open, or it is not yours to change." : "";
     const but = saved.length > 0 ? ` You saved these at the same moment, and they stay as you saved them: ${listed(saved)}.` : "";
-    // One of them was half written before that.
-    const keeps = saved.some((name) => half.has(name)) ? ` ${await keepOld(work)}` : "";
-    throw new Error(`Nothing was changed, because not everything could be written.${why}${but}${keeps}\n${message}`);
+    // One that the person saved can have been half written when they opened it.
+    const old = lost.length + saved.length > 0 ? ` ${await keepOld(work)}` : "";
+    if (lost.length > 0) throw new Error(`Something went wrong, and these files could not be put back: ${listed(lost)}.${but}${old}\n${message}`);
+    const why = isClosed(error as Error) ? " Another program may have a file open, or it is not yours to change." : "";
+    throw new Error(`Nothing was changed, because not everything could be written.${why}${but}${old}\n${message}`);
   }
 }
 
@@ -558,28 +587,43 @@ const running = (mode: number) => mode | ((mode & 0o444) >> 2);
  * Puts a version of a file in its place, or a link to a target. What was there keeps its rights and its other
  * properties, because only the content changes. A new one can be read by no more people than `rights` says.
  */
-async function put(from: { file: string } | { target: string }, place: string, about: Facts | undefined, { isProgram, rights = 0o777, touched }: HowToPut): Promise<void> {
+async function put(from: { file: string } | { target: string }, top: string, name: string, about: Facts | undefined, { isProgram, rights = 0o777, was, left }: HowToPut): Promise<void> {
+  const place = join(top, name);
   // Where nothing was before, something that is there now is not ours to write over.
-  const old = about && (await look(place));
+  const old = about && (await lookAgain(top, name, was));
   // Another name for the same file can be outside of this folder.
   const stays = "file" in from && old?.isFile() && old.nlink === 1;
-  if (old && !stays) {
-    await unlink(place);
-    touched();
-  }
-  if ("target" in from) return symlink(from.target, place);
-  if (stays && old && !(old.mode & 0o200)) await chmod(place, old.mode | 0o200);
-  const version = await lstat(from.file);
-  const mode = (rights | 0o600) & 0o666;
-  // Opened once for all of this, so that nobody can get in between.
-  const file = await open(place, stays ? "r+" : "wx", version.mode & 0o100 ? running(mode) : mode);
-  touched();
+  if (old && !stays) await unlink(place);
+  /** The system's number for the file that has something of ours in it. None, if we made it and could not look at it. */
+  let ours: { ino?: number } | undefined;
   try {
-    // Before the rest, so that the last thing that happens to the content is a write. The person can save it right after that.
-    if (stays && old && old.size > version.size) await file.truncate(version.size);
-    await pipeline(createReadStream(from.file), file.createWriteStream());
-  } finally {
-    await file.close().catch(() => {});
+    if ("target" in from) return await symlink(from.target, place);
+    if (stays && old && !(old.mode & 0o200)) await chmod(place, old.mode | 0o200);
+    const version = await lstat(from.file);
+    const mode = (rights | 0o600) & 0o666;
+    // Opened once for all of this, so that nobody can get in between.
+    const file = await open(place, stays ? "r+" : "wx", version.mode & 0o100 ? running(mode) : mode);
+    if (!stays) ours = {};
+    try {
+      const there = stays ? await lookAgain(top, name, was) : await look(place);
+      if (!stays) ours = { ino: there?.ino };
+      // Before the rest, so that the last thing that happens to the content is a write. The person can save it right after that.
+      if (stays && old && old.size > version.size) {
+        await file.truncate(version.size);
+        ours = { ino: there?.ino };
+      }
+      const into = file.createWriteStream();
+      await pipeline(createReadStream(from.file), into).finally(() => into.bytesWritten > 0 && (ours = { ino: there?.ino }));
+      await file.close();
+    } finally {
+      await file.close().catch(() => {});
+    }
+  } catch (error) {
+    // Many programs save a new file, and give it the name of the old one. Then ours is not in this place any more.
+    const there = ours && (await look(place).catch(() => undefined));
+    if (there && (ours!.ino === undefined ? there.size === 0 : there.ino === ours!.ino)) left(factsOf(there));
+    else if (old && !stays) left(undefined);
+    throw error;
   }
   if (!about?.isFile) return;
   const wanted = isProgram === undefined ? about.mode : isProgram ? running(about.mode) : about.mode & ~0o111;
