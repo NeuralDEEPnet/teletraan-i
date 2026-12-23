@@ -324,6 +324,35 @@ describe("console", { concurrency: 4, timeout: 120_000 }, () => {
     for (const line of ["exit the full screen with Esc", "help me with the login page", "approve the plan"]) assert.deepEqual(readLine(line), { message: line });
   });
 
+  test("a race starts with a goal, and shows who does what and who won", async (t) => {
+    const { type, room, runs, screen } = open(t, [{ id: "second", name: "Second" }]);
+    assert.match(await type("/race"), /^There was no race yet\. To start one: \/race <what you want done>/);
+    assert.equal(await type('/race Renew the "front" page, and leave the rest'), "");
+    await until(() => runs.length === 1);
+    assert.match(runs[0]!.options.prompt, /^Renew the "front" page, and leave the rest\n\n\(The person wants a race/);
+    const use = (run: number, name: string, input: object) => runs[run]!.options.tools!.find((tool) => tool.name === name)!.run(input);
+    await use(0, "start_race", { task: "Renew the front page" });
+    await until(() => runs.length === 3);
+    assert.match(await type("/race"), /^Race: Renew the front page\n {2}Heron {3}(Puppet|Second) {3}does the task\n {2}Swift {3}(Puppet|Second) {3}does the task$/);
+    runs[0]!.finish();
+    for (const run of runs.slice(1, 3)) {
+      putFiles(run.options.cwd, { "page.txt": "new\n" });
+      run.finish();
+    }
+    await until(() => runs.length === 5);
+    for (const run of [3, 4]) {
+      await use(run, "report_faults", { tried: "I opened it.", faults: [] });
+      runs[run]!.finish();
+    }
+    await until(() => runs.length === 6);
+    assert.match(await type("/race"), /\n {2}Heron .* (Plover|Merlin) found no fault\n {2}Swift .* (Plover|Merlin) found no fault\nTeletraan compares them now\.$/);
+    await use(5, "name_winner", { name: "Swift", why: "It is smaller." });
+    assert.equal(screen.at(-1), "Race: Swift wins the race. It is smaller.");
+    runs[5]!.finish();
+    await until(() => room.coordinator!.state === "completed");
+    assert.match(await type("/race"), /\nSwift won\. It is smaller\.\nTo have another one instead, say so\.\nHere so far: (Puppet|Second) won 1 of 1 race, (Puppet|Second) won 0 of 1 race\.$/);
+  });
+
   test("plain words go to the coordinator, and only what matters is shown", async (t) => {
     const { type, room, runs, screen, repo } = open(t);
     assert.equal(await type("Renew the page and show me"), "");

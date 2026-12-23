@@ -1,10 +1,11 @@
 import { parseArgs, stripVTControlCharacters } from "node:util";
 import type { Autopilot } from "./autopilot.ts";
 import { aboutBuild, github, namesOf, outcomeOf, type BuildWatch } from "./builds.ts";
-import { isCutOff, type Agent, type Asked, type ControlRoom, type Entry, type Pending, type Tool } from "./core.ts";
+import { isCutOff, type Agent, type Asked, type ControlRoom, type Entry, type Manner, type Pending, type Tool } from "./core.ts";
 import { lastEntries } from "./log.ts";
 import { askWhatIsLeft } from "./plan.ts";
 import { nextSteps, type Lead, type Situation, type Step } from "./next.ts";
+import { scores, standingOf, type Race, type Result } from "./race.ts";
 import { removeRecord, type EarlierRoom } from "./records.ts";
 import { nameOf, push, pushCommand, PushProblem, targetOf, unsentOf, type Target } from "./remote.ts";
 import { problemWith, projectAt } from "./folder.ts";
@@ -16,6 +17,8 @@ export const help = `/next                      what you can do now. To do one o
 /approve <number>          allow one request, once. With --always, the same command every time
 /refuse <number> [why]     say no, and say why
 /forget                    be asked again about commands that you allowed every time
+/race [task]               two agents do the same task, others try to break it, and the better one wins.
+                           Without a task: how the race goes
 /auto [steps|off]          let Teletraan go on by itself, for 5 steps if you leave out the number
 /status                    every agent, and what needs you
 /changes [name] [file]     what Teletraan or another agent changed, or its changes to one file
@@ -110,6 +113,23 @@ export function describeSteps(steps: Step[]): string {
   return ["What next? Type a number, or say what you want done.", ...rows].join("\n");
 }
 
+/** A race, with a line for everyone in it. */
+export function describeRace({ task, lanes, phase, winner, why }: Race, nameOf: (tool: string) => string): string {
+  const [names, tools] = [lanes.map(({ racer }) => racer.name), lanes.map(({ racer }) => nameOf(racer.provider))];
+  const width = (texts: string[]) => Math.max(...texts.map(({ length }) => length));
+  const rows = lanes.map((lane, index) => `  ${names[index]!.padEnd(width(names))}   ${tools[index]!.padEnd(width(tools))}   ${clean(standingOf(lane))}`);
+  const end = {
+    running: "",
+    choosing: "Teletraan compares them now.",
+    over: winner ? `${winner.name} won. ${clean(why!)}\nTo have another one instead, say so.` : `Nobody won. ${clean(why ?? "")}`.trim(),
+  }[phase];
+  return [`Race: ${short(task, 80)}`, ...rows, end].filter(Boolean).join("\n");
+}
+
+/** Which tool won how often. */
+export const describeScores = (results: Result[], nameOf: (tool: string) => string): string =>
+  scores(results).map(({ tool, won, ran }) => `${nameOf(tool)} won ${won} of ${count(ran, "race")}`).join(", ");
+
 const outcomes = { completed: "is finished", stopped: "was stopped", failed: "is stuck" };
 const count = (number: number, thing: string) => `${number} ${thing}${number === 1 ? "" : "s"}`;
 const list = (names: string[]) => new Intl.ListFormat("en").format(names);
@@ -128,6 +148,7 @@ export function describe(entry: Entry): string {
     case "text": return quote(entry.text, `${name} | `);
     case "tool": return `${name} | [${clean(entry.tool)}] ${short(entry.detail)}`;
     case "notice": return `${name}: ${short(entry.text, 400)}`;
+    case "race": return `Race: ${short(entry.text, 600)}`;
     case "asked": return describeRequest(name, entry);
     case "approval": return `${name}'s request was ${decided(entry.answer)}: ${short(entry.request.detail)}`;
     case "finished": return `${name} ${outcomes[entry.outcome]}${entry.message ? `: ${clean(entry.message)}` : "."}${entry.files ? ` It changed ${count(entry.files, "file")}.` : ""}`;
@@ -157,12 +178,10 @@ export interface ConsoleOptions {
   runInTerminal?: (about: string, command: string[]) => Promise<boolean>;
 }
 
-/** How the person said something. */
-export interface How {
-  /** The name of the agent that it is for, if that is not the coordinator. */
+/** How the person said something, and who it is for. */
+export interface How extends Manner {
+  /** The name of the agent, if that is not the coordinator. */
   to?: string;
-  /** Whether they said it out loud. */
-  isSpoken?: boolean;
 }
 
 export interface Console {
@@ -178,6 +197,8 @@ export interface Console {
   look(agent: Agent): void;
   /** What the last run here was about, if it left something to carry on with. */
   lastTime(): Promise<string | undefined>;
+  /** Which tool won how many races here, in words. */
+  scores(): Promise<string>;
   /** What the person chose to run agents on. */
   readonly tool: string | undefined;
 }
@@ -278,12 +299,21 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
   /** Changes with every commit, and with the place that a push goes to. */
   const markOf = async ({ remote, name }: Target) => `${await headOf(repo)} ${remote} ${name}`;
 
-  const say = async (text: string, { to, title, isSpoken }: How & { title?: string } = {}): Promise<string> => {
+  const say = async (text: string, { to, ...manner }: How & { title?: string } = {}): Promise<string> => {
     const agent = to ? find(to) : room.coordinator;
     const isBusy = agent?.state === "working";
-    if (agent) room.tell(agent, text, { title, isSpoken });
-    else room.direct(text, { provider: await pickTool(), repo }, { title, isSpoken });
+    if (agent) room.tell(agent, text, manner);
+    else room.direct(text, { provider: await pickTool(), repo }, manner);
     return isBusy ? `${agent.name} reads this when it finishes what it is doing.` : "";
+  };
+
+  const nameOfTool = async () => {
+    const tools = await room.tools();
+    return (id: string) => tools.find(({ provider }) => provider.id === id)?.provider.name ?? id;
+  };
+  const countRaces = async (): Promise<string> => {
+    const results = await lastEntries(logFile, (entry) => entry.type === "race" && entry.result?.repo === repo, 200);
+    return describeScores(results.flatMap((entry) => (entry.type === "race" ? (entry.result ?? []) : [])), await nameOfTool());
   };
 
   const commands: Record<string, (words: string[]) => string | Promise<string>> = {
@@ -336,6 +366,12 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
       if (problem) return problem;
       const agent = room.launch(positionals.join(" "), { provider: values.tool ?? (await pickTool()), repo: folder ? (await projectAt(folder)).top : repo, model: values.model });
       return agent.state === "waiting" ? `${agent.name} starts when another agent is finished.` : "";
+    },
+
+    async race(words) {
+      if (words.length > 0) return say(words.join(" "), { isRace: true });
+      const won = await countRaces();
+      return [room.race && describeRace(room.race, await nameOfTool()), won && `Here so far: ${won}.`].filter(Boolean).join("\n") || 'There was no race yet. To start one: /race <what you want done>\nIt uses several times as much of your plans as one agent.';
     },
 
     async status() {
@@ -517,6 +553,7 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
 
     next,
     lastTime,
+    scores: countRaces,
     look: (agent) => void seen.add(agent),
 
     get tool() {
@@ -542,7 +579,7 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
 
 /** Splits a command into words. Quotes keep words together, except in a message, which is passed on as typed. */
 function splitWords(line: string): string[] {
-  const message = line.match(/^(tell|refuse)\s+(\S+)\s+(.*)/);
+  const message = line.match(/^(tell|refuse)\s+(\S+)\s+(.*)/) ?? line.match(/^(race)\s+(.*)/);
   if (message) return message.slice(1);
   return [...line.matchAll(/"([^"]*)"|(\S+)/g)].map(([, quoted, word]) => quoted ?? word!);
 }

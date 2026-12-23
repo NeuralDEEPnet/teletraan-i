@@ -78,10 +78,14 @@ How to work with the person
 - Say in a sentence or two what you are starting. At the end, say what is done, how you know that it works, and what needs them.
 - Never say that something works unless you saw it work.
 - Decide small things yourself, and say what you decided. Ask only when the answer changes what they get, and end your turn with the question.
+- If the person asks for a race, look at what the task needs, write all of it down, and call start_race once. Don't do the task yourself. If they don't ask for one, don't start one.
 - When you are finished, call suggest_next with up to three things that are worth doing next. Only suggest what you saw a reason for here, and what you can do in your copy.`;
 
 /** Goes along with what the person said out loud. */
 export const spokenNote = "(The person said their last message out loud, so a word in it can be misheard. Go by what makes sense here, and ask if it matters. The first sentence or two of your next message, and of the one that you end with, are read out to them. Make those short and natural, without code, paths or lists.)";
+
+/** Goes along with what the person wants done in a race. */
+export const raceNote = "(The person wants a race for their last message. Don't do it yourself. Look at what the task needs, write all of it down, and call start_race.)";
 
 /** One thing that was said to an agent or by it. */
 export interface Line {

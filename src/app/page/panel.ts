@@ -113,7 +113,7 @@ const decided = (answer: Answer) =>
   !answer.allow ? "Refused" : answer.as === "every time" ? "Approved, as every time" : answer.as === "our own" ? "Written by Teletraan I, so it didn’t ask" : "Approved";
 
 function saying(entry: Entry, agent: AgentView): ComponentChild {
-  const head = (by = "You") => h("small", null, `${by}, ${"isSpoken" in entry && entry.isSpoken ? "out loud, " : ""}${time(entry.at)}`);
+  const head = (by = "You") => h("small", null, `${by}, ${"isSpoken" in entry && entry.isSpoken ? "out loud, " : ""}${"isRace" in entry && entry.isRace ? "for a race, " : ""}${time(entry.at)}`);
   switch (entry.type) {
     case "launched": return h("div", { class: "you" }, head(entry.by), written(entry.task));
     case "told":
@@ -124,6 +124,7 @@ function saying(entry: Entry, agent: AgentView): ComponentChild {
       return h("div", { class: "you" }, head(entry.by), written(entry.text));
     case "text": return h("div", { class: "said" }, written(entry.text));
     case "notice": return h("p", { class: "notice" }, entry.text);
+    case "race": return h("p", { class: "notice" }, h("b", null, "Race: "), entry.text);
     case "approval": return h("p", { class: "event" }, icon(entry.answer.allow ? "finished" : "stuck"), h("span", null, `${decided(entry.answer)}: `, h("code", null, firstLine(entry.request.detail)), !entry.answer.allow && entry.answer.reason && ` ${entry.answer.reason}`));
     case "finished": return h("p", { class: `event ${entry.outcome}` }, icon({ completed: "finished", stopped: "stopped", failed: "stuck" }[entry.outcome] as "finished"),
       h("span", null, { completed: "Finished", stopped: "Stopped", failed: "Stuck" }[entry.outcome], entry.message ? `: ${entry.message}` : ".", entry.files ? ` ${plural(entry.files, "file")} changed so far.` : ""));

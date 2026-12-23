@@ -3,6 +3,7 @@ import type { How } from "../console.ts";
 import type { Agent, Entry, Pending, Standing } from "../core.ts";
 import type { Step } from "../next.ts";
 import type { Left } from "../plan.ts";
+import type { Lane, Race } from "../race.ts";
 import type { Unsent } from "../remote.ts";
 import type { ApprovalRequest, Readiness } from "../types.ts";
 import type { Heard } from "./listener.ts";
@@ -52,6 +53,8 @@ export interface DeskView {
   everyTime: string[];
   /** Files that more than one agent changed. */
   clashes: { file: string; names: string[] }[];
+  /** The last race, if there was one since the project was opened. */
+  race?: RaceView;
   /** What the person can do next, the most useful first. */
   next: Step[];
   /** Missing while it is off. */
@@ -62,6 +65,21 @@ export interface DeskView {
   buildsMissing?: "signed out" | "not installed";
   /** What GitHub runs for the branch that the person is on, if it runs something. */
   builds?: BuildsView;
+}
+
+/** Agents that do the same task, and those who test what came of it. All of them are named by their ids. */
+export interface RaceView extends Pick<Race, "task" | "phase" | "why"> {
+  lanes: LaneView[];
+  winner?: string;
+  /** How often each tool won here so far, in words. */
+  scores: string;
+}
+
+export interface LaneView extends Pick<Lane, "state" | "faults" | "tried" | "trouble" | "said"> {
+  racer: string;
+  tester?: string;
+  /** How it stands, in words. */
+  about: string;
 }
 
 export interface BuildsView extends Omit<Builds, "list"> {

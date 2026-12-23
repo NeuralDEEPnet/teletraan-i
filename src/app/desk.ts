@@ -4,6 +4,7 @@ import { isBusy, type Agent, type Entry } from "../core.ts";
 import { nameOf, type Project } from "../folder.ts";
 import { lastEntries } from "../log.ts";
 import type { Situation } from "../next.ts";
+import { standingOf } from "../race.ts";
 import { nameOf as websiteOf, targetOf, unsentOf } from "../remote.ts";
 import { logFile, openRoom } from "../room.ts";
 import { adviceFor, changeCounts, changesTo, lastMerge, standing } from "../workspace.ts";
@@ -54,6 +55,7 @@ export function openDesk({ top: repo, store }: Project, tools: () => Situation["
       if (trail.length > most) trail.shift();
       onEntry(shown);
       if (shown.type === "asked") onCall(`${shown.name} needs you`, shown.request.detail);
+      if (shown.type === "race") void lookAtScores();
       if (shown.type === "launched" || shown.type === "told") void refresh();
       if (shown.type === "finished") {
         void lookAtChanges([shown.agent]);
@@ -70,6 +72,7 @@ export function openDesk({ top: repo, store }: Project, tools: () => Situation["
   const changes = new Map<string, Pick<AgentView, "changes" | "files" | "canUndo">>();
   let clashes: DeskView["clashes"] = [];
   let next: DeskView["next"] = [];
+  let scores = "";
 
   const viewOf = (agent: Agent): AgentView => {
     const { id, name, provider, task, coordinates, onTeam, asksFirst, message, workspace } = cleaned(agent);
@@ -81,6 +84,20 @@ export function openDesk({ top: repo, store }: Project, tools: () => Situation["
     const { latest, broken } = builds;
     return latest && cleaned({ ...latest, isBeingFixed: latest.state === "failed" && broken.length === 0, list: latest.list.map((build) => ({ ...build, about: aboutBuild(build) })) });
   };
+
+  const viewOfRace = (): DeskView["race"] => {
+    const { race } = room;
+    const lanes = race?.lanes.map((lane) => {
+      const { racer, tester, state, faults, tried, trouble, said } = lane;
+      return { racer: racer.id, tester: tester?.id, state, faults, tried, trouble, said, about: standingOf(lane) };
+    });
+    return race && cleaned({ task: race.task, phase: race.phase, why: race.why, winner: race.winner?.id, lanes: lanes!, scores });
+  };
+
+  async function lookAtScores(): Promise<void> {
+    scores = await console.scores();
+    onChange();
+  }
 
   const copyOf = (id: string) => {
     const workspace = room.agents.find((agent) => agent.id === id)?.workspace;
@@ -141,6 +158,7 @@ export function openDesk({ top: repo, store }: Project, tools: () => Situation["
       requests: room.pending.map(({ number, risks, isRepeat, asksFirst, agent, request }) => ({ number, risks, isRepeat, asksFirst, agent: agent.id, until: autopilot.patience(number), ...cleaned(request) })),
       everyTime: cleaned([...room.everyTime]),
       clashes,
+      race: viewOfRace(),
       next,
       autopilot: autopilot.isOn ? cleaned({ left: autopilot.left, plan: autopilot.plan }) : undefined,
       tool: console.tool,

@@ -50,6 +50,17 @@ describe("what the person says", () => {
     ]) check(calm, [[text, tell(text)]]);
   });
 
+  test("a race, and what is something else", () => {
+    const race = (task: string): Order => ({ does: "race", task });
+    check(calm, [
+      ["Start a race to fix the login page.", race("fix the login page.")], ["Race: add a dark theme.", race("add a dark theme.")], ["Teletraan, run a race on the search box.", race("the search box.")],
+      ["Okay, let's do another race. Make the page faster.", race("Make the page faster.")], ["Can you please start one more race for this: sort the orders by date?", race("this: sort the orders by date?")],
+      ["Who won?", race("")], ["How is the race going?", race("")], ["Show me the race.", race("")], ["Is the race over?", race("")],
+    ]);
+    for (const text of ["Race conditions in the cart lose orders. Fix that.", "Fix the race condition in cart.ts.", "Is there a race between the two timers?", "The race to the top page is slow.", "Let's have a race.", "Write a page about the race on Sunday."]) check(calm, [[text, tell(text)]]);
+    check(calm, [["Tell Heron to start a race for the header.", tell("start a race for the header.", "Heron")]]);
+  });
+
   test("a yes or a no is an answer only while something is asked", () => {
     check(asked, [
       ["Yes.", { does: "approve" }], ["Yes, go ahead.", { does: "approve" }], ["Okay, approve it.", { does: "approve" }], ["Do it.", { does: "approve" }], ["Yes please", { does: "approve" }],

@@ -136,6 +136,50 @@ button.board:hover { filter: brightness(1.1); }
 .main { position: relative; flex: 1; display: flex; flex-direction: column; min-height: 0; margin: 0 9px 9px; border-radius: 26px; overflow: hidden; }
 .plot { position: relative; flex: 1; min-height: 0; overflow: hidden; }
 .plot canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+/* A race, below the display. */
+.race { flex: none; padding: 10px 18px 12px; border-top: 1.5px solid var(--line); background: #04203c77; font-size: 14px; }
+.race header { display: flex; align-items: center; gap: 10px; margin-bottom: 5px; }
+.race h3 { font-size: 17px; }
+.race header > span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); }
+.race header .small { margin: 0; min-height: 32px; }
+.race li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 14px; padding: 5px 10px 6px; border-radius: 8px; corner-shape: bevel; }
+.race li button { display: flex; align-items: baseline; gap: 9px; min-width: 0; padding: 0; border: 0; background: none; text-align: left; white-space: nowrap; }
+.race li button:hover b { text-decoration: underline; }
+.race li b { font: 700 16px/1.35 var(--title); }
+.race li small { overflow: hidden; text-overflow: ellipsis; color: var(--dim); font-size: 13px; }
+.race .about { grid-column: 1 / -1; font-size: 13px; line-height: 1.35; color: var(--dim); }
+.race li.won { background: linear-gradient(168deg, #fff, #cfeaff); color: var(--navy); }
+.race li.won :is(small, .about) { color: #0a4a80; }
+.race li.out { opacity: .75; }
+.race > p { margin: 7px 10px 0; }
+/* Three lamps on one wire: the task, the test, and the repair. */
+.way { display: inline-flex; vertical-align: middle; }
+.way .lamp + .lamp { margin-left: 15px; }
+.way .lamp + .lamp::before { content: ""; position: absolute; right: 100%; top: 12px; width: 15px; height: 2.5px; background: #6fb4e2; }
+.way .lamp.passed { color: #fff; background: radial-gradient(circle at 34% 26%, #ffffff99, transparent 42%), #2f8fd0; }
+.way .lamp b { font: 700 14px/1 var(--title); }
+.columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 16px; margin-top: 14px; }
+.columns .card { display: grid; align-content: start; gap: 9px; }
+.columns .card.won { box-shadow: 0 0 0 2px #fff; }
+.columns header { display: flex; align-items: baseline; gap: 10px; }
+.columns h3 { margin: 0; font-size: 20px; }
+.columns header small { color: var(--dim); }
+.columns header em { margin-left: auto; padding: 1px 10px 2px; border-radius: 6px; background: #fff; color: var(--navy); font-style: normal; font-weight: 700; }
+.columns .stands { display: flex; align-items: center; gap: 12px; min-height: 48px; }
+.columns .way { flex: none; }
+.columns .words { display: grid; gap: 7px; max-height: 190px; overflow: auto; font-size: 14px; overflow-wrap: anywhere; scrollbar-color: var(--line) transparent; scrollbar-width: thin; }
+.columns details { border-top: 1.5px solid #2c6fa5; padding: 7px 0; }
+.columns summary .icon { width: 11px; height: 11px; color: var(--rose); }
+.columns pre { margin-top: 7px; padding: 8px 11px; border-radius: 7px; background: var(--navy); }
+dialog:has(.columns) { width: min(980px, calc(100vw - 60px)); }
+.choices { display: grid; gap: 9px; margin-top: 12px; }
+.choice { display: flex; align-items: flex-start; gap: 11px; margin: 0; padding: 9px 13px 11px; border: 1.5px solid var(--line); border-radius: 8px; corner-shape: bevel; background: var(--pane); font-size: 14px; cursor: pointer; }
+.choice:has(:checked) { border-color: #fff; box-shadow: inset 0 0 0 1px #fff; }
+.choice b { display: block; font: 700 16px/1.4 var(--title); }
+.choice input { flex: none; width: 18px; height: 18px; min-height: 0; margin: 3px 0 0; padding: 0; appearance: none; border: 2px solid var(--line); border-radius: 50%; background: var(--navy); }
+.choice input:checked { border-color: #fff; background: radial-gradient(circle, #fff 42%, transparent 50%); }
+.hint { margin-top: 12px; color: var(--dim); font-size: 14px; }
+
 .how span { position: absolute; bottom: 18px; width: 136px; font-size: 14px; line-height: 1.35; color: var(--dim); }
 .how span:first-child { left: 22px; }
 .how span:last-child { right: 22px; text-align: right; }
@@ -395,5 +439,11 @@ progress::-webkit-progress-value { background: var(--work); }
 @media (max-height: 800px) {
   .drawer { height: 170px; }
   .scroll:has(+ .ask) { min-height: 46px; }
+  /* The display needs the room more than a race. All of it is one press away. */
+  .race { padding-block: 7px 9px; }
+  .race header { margin-bottom: 2px; }
+  .race li { padding-block: 3px; }
+  .race > p, .race .about { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .race.over .about, .desk:has(.with-drawer) .race > p { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

@@ -1,10 +1,12 @@
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
-import { commandsIn, forAgent, forCoordinator, handOver, report, short, spokenNote, type Line, type Place, type Report } from "./briefing.ts";
+import { commandsIn, forAgent, forCoordinator, handOver, raceNote, report, short, spokenNote, type Line, type Place, type Report } from "./briefing.ts";
 import { shelfTools, teamTools, type Shelf, type Team } from "./coordinator.ts";
 import { findName, namesOf, nothingLeft, type LeftOut } from "./folder.ts";
 import { openGate, type Gate } from "./gate.ts";
+import { askWhatIsLeft } from "./plan.ts";
+import { commandsOf, Race, type Result, type Rules } from "./race.ts";
 import { isInside, programsAround } from "./reach.ts";
 import { risks, type Risk } from "./risk.ts";
 import { checkParts } from "./store.ts";
@@ -68,6 +70,9 @@ export interface Pending extends Asked {
 /** The same command in the same place, in whichever copy. */
 const sameness = ({ workspace }: Agent, { detail, cwd }: ApprovalRequest) => JSON.stringify([relative(workspace!.path, cwd), detail]);
 
+/** The last thing that an agent said. */
+const lastWords = ({ agent, talk }: Job) => talk.findLast(({ from }) => from === agent.name)?.text;
+
 /** Whether it has work to do, now or when there is room. */
 export const isBusy = (agent: Agent): boolean => agent.state === "waiting" || agent.state === "working";
 
@@ -98,11 +103,21 @@ export type RoomEvent =
   | Exclude<AgentEvent, Finished>
   /** "files" is how many files its copy holds changes to. */
   | (Finished & { files?: number })
-  /** "by" is the agent that did this, if it wasn't the person. "isSpoken" says whether the person said it out loud. */
-  | { type: "launched"; task: string; repo: string; by?: string; isSpoken?: boolean }
-  | { type: "told"; text: string; by?: string; isSpoken?: boolean }
+  /** "by" is the agent that did this, if it wasn't the person. */
+  | ({ type: "launched"; task: string; repo: string; by?: string } & Manner)
+  | ({ type: "told"; text: string; by?: string } & Manner)
+  /** How a race goes, and what came of it. */
+  | { type: "race"; text: string; result?: Result }
   | { type: "working"; path: string; branch: string }
   | ({ type: "asked" } & Asked);
+
+/** How the person said something. */
+export interface Manner {
+  /** Whether they said it out loud. */
+  isSpoken?: boolean;
+  /** Whether they want a race for it. */
+  isRace?: boolean;
+}
 
 export type Entry = RoomEvent & { at: string; agent: string; name: string; provider: string };
 
@@ -141,7 +156,7 @@ export interface RoomOptions {
   worktrees: string;
 }
 
-interface Job extends Saved {
+interface Job extends Saved, Manner {
   /** What its copy starts from, if not from what the person has. */
   from?: Start;
   /** What it asked for from a folder that is too big for a copy. The person is asked when it ends its turn. */
@@ -152,8 +167,6 @@ interface Job extends Saved {
   catchUp?: boolean;
   /** What the last message is about, if that says it better than the message itself. */
   title?: string;
-  /** The person said the last message out loud, and it has not read that yet. */
-  isSpoken?: boolean;
   run?: AgentRun;
   /** Settles when the present run is over and recorded. */
   work?: Promise<void>;
@@ -175,6 +188,8 @@ export class ControlRoom {
   /** Commands that the coordinator got from here, word for word. */
   readonly #handedOut = new Set<string>();
   #lastNumber = 0;
+  /** The last race, which can still be running. */
+  race?: Race;
 
   constructor(options: RoomOptions) {
     this.#options = options;
@@ -225,12 +240,12 @@ export class ControlRoom {
    * Gives the coordinator a goal, or another message. The first one starts it. A long one comes with a title, because
    * a goal also names the commit in the end.
    */
-  direct(text: string, options: LaunchOptions, { title, isSpoken }: { title?: string; isSpoken?: boolean } = {}): Agent {
+  direct(text: string, options: LaunchOptions, { title, isSpoken, isRace }: { title?: string } & Manner = {}): Agent {
     if (this.coordinator) {
-      this.tell(this.coordinator, text, { title, isSpoken });
+      this.tell(this.coordinator, text, { title, isSpoken, isRace });
       return this.coordinator;
     }
-    const job = this.#add(title ?? text, { ...options, coordinates: true, isSpoken });
+    const job = this.#add(title ?? text, { ...options, coordinates: true, isSpoken, isRace });
     if (title) this.#tell(job, text);
     return job.agent;
   }
@@ -245,13 +260,13 @@ export class ControlRoom {
    * finishes what it is doing. A task given here becomes what it works on. A title does so only when this begins
    * something new.
    */
-  tell(agent: Agent, text: string, { by, task, title = task, isSpoken }: { by?: string; task?: string; title?: string; isSpoken?: boolean } = {}): void {
+  tell(agent: Agent, text: string, { by, task, title = task, ...manner }: { by?: string; task?: string; title?: string } & Manner = {}): void {
     const job = this.#job(agent);
     job.steps = 0;
     job.catchUp = true;
     job.title = title;
     if (task) agent.task = task;
-    this.#tell(job, text, by, isSpoken);
+    this.#tell(job, text, by, manner);
     this.#queue(job);
   }
 
@@ -347,14 +362,14 @@ export class ControlRoom {
     return this.#jobs.find((job) => job.agent === agent)!;
   }
 
-  #add(task: string, { provider, repo, model, coordinates = false, by, from, isSpoken }: LaunchOptions & { coordinates?: boolean; by?: string; from?: Start; isSpoken?: boolean }): Job {
+  #add(task: string, { provider, repo, model, coordinates = false, by, from, isSpoken, isRace }: LaunchOptions & { coordinates?: boolean; by?: string; from?: Start } & Manner): Job {
     this.#provider(provider);
     const name = coordinates ? "Teletraan" : this.#freeName();
     const id = `${name.toLowerCase()}-${randomBytes(4).toString("hex")}`;
     const agent: Agent = { name, id, provider, task, repo, model, coordinates, onTeam: by !== undefined, state: "waiting" };
-    const job: Job = { agent, from, inbox: [], talk: [], steps: 0, isSpoken };
+    const job: Job = { agent, from, inbox: [], talk: [], steps: 0, isSpoken, isRace };
     this.#jobs.push(job);
-    this.#record(job, { type: "launched", task, repo, by, isSpoken });
+    this.#record(job, { type: "launched", task, repo, by, isSpoken, isRace });
     this.#fill();
     return job;
   }
@@ -366,10 +381,11 @@ export class ControlRoom {
     }
   }
 
-  #tell(job: Job, text: string, by?: string, isSpoken?: boolean): void {
+  #tell(job: Job, text: string, by?: string, manner: Manner = {}): void {
     job.inbox.push(text);
-    if (!by) job.isSpoken = isSpoken;
-    this.#record(job, { type: "told", text, by, isSpoken });
+    // Until it has read them.
+    if (!by) Object.assign(job, { isSpoken: manner.isSpoken, isRace: manner.isRace || job.isRace });
+    this.#record(job, { type: "told", text, by, ...manner });
   }
 
   /** Lines an agent up to read its messages. */
@@ -450,12 +466,11 @@ export class ControlRoom {
         const isKnown = agent.sessionId || job.talk.length <= job.inbox.length + 1;
         const { left = nothingLeft } = agent.workspace!;
         const messages = [...(agent.sessionId ? [] : [agent.task]), ...job.inbox.splice(0)];
-        const aboutTalk = job.isSpoken ? [spokenNote] : [];
+        const notes = [...(job.isRace ? [raceNote] : []), ...(job.isSpoken ? [spokenNote] : [])];
         // It reads everything that arrived until now.
-        job.again = false;
-        job.isSpoken = false;
+        Object.assign(job, { again: false, isSpoken: false, isRace: false });
         job.run = provider.start({
-          prompt: [...(isKnown ? messages : [handOver(job.talk)]), ...news, ...aboutTalk].join("\n\n"),
+          prompt: [...(isKnown ? messages : [handOver(job.talk)]), ...news, ...notes].join("\n\n"),
           resume: agent.sessionId,
           ...role,
           cwd: path,
@@ -480,7 +495,10 @@ export class ControlRoom {
     if (agent.workspace && !agent.onTeam) await this.#tellIgnored(job).catch(() => {});
     this.#record(job, { ...end, files });
     if (job.again) agent.state = "waiting";
+    else if (this.race?.holds(agent)) this.race.ended(agent, { ...end, changes, said: lastWords(job), isCalledOff: job.stopping?.quiet });
     else if (agent.onTeam && !job.stopping?.quiet) this.#report(job, end, changes);
+    // It ended its turn without a word about who won.
+    else if (agent.coordinates && this.race?.phase === "choosing" && end.outcome === "completed" && this.busyTeam.length === 0) this.race.close();
     this.#fill();
   }
 
@@ -553,7 +571,8 @@ export class ControlRoom {
     const canAsk = parts !== undefined && !parts.includes(".") && !agent.onTeam;
     const place: Place = { top: agent.repo, parts, left, outgrown, canAsk };
     const tools = canAsk ? shelfTools(this.#shelf(job)) : [];
-    if (!agent.coordinates) return { instructions: forAgent(asksFirst, canDownload, place), ...(canAsk && { tools }) };
+    const ofRace = this.race?.toolsOf(agent) ?? [];
+    if (!agent.coordinates) return { instructions: forAgent(asksFirst, canDownload, place), ...((canAsk || ofRace.length > 0) && { tools: [...ofRace, ...tools] }) };
     const ready = (await this.tools()).filter(({ readiness }) => readiness.state === "ready").map(({ provider }) => provider.id);
     return { instructions: forCoordinator(asksFirst, canDownload, place, ready), tools: [...teamTools(this.#team(job), this.#options.providers.map(({ id }) => id)), ...tools] };
   }
@@ -607,21 +626,43 @@ export class ControlRoom {
       return job;
     };
     // Without this, a coordinator that goes in circles could spend the person's whole plan.
-    const count = () => {
+    const count = (tasks = 1) => {
       const most = this.#options.maxSteps ?? 20;
-      if (++lead.steps > most) throw new Error(`You gave your agents ${most} tasks since the person last wrote. Tell the person what is done and what is left, and let them decide.`);
+      if ((lead.steps += tasks) > most) throw new Error(`You gave your agents ${most} tasks since the person last wrote. Tell the person what is done and what is left, and let them decide.`);
+    };
+    const checkTool = async (tool: string) => {
+      const { state } = await this.#provider(tool).check();
+      if (state !== "ready") throw new Error(`${tool} can't be used now: ${state}.`);
     };
     return {
       start: async (task, tool = lead.agent.provider) => {
-        const { state } = await this.#provider(tool).check();
-        if (state !== "ready") throw new Error(`${tool} can't be used now: ${state}.`);
+        await checkTool(tool);
         count();
         const { repo, workspace, name } = lead.agent;
         const { agent } = this.#add(task, { provider: tool, repo, by: name, from: startAt(await takeSnapshot(workspace!), workspace!) });
         return `${agent.name} ${agent.state === "working" ? "is working on it" : "starts when another agent is finished"}.`;
       },
+      race: async (task, check, given) => {
+        const isRunning = () => {
+          if (this.race?.phase === "running") throw new Error("A race is running already. You get everything when it is over.");
+        };
+        isRunning();
+        await Promise.all((given ?? []).map(checkTool));
+        const tools = given ?? (await this.#racingTools(lead.agent.provider));
+        // Each result is tested by one more agent.
+        count(tools.length * 2);
+        const start = startAt(await takeSnapshot(lead.agent.workspace!), lead.agent.workspace!);
+        isRunning();
+        const { lanes } = (this.race = this.#startRace(lead, { task, check, tools }, start));
+        return `${lanes.map(({ racer }) => racer.name).join(" and ")} do it now, each apart from the other. You get everything once their work is tested and mended. End your turn now, and tell the person in a sentence what they race for.`;
+      },
+      choose: async (name, why) => {
+        if (!this.race) throw new Error("There was no race.");
+        return this.race.choose(name, why);
+      },
       message: async (name, text) => {
         const job = find(name);
+        if (this.race?.holds(job.agent)) throw new Error(`${job.agent.name} is in the race. You get everything when that is over.`);
         count();
         this.#tell(job, text, lead.agent.name);
         this.#queue(job);
@@ -637,6 +678,33 @@ export class ControlRoom {
         return "The person sees them when you end your turn.";
       },
     };
+  }
+
+  /** Two different tools if there are two with something left, because each finds other faults. Otherwise the same one twice. */
+  async #racingTools(own: string): Promise<string[]> {
+    const ready = (await this.tools()).filter(({ readiness }) => readiness.state === "ready").map(({ provider }) => provider);
+    const left = await Promise.all(ready.map((provider) => askWhatIsLeft(provider)));
+    const usable = ready.filter((_, index) => left[index]?.percent !== 0).map(({ id }) => id);
+    return [own, usable.find((id) => id !== own) ?? own];
+  }
+
+  #startRace(lead: Job, rules: Rules, start: Start): Race {
+    const { name, repo } = lead.agent;
+    const race: Race = new Race(rules, {
+      start: (task, provider, lane) => this.#add(task, { provider, repo, by: name, from: lane ? startAt(lane.changes!.now, lane.racer.workspace!) : start }).agent,
+      tell: (agent, text) => {
+        const job = this.#job(agent);
+        this.#tell(job, text, name);
+        this.#queue(job);
+      },
+      show: (text, result) => this.#record(lead, { type: "race", text, result }),
+      report: (text) => {
+        commandsOf(race.lanes).forEach((command) => this.#handedOut.add(command));
+        this.#tell(lead, text, "The race");
+        if (!lead.stopping) this.#queue(lead);
+      },
+    });
+    return race;
   }
 
   async #changes({ agent: { workspace }, reported }: Job): Promise<Report["changes"]> {
@@ -655,7 +723,7 @@ export class ControlRoom {
     const busy = this.busyTeam.map((agent) => agent.name);
     job.reported = changes?.now;
     if (changes) commandsIn(changes).forEach((command) => this.#handedOut.add(command));
-    this.#tell(lead, report({ name: job.agent.name, outcome, message, said: job.talk.findLast(({ from }) => from === job.agent.name)?.text, changes, busy }), job.agent.name);
+    this.#tell(lead, report({ name: job.agent.name, outcome, message, said: lastWords(job), changes, busy }), job.agent.name);
     if (!lead.stopping) this.#queue(lead);
   }
 
