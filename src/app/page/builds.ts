@@ -1,7 +1,7 @@
 import { h, type ComponentChild } from "preact";
 import type { BuildsView, UnsentView } from "../view.ts";
 import { icon, type IconName } from "./parts.ts";
-import { call, change, listed, plural, run, settling, ui, view } from "./state.ts";
+import { call, change, changeAndThen, listed, plural, run, settling, ui, view } from "./state.ts";
 
 // What GitHub runs for the person's branch: a board of lamps under the agents, a panel with the details, and the way to push.
 
@@ -158,17 +158,19 @@ setInterval(() => !document.hidden && view.desk?.builds?.list.some((build) => bu
 // ---------- Pushing ----------
 
 /** What the open question is about, and since when it is on the screen. */
-let asked: { unsent: UnsentView; at: number } | undefined;
+let asked: { unsent: UnsentView; at?: number } | undefined;
 /** Whether it has been there for a moment. A second press on the button before this one must not push. */
-const isAsked = () => Date.now() - asked!.at >= settling;
+const isAsked = () => Date.now() - (asked!.at ?? Infinity) >= settling;
 
 /** Shows what a push would send, and asks whether to do it. */
 export async function askToPush(): Promise<void> {
   const unsent = await call("unsent");
   if (!unsent) return change({ note: ui.note || "Everything is pushed already." });
-  asked = { unsent, at: Date.now() };
-  setTimeout(change, settling + 20);
-  change({ dialog: "push" });
+  const question: typeof asked = (asked = { unsent });
+  changeAndThen({ dialog: "push" }, () => {
+    question.at = Date.now();
+    setTimeout(change, settling + 20);
+  });
 }
 
 async function push(): Promise<void> {

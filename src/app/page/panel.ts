@@ -5,7 +5,7 @@ import type { AgentView, ChangeView, RequestView } from "../view.ts";
 import { buildsPanel } from "./builds.ts";
 import { nextList } from "./next.ts";
 import { firstLine, icon, pill, written } from "./parts.ts";
-import { agents, call, change, coordinator, firstTitle, isAnyReady, listed, plural, requestsOf, run, selected, settling, toolName, trailOf, ui, view } from "./state.ts";
+import { agents, call, change, changeAndThen, coordinator, firstTitle, isAnyReady, listed, plural, requestsOf, run, selected, settling, toolName, trailOf, ui, view } from "./state.ts";
 import { toolList } from "./tools.ts";
 
 // The panel on the right: one agent, or the coordinator. What it said and did, its changes, and what it asks.
@@ -41,11 +41,11 @@ export function approve(request: RequestView): void {
   // What can't be undone takes two separate presses.
   if (request.risks.length > 0) {
     if (!isArmed(request)) {
-      const armed = { number: request.number, at: Date.now() };
+      const armed: typeof ui.armed = { number: request.number };
       setTimeout(() => ui.armed === armed && change({ armed: undefined }), 7000);
-      return change({ armed });
+      return changeAndThen({ armed }, () => (armed.at = Date.now()));
     }
-    if (Date.now() - ui.armed!.at < 500) return;
+    if (Date.now() - (ui.armed!.at ?? Infinity) < 500) return;
   }
   change({ armed: undefined });
   void run("approve", String(request.number), ...(request.risks.length > 0 ? ["--yes"] : []));

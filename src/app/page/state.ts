@@ -29,8 +29,8 @@ export const ui = {
   isMerging: false,
   /** The last answer from the app that the person should read. */
   note: "",
-  /** The request that got a first press, where it takes two. */
-  armed: undefined as { number: number; at: number } | undefined,
+  /** The request that got a first press, where it takes two, and since when the person can see that. */
+  armed: undefined as { number: number; at?: number } | undefined,
   /** Requests that the person had on screen up to the end, and since when. */
   seen: new Map<number, number>(),
   /** The command line's lines. */
@@ -59,6 +59,13 @@ export function change(part: Partial<typeof ui> = {}): void {
     isDrawing = false;
     draw();
   });
+}
+
+/** Changes that, and does something as soon as it is on the screen. A slow computer can take a second for that. */
+export function changeAndThen(part: Partial<typeof ui>, act: () => void): void {
+  change(part);
+  // The page is drawn right before this.
+  requestAnimationFrame(act);
 }
 
 /** Asks the app for something. If there is a problem, the person reads what it is. */

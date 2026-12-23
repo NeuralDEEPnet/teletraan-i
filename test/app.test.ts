@@ -68,6 +68,14 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
       watcher.observe(document.body, { childList: true, subtree: true, characterData: true });
     }, [key, selector, words]);
 
+  /** Has the page show each change only after this time, as on a computer that has too much to do. */
+  const drawLate = (page: Page, wait: number) =>
+    page.evaluate((wait) => {
+      const own = window as Window & { inTime?: typeof requestAnimationFrame };
+      const inTime = (own.inTime ??= window.requestAnimationFrame.bind(window));
+      window.requestAnimationFrame = wait > 0 ? (act) => window.setTimeout(() => inTime(act), wait) : inTime;
+    }, wait);
+
   test("a job from the goal to the merge", async (t) => {
     const { start, repo } = await open(t, { run: "echo new> page.txt; echo {}> package.json", leave: "I <b>need</b> this" });
     const { app, page } = await start(repo);
@@ -190,7 +198,8 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
     await page.getByRole("tab", { name: "Changes" }).click();
     await page.getByRole("button", { name: "Merge into my branch" }).click();
 
-    // A second press that comes too fast must not push.
+    // A second press that comes too fast must not push, also if it took a while until there was something to read.
+    await drawLate(page, 1000);
     await page.evaluate(() => {
       const watcher = new MutationObserver(() => {
         const button = document.querySelector<HTMLElement>("dialog .go");
@@ -204,6 +213,7 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
     await page.locator("dialog li", { hasText: "Fix what failed on GitHub: test (windows-latest)" }).waitFor();
     await page.waitForTimeout(1000);
     assert.equal(there(), before);
+    await drawLate(page, 0);
     await page.locator("dialog").getByRole("button", { name: "Push" }).click();
     await board.getByText("GitHub is about to start them.").waitFor();
     const head = git(repo, "rev-parse", "HEAD");
@@ -227,9 +237,15 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
     await pressTooEarly(page, "a", ".ask", "git push");
     await launch("Show the page");
     assert.equal(await pressed.count(), 0, "nobody can have read it that fast");
-    await page.getByRole("button", { name: "Approve once" }).click();
+    await drawLate(page, 1000);
+    // The second press comes before the person can see that it takes one.
+    await page.locator(".ask .go", { hasText: "Approve once" }).evaluate((button: HTMLElement) => {
+      button.click();
+      setTimeout(() => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true })), 600);
+    });
     await pressed.waitFor();
     assert.equal(await page.locator(".event", { hasText: "Approved" }).count(), 0);
+    await drawLate(page, 0);
     await page.waitForTimeout(600);
     await page.keyboard.press("a");
     await page.locator(".ask").waitFor({ state: "detached" });
