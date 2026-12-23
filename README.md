@@ -57,6 +57,8 @@ Files that often hold keys, such as `.env` or `id_rsa`, never go into a copy of 
 
 The program goes into `~/.teletraan/program`, and a small file called `teletraan` goes on your `PATH`. On a computer with a screen, the app goes among your other apps. It runs on [Electron](https://www.electronjs.org), which is a download of about 120 MB. To update, type `teletraan update`, and then close and open the app.
 
+To [talk](#talk) with it, there is 0.8 GB more to get. The app asks before it does that, and puts it into `~/.teletraan/speech`.
+
 On Linux, agents need two more packages for their sandbox, `bubblewrap` and `socat`. Ubuntu 24.04 and later also need two rules that let bubblewrap and the app make a sandbox. The installer asks for your password to add these. You can read what it does in [linux-sandbox.sh](linux-sandbox.sh), and run that file by itself later.
 
 On Windows 11, Claude Code has no sandbox of its own. So the installer also gets a [small program by Microsoft](https://github.com/microsoft/mxc) that runs a command in a container of Windows, a download of about 43 MB. Microsoft says that it [reports to them](https://github.com/microsoft/mxc/blob/main/docs/telemetry.md) when a container starts, ends or fails, but not what ran in it, and that this can't be turned off. You can read what the installer does in [windows-sandbox.ps1](windows-sandbox.ps1).
@@ -73,10 +75,32 @@ Each project gets a window of its own.
 - **The panel on the right** shows what the open agent does, what it changed and what it may do. You can write to it there. At first, that is Teletraan I itself.
 - **The lamps under the agents** show the builds of your branch on GitHub, with a column each for Windows, macOS and Linux. A ring around a lamp fills up while a build runs. Click them to read why one failed.
 - **The desk** below says what to do first, with a button for it. Everything has a key on your keyboard too: `1` to `9` do one of the next steps, `A` approves, `R` refuses, `P` turns on autopilot and `Shift S` stops everyone. Press `?` to see them all.
-- **Voice** says out loud when an agent needs you, is stuck or is finished, so that you can look away. It is off until you press it, and uses your computer's own voice.
+- **Talk** to it: hold `Space`, say what you want, and let go. [More about that below](#talk).
+- **Voice** says out loud when an agent needs you, is stuck or is finished, so that you can look away. It is off until you press it. It uses your computer's own voice, or the ones that come with Talk.
 - **Merge into my branch**, or **Put into my folder** if you don't use Git there, brings you the result. Nothing of yours changes before that, and **Take it back** undoes it.
 
 If you close the window while agents work, it asks first. After a crash no agent keeps running, and the app offers to carry on where you were.
+
+## Talk
+
+Hold `Space` or the **Talk** key, say what you want done, and let go. Or tap it, and stop talking when you are done. Teletraan I does it and answers out loud. Each agent has a voice of its own, so you hear who it is.
+
+| You say | What it does |
+| --- | --- |
+| "What's next?" and then "Number two." | Reads your next steps, and does the one you pick |
+| "What's going on?" or "How is Heron?" | Tells you how things stand |
+| "What does it want?" and then "Approve." | Reads what an agent asks for, and allows it |
+| "No, use the other file." | Refuses, and tells the agent why |
+| "What changed?", "Merge it." and "Undo the merge." | Shows you the changes, and brings them into your files or out again |
+| "How is the build?", "Fix the build." and "Push it." | The same as on the screen for your builds |
+| "Stop Heron." or "Stop everyone." | Stops them, and keeps the files |
+| "Tell Heron to use the new colours." | Goes to that agent |
+| Anything else, such as "The invoice total is wrong when a discount is over 100. Fix it, and add a test." | Goes to Teletraan, or to the agent that is open, word for word |
+
+- **What you say never leaves your computer.** A program there turns it into text. Nothing is recorded or kept, and the microphone is only open while you talk.
+- **It understands English and 24 more languages of Europe**, from Bulgarian to Ukrainian. The short orders above work in English, and it speaks English.
+- **A yes is as careful as with a key.** You must have the whole request on the screen, and it only counts for the one that you saw when you began to talk. What can't be undone takes two separate yeses.
+- **The first time, it gets a program and its voices**, 0.8 GB from npm and Hugging Face, once you say so. While you talk, it needs about 1 GB of memory. Ten minutes later it lets go of that.
 
 ## A job from start to finish
 
@@ -217,3 +241,10 @@ The tests drive the real app, Claude Code and Codex against a scripted stand-in 
 ## License
 
 [Apache 2.0](LICENSE). Claude Code, the Claude Agent SDK and Codex have their own licenses and terms. This project is not affiliated with or endorsed by their makers.
+
+What it takes to talk isn't part of this project. The app gets it from its makers when you ask for that:
+
+- [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) runs the models below. Apache 2.0.
+- [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA understands you. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The makers of sherpa-onnx [made it smaller](https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8).
+- [Silero VAD](https://github.com/snakers4/silero-vad) notices when you talk. MIT.
+- [Supertonic 2](https://huggingface.co/Supertone/supertonic-2) by Supertone speaks. Its code is under MIT, and its model under OpenRAIL-M, which says what nobody may use it for. The makers of sherpa-onnx [made it smaller](https://huggingface.co/csukuangfj2/sherpa-onnx-supertonic-tts-int8-2026-03-06), too.

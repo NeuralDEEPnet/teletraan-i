@@ -165,6 +165,13 @@ button.board:hover { filter: brightness(1.1); }
 .core.hot { background: #fff; color: var(--navy); box-shadow: 0 0 34px 6px #dff3ff99; }
 .core.bad { background: var(--red); border-color: #ffd0c8; }
 
+/* What is said, as under a film. */
+.captions { position: absolute; z-index: 3; left: 50%; bottom: 16px; transform: translateX(-50%); display: grid; gap: 4px; width: max-content; max-width: min(88%, 640px); max-height: 45%; overflow: hidden; padding: 10px 20px 12px; border-radius: 12px; corner-shape: bevel; background: #04203cee; box-shadow: 0 0 0 1.5px var(--line); font-size: 19px; line-height: 1.35; text-align: center; text-wrap: balance; pointer-events: none; }
+.captions p { overflow-wrap: anywhere; }
+.captions .heard { color: var(--dim); font-size: 17px; }
+.captions .heard:only-child { color: #fff; font-size: 19px; }
+dialog .captions { position: sticky; bottom: -10px; transform: none; width: auto; max-width: none; margin-top: 18px; }
+
 /* ---------- The panel ---------- */
 .panel { display: flex; flex-direction: column; min-height: 0; margin: 9px; }
 .panel > header { padding: 15px 18px 0; border-bottom: 1.5px solid var(--line); }
@@ -306,6 +313,8 @@ kbd { font: 13px var(--face); }
 .key.yes { background: linear-gradient(#fff, #d5edff); color: var(--navy); box-shadow: 0 0 0 3px var(--bezel), 0 0 0 4px #ffc985, 0 0 22px 5px #eaf6ffbb, inset 0 -6px 0 #8fbfe2; }
 .key.all { color: #fff; background: linear-gradient(#d92a35, #a31520); box-shadow: 0 0 0 3px var(--bezel), 0 0 0 4px #ffc985, inset 0 2px 0 #ff9a92, inset 0 -6px 0 #6d0a13; }
 .key:last-child { min-width: 112px; margin-left: 9px; font-size: 17px; }
+.key.talk { min-width: 124px; margin-right: 9px; font-size: 19px; touch-action: none; }
+.key.talk.down { box-shadow: 0 0 0 3px var(--bezel), 0 0 0 4px #ffc985, 0 0 24px 6px #eaf6ffcc, inset 0 -2px 0 #b8611a; }
 .key[aria-disabled=true] { cursor: default; background: #b86420; color: var(--cut); box-shadow: 0 0 0 3px var(--bezel), 0 0 0 4px #d98436, inset 0 -3px 0 #8e460f; }
 
 .drawer { grid-row: 3; display: flex; flex-direction: column; height: min(270px, 34vh); margin: 4px 29px 20px; padding: 12px 18px 14px; }
@@ -332,6 +341,14 @@ dialog dl { margin-top: 10px; }
 dialog dl div { display: grid; grid-template-columns: 92px 1fr; gap: 12px; padding: 5px 0; border-bottom: 1.5px solid #2c6fa5; }
 dialog dt { font-weight: 700; }
 dialog .advice { margin-top: 14px; }
+dialog > p { margin-top: 10px; }
+dialog:has(.orders) { width: min(780px, calc(100vw - 60px)); }
+dialog .orders div { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 18px; padding: 4px 0; }
+dialog h2:focus { outline: none; box-shadow: none; }
+.progress { display: flex; align-items: center; gap: 14px; margin-top: 16px; font-size: 14px; }
+progress { flex: 1; height: 12px; appearance: none; border: 0; border-radius: 6px; background: var(--navy); overflow: hidden; }
+progress::-webkit-progress-bar { background: var(--navy); }
+progress::-webkit-progress-value { background: var(--work); }
 .commits { margin-top: 10px; border-top: 1.5px solid #2c6fa5; }
 .commits li { padding: 6px 0; border-bottom: 1.5px solid #2c6fa5; overflow-wrap: anywhere; }
 
@@ -367,8 +384,11 @@ dialog .advice { margin-top: 14px; }
 
 @media (max-width: 1360px) {
   .how, .lead:has(.go) > div > span { display: none; }
-  .key { min-width: 70px; }
-  .key:last-child { min-width: 96px; }
+  .desk { gap: 18px; padding: 13px 18px 15px; }
+  .keys { gap: 8px; }
+  .key { min-width: 50px; padding: 5px 7px 8px; font-size: 13px; }
+  .key.talk { min-width: 96px; margin-right: 3px; font-size: 16px; }
+  .key:last-child { min-width: 78px; margin-left: 3px; font-size: 14px; }
 }
 /* The agents need the room more. */
 @media (max-height: 1040px) { .with-drawer .builds { display: none; } }

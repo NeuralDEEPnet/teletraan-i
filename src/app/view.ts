@@ -1,9 +1,11 @@
 import type { Build, Builds } from "../builds.ts";
+import type { How } from "../console.ts";
 import type { Agent, Entry, Pending, Standing } from "../core.ts";
 import type { Step } from "../next.ts";
 import type { Left } from "../plan.ts";
 import type { Unsent } from "../remote.ts";
 import type { ApprovalRequest, Readiness } from "../types.ts";
+import type { Heard } from "./listener.ts";
 
 // What crosses over between the app and the page in its window. All of it is plain data, and what an agent wrote is cleaned first.
 
@@ -114,6 +116,17 @@ export interface View extends ToolsView {
   recent: string[];
   /** Whether it says out loud when an agent needs the person. */
   speaks: boolean;
+  speech: SpeechView;
+}
+
+/** What it takes to talk with Teletraan I: a program and what it learned, on this computer. */
+export interface SpeechView {
+  state: "missing" | "getting" | "ready";
+  /** How many bytes it is, and how many of them are here. */
+  bytes: number;
+  here: number;
+  /** Why it is not here, or why it doesn't run. */
+  problem?: string;
 }
 
 /** What the page hears. */
@@ -127,8 +140,8 @@ export interface News {
 // What the page can ask for. Text that comes back is for the person to read. It is empty when there is nothing to say.
 
 export interface DeskCalls {
-  /** Passes a message on to the coordinator. */
-  say(message: string): Promise<string>;
+  /** Passes a message on to the coordinator, or to another agent. */
+  say(message: string, how?: How): Promise<string>;
   /** Does what a command says, exactly as in the command line. */
   run(words: string[]): Promise<string>;
   /** Reads a line as if it was typed into the command line. */
@@ -159,6 +172,25 @@ export interface WindowCalls {
   setVoice(speaks: boolean): void;
   /** Shows a page in the person's own browser: where to get a tool, where to sign in to it, or the builds on GitHub. */
   openPage(about: "get" | "sign in" | "builds" | "wsl", tool?: string): void;
+  /** Shows where the system keeps who may use the microphone. */
+  openMicrophoneSettings(): void;
 }
 
-export type Calls = DeskCalls & ToolCalls & WindowCalls;
+export interface SpeechCalls {
+  /** Gets what it takes to talk, once for all windows. */
+  getSpeech(): void;
+  /** Stops getting it. What is here stays, so that it can go on from there. */
+  stopSpeech(): void;
+  /** Starts to listen, and forgets what was said before. Returns true once it does. */
+  listen(): Promise<boolean>;
+  /** Takes what the microphone heard since the last time: one channel with 16,000 numbers a second. */
+  hear(sound: Int16Array): Promise<Heard>;
+  /** The person is done. Returns every word. */
+  understand(): Promise<string>;
+  /** The person thought better of it. */
+  forget(): Promise<void>;
+  /** Makes speech out of a text, with one of ten voices. */
+  speak(text: string, speaker: number): Promise<{ sound: Int16Array; rate: number }>;
+}
+
+export type Calls = DeskCalls & ToolCalls & WindowCalls & SpeechCalls;

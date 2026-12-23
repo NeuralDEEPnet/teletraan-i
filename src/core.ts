@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
-import { commandsIn, forAgent, forCoordinator, handOver, report, short, type Line, type Place, type Report } from "./briefing.ts";
+import { commandsIn, forAgent, forCoordinator, handOver, report, short, spokenNote, type Line, type Place, type Report } from "./briefing.ts";
 import { shelfTools, teamTools, type Shelf, type Team } from "./coordinator.ts";
 import { findName, namesOf, nothingLeft, type LeftOut } from "./folder.ts";
 import { openGate, type Gate } from "./gate.ts";
@@ -98,9 +98,9 @@ export type RoomEvent =
   | Exclude<AgentEvent, Finished>
   /** "files" is how many files its copy holds changes to. */
   | (Finished & { files?: number })
-  /** "by" is the agent that did this, if it wasn't the person. */
-  | { type: "launched"; task: string; repo: string; by?: string }
-  | { type: "told"; text: string; by?: string }
+  /** "by" is the agent that did this, if it wasn't the person. "isSpoken" says whether the person said it out loud. */
+  | { type: "launched"; task: string; repo: string; by?: string; isSpoken?: boolean }
+  | { type: "told"; text: string; by?: string; isSpoken?: boolean }
   | { type: "working"; path: string; branch: string }
   | ({ type: "asked" } & Asked);
 
@@ -152,6 +152,8 @@ interface Job extends Saved {
   catchUp?: boolean;
   /** What the last message is about, if that says it better than the message itself. */
   title?: string;
+  /** The person said the last message out loud, and it has not read that yet. */
+  isSpoken?: boolean;
   run?: AgentRun;
   /** Settles when the present run is over and recorded. */
   work?: Promise<void>;
@@ -223,12 +225,12 @@ export class ControlRoom {
    * Gives the coordinator a goal, or another message. The first one starts it. A long one comes with a title, because
    * a goal also names the commit in the end.
    */
-  direct(text: string, options: LaunchOptions, title?: string): Agent {
+  direct(text: string, options: LaunchOptions, { title, isSpoken }: { title?: string; isSpoken?: boolean } = {}): Agent {
     if (this.coordinator) {
-      this.tell(this.coordinator, text, { title });
+      this.tell(this.coordinator, text, { title, isSpoken });
       return this.coordinator;
     }
-    const job = this.#add(title ?? text, { ...options, coordinates: true });
+    const job = this.#add(title ?? text, { ...options, coordinates: true, isSpoken });
     if (title) this.#tell(job, text);
     return job.agent;
   }
@@ -243,13 +245,13 @@ export class ControlRoom {
    * finishes what it is doing. A task given here becomes what it works on. A title does so only when this begins
    * something new.
    */
-  tell(agent: Agent, text: string, { by, task, title = task }: { by?: string; task?: string; title?: string } = {}): void {
+  tell(agent: Agent, text: string, { by, task, title = task, isSpoken }: { by?: string; task?: string; title?: string; isSpoken?: boolean } = {}): void {
     const job = this.#job(agent);
     job.steps = 0;
     job.catchUp = true;
     job.title = title;
     if (task) agent.task = task;
-    this.#tell(job, text, by);
+    this.#tell(job, text, by, isSpoken);
     this.#queue(job);
   }
 
@@ -345,14 +347,14 @@ export class ControlRoom {
     return this.#jobs.find((job) => job.agent === agent)!;
   }
 
-  #add(task: string, { provider, repo, model, coordinates = false, by, from }: LaunchOptions & { coordinates?: boolean; by?: string; from?: Start }): Job {
+  #add(task: string, { provider, repo, model, coordinates = false, by, from, isSpoken }: LaunchOptions & { coordinates?: boolean; by?: string; from?: Start; isSpoken?: boolean }): Job {
     this.#provider(provider);
     const name = coordinates ? "Teletraan" : this.#freeName();
     const id = `${name.toLowerCase()}-${randomBytes(4).toString("hex")}`;
     const agent: Agent = { name, id, provider, task, repo, model, coordinates, onTeam: by !== undefined, state: "waiting" };
-    const job: Job = { agent, from, inbox: [], talk: [], steps: 0 };
+    const job: Job = { agent, from, inbox: [], talk: [], steps: 0, isSpoken };
     this.#jobs.push(job);
-    this.#record(job, { type: "launched", task, repo, by });
+    this.#record(job, { type: "launched", task, repo, by, isSpoken });
     this.#fill();
     return job;
   }
@@ -364,9 +366,10 @@ export class ControlRoom {
     }
   }
 
-  #tell(job: Job, text: string, by?: string): void {
+  #tell(job: Job, text: string, by?: string, isSpoken?: boolean): void {
     job.inbox.push(text);
-    this.#record(job, { type: "told", text, by });
+    if (!by) job.isSpoken = isSpoken;
+    this.#record(job, { type: "told", text, by, isSpoken });
   }
 
   /** Lines an agent up to read its messages. */
@@ -447,10 +450,12 @@ export class ControlRoom {
         const isKnown = agent.sessionId || job.talk.length <= job.inbox.length + 1;
         const { left = nothingLeft } = agent.workspace!;
         const messages = [...(agent.sessionId ? [] : [agent.task]), ...job.inbox.splice(0)];
+        const aboutTalk = job.isSpoken ? [spokenNote] : [];
         // It reads everything that arrived until now.
         job.again = false;
+        job.isSpoken = false;
         job.run = provider.start({
-          prompt: [...(isKnown ? messages : [handOver(job.talk)]), ...news].join("\n\n"),
+          prompt: [...(isKnown ? messages : [handOver(job.talk)]), ...news, ...aboutTalk].join("\n\n"),
           resume: agent.sessionId,
           ...role,
           cwd: path,

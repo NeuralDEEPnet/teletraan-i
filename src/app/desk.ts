@@ -1,5 +1,5 @@
 import { aboutBuild, outcomeOf } from "../builds.ts";
-import { clean, describe, matching, readLine } from "../console.ts";
+import { clean, describe, matching, readLine, type How } from "../console.ts";
 import { isBusy, type Agent, type Entry } from "../core.ts";
 import { nameOf, type Project } from "../folder.ts";
 import { lastEntries } from "../log.ts";
@@ -126,8 +126,8 @@ export function openDesk({ top: repo, store }: Project, tools: () => Situation["
     return text;
   }
 
-  async function say(message: string): Promise<string> {
-    const text = clean(await console.say(message));
+  async function say(message: string, how?: How): Promise<string> {
+    const text = clean(await console.say(message, how));
     onChange();
     return text;
   }

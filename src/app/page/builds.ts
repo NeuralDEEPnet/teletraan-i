@@ -162,22 +162,28 @@ let asked: { unsent: UnsentView; at?: number } | undefined;
 /** Whether it has been there for a moment. A second press on the button before this one must not push. */
 const isAsked = () => Date.now() - (asked!.at ?? Infinity) >= settling;
 
-/** Shows what a push would send, and asks whether to do it. */
-export async function askToPush(): Promise<void> {
+/** Shows what a push would send, and asks whether to do it. Returns whether there is something. */
+export async function askToPush(): Promise<boolean> {
   const unsent = await call("unsent");
-  if (!unsent) return change({ note: ui.note || "Everything is pushed already." });
+  if (!unsent) {
+    change({ note: ui.note || "Everything is pushed already." });
+    return false;
+  }
   const question: typeof asked = (asked = { unsent });
   changeAndThen({ dialog: "push" }, () => {
     question.at = Date.now();
     setTimeout(change, settling + 20);
   });
+  return true;
 }
 
-export async function push(): Promise<void> {
-  if (!isAsked()) return;
+/** Pushes, if the person had a moment to look at the question. Returns how that went. */
+export async function push(): Promise<string | undefined> {
+  if (!isAsked()) return undefined;
   change({ dialog: undefined, note: "Pushing." });
   const text = await call("run", ["push", "--yes"]);
   if (text !== undefined) change({ note: text || "Pushed." });
+  return text === "" ? "Pushed." : text;
 }
 
 export function pushForm(): ComponentChild {

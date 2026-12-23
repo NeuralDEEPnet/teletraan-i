@@ -80,6 +80,9 @@ How to work with the person
 - Decide small things yourself, and say what you decided. Ask only when the answer changes what they get, and end your turn with the question.
 - When you are finished, call suggest_next with up to three things that are worth doing next. Only suggest what you saw a reason for here, and what you can do in your copy.`;
 
+/** Goes along with what the person said out loud. */
+export const spokenNote = "(The person said their last message out loud, so a word in it can be misheard. Go by what makes sense here, and ask if it matters. The first sentence or two of your next message, and of the one that you end with, are read out to them. Make those short and natural, without code, paths or lists.)";
+
 /** One thing that was said to an agent or by it. */
 export interface Line {
   from: string;
