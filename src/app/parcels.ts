@@ -34,8 +34,8 @@ export async function getParcel(parcel: Parcel, folder: string, way: Way): Promi
   const { file, from, bytes, sha256 } = parcel;
   const { onBytes, signal, pause = 1000 } = way;
   const whole = join(folder, file);
-  // It only ever gets this name once it was checked.
-  if ((await sizeOf(whole)) === bytes) return onBytes(bytes);
+  // One that is here already can have been damaged since.
+  if ((await sizeOf(whole)) === bytes && (await checksumOf(whole)) === sha256) return onBytes(bytes);
   const part = `${whole}.part`;
   await mkdir(dirname(whole), { recursive: true });
   if ((await sizeOf(part)) > bytes) await rm(part);

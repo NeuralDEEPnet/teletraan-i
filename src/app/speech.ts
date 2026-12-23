@@ -169,7 +169,7 @@ export function openSpeech({ folder, get, onChange, parcels = parcelsFor }: Spee
         getting = undefined;
         onChange();
       },
-      listen: () => use("begin"),
+      listen: () => use("begin").then(() => true),
       hear: (sound) => use("hear", { sound: Buffer.from(sound.buffer, sound.byteOffset, sound.byteLength).toString("base64") }),
       understand: () => use("end"),
       forget: () => use("drop"),

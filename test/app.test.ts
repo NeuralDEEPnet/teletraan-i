@@ -9,6 +9,7 @@ import { _electron, type ElectronApplication, type Page } from "playwright-core"
 import { terminalMark } from "../src/app/terminal.ts";
 import { FakeGitHub, putOnGitHub } from "./fake-github.ts";
 import { fakeAnthropic, fakeOpenAI, type Script } from "./fake-models.ts";
+import { putSpeech } from "./fake-speech.ts";
 import { cleanEnv, git, putFiles, setup, until } from "./setup.ts";
 
 const isLinux = process.platform === "linux";
@@ -272,6 +273,96 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
     await page.getByRole("button", { name: "Refuse", exact: true }).first().click();
     await page.locator(".ask").waitFor({ state: "detached" });
     await until(() => openai.requests.some((request) => request.includes("Not before Monday")), "the agent to read why");
+  });
+
+  /** Holds the key down and says this. */
+  const speak = async (page: Page, { willSay }: ReturnType<typeof putSpeech>, text: string) => {
+    willSay(text);
+    await page.keyboard.down(" ");
+    await page.locator(".captions .heard", { hasText: text }).waitFor();
+    await page.keyboard.up(" ");
+    await page.locator(".captions .heard", { hasText: text }).waitFor();
+    await page.locator(".key.talk", { hasText: "Talk" }).waitFor();
+  };
+
+  test("a person talks with it, from the goal to the merge", async (t) => {
+    const { start, home, repo, anthropic } = await open(t, { run: "echo new> page.txt", leave: "To renew it" });
+    const speech = putSpeech(home);
+    putFiles(home, { "app/settings.json": JSON.stringify({ recent: [], speaks: true }) });
+    const { page } = await start(repo, ...speech.flags);
+    await page.getByText("What do you want done?").first().waitFor();
+    const spoken = (words: string) => until(() => speech.spoken().some((line) => line.includes(words)), `to hear ${words}`);
+
+    await speak(page, speech, "Renew the page.");
+    await page.locator(".you", { hasText: "Renew the page." }).getByText("You, out loud").waitFor();
+    // Teletraan has a voice of its own, and says what it needs.
+    await spoken("6: I need you. I want to run a command.");
+    assert.ok(anthropic.requests.some((request) => request.includes("said their last message out loud")));
+    await speak(page, speech, "What does it want?");
+    await spoken("The reason: To renew it");
+    await page.locator(".ask .go:enabled").waitFor();
+    await speak(page, speech, "Approve.");
+    await spoken("6: Approved.");
+    await page.locator(".lead", { hasText: "Teletraan is finished" }).waitFor();
+    // The answer to somebody who talks is said, and not only that it is finished.
+    await spoken("6: All done.");
+    await speak(page, speech, "What changed?");
+    await page.getByText("Only in its own copy so far.").waitFor();
+    await speak(page, speech, "Merge it.");
+    await spoken("It is merged into your branch now.");
+    assert.match(readFileSync(join(repo, "page.txt"), "utf8"), /new/);
+  });
+
+  test("a voice needs two talks for what can't be undone, and a tap listens until the person is done", async (t) => {
+    const { start, home, repo, anthropic } = await open(t, { run: "git push origin HEAD:preview", leave: "To show it" });
+    const speech = putSpeech(home);
+    putFiles(home, { "app/settings.json": JSON.stringify({ recent: [], speaks: true }) });
+    const { page } = await start(repo, ...speech.flags);
+    const [message, key, heard] = [page.locator("#message"), page.locator(".key.talk"), page.locator(".captions .heard")];
+    await page.getByText("What do you want done?").first().waitFor();
+
+    // A space in a text stays a space, and an empty box has no use for one.
+    await message.fill("Show");
+    await message.press("End");
+    await page.keyboard.type(" it");
+    assert.equal(await message.inputValue(), "Show it");
+    await message.fill("");
+    speech.willSay("Show the page.");
+    await message.press(" ");
+    await key.getByText("Listening").waitFor();
+    // Somebody thinks better of it.
+    await page.keyboard.press("Escape");
+    await key.getByText("Talk").waitFor();
+    assert.equal(await message.inputValue(), "");
+    assert.equal(await page.locator(".you").count(), 0);
+    // A pause ends it.
+    await key.click();
+    await heard.getByText("Show the page.").waitFor();
+    await page.locator(".you", { hasText: "Show the page." }).waitFor();
+
+    await page.locator(".ask .go:enabled", { hasText: "Approve once" }).waitFor();
+    await speak(page, speech, "Yes.");
+    await until(() => speech.spoken().some((line) => line.includes("Look twice: this goes public.")), "the warning");
+    assert.equal(await page.locator(".event", { hasText: "Approved" }).count(), 0);
+    await speak(page, speech, "No, not before Monday.");
+    await page.locator(".ask").waitFor({ state: "detached" });
+    await until(() => anthropic.requests.some((request) => request.includes("not before Monday")), "the agent to read why");
+    await speak(page, speech, "Show it again.");
+    await page.locator(".ask .go:enabled", { hasText: "Approve once" }).waitFor();
+    await speak(page, speech, "Approve.");
+    await page.getByRole("button", { name: "Press again" }).waitFor();
+    await speak(page, speech, "Approve.");
+    await page.locator(".ask").waitFor({ state: "detached" });
+    await page.locator(".event", { hasText: "Approved" }).first().waitFor();
+  });
+
+  test("before it can hear somebody, it says what it takes", async (t) => {
+    const { start, repo } = await open(t, "hang");
+    const { page } = await start(repo);
+    await page.getByText("What do you want done?").first().waitFor();
+    await page.keyboard.press(" ");
+    await page.locator("dialog", { hasText: "What you say never leaves this computer." }).getByRole("button", { name: "Not now" }).click();
+    await page.locator("dialog").waitFor({ state: "detached" });
   });
 
   test("from its icon, it finds the person's tools and opens their last project", { skip: process.platform === "win32" && "Windows gives every program the same" }, async (t) => {

@@ -157,11 +157,19 @@ export interface ConsoleOptions {
   runInTerminal?: (about: string, command: string[]) => Promise<boolean>;
 }
 
+/** How the person said something. */
+export interface How {
+  /** The name of the agent that it is for, if that is not the coordinator. */
+  to?: string;
+  /** Whether they said it out loud. */
+  isSpoken?: boolean;
+}
+
 export interface Console {
   /** Does what a command says, and returns what to print. */
   run(words: string[]): Promise<string>;
-  /** Passes a message from the person on to the coordinator. */
-  say(text: string): Promise<string>;
+  /** Passes a message from the person on to the coordinator, or to another agent. */
+  say(text: string, how?: How): Promise<string>;
   /** What to print when something happens, which can be nothing. */
   headline(entry: Entry): string;
   /** What the person can do next, the most useful first. Looks up the tools itself if they are not given. */
@@ -270,10 +278,12 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
   /** Changes with every commit, and with the place that a push goes to. */
   const markOf = async ({ remote, name }: Target) => `${await headOf(repo)} ${remote} ${name}`;
 
-  const say = async (text: string, title?: string): Promise<string> => {
-    const isBusy = room.coordinator?.state === "working";
-    const { name } = room.direct(text, { provider: room.coordinator?.provider ?? (await pickTool()), repo }, title);
-    return isBusy ? `${name} reads this when it finishes what it is doing.` : "";
+  const say = async (text: string, { to, title, isSpoken }: How & { title?: string } = {}): Promise<string> => {
+    const agent = to ? find(to) : room.coordinator;
+    const isBusy = agent?.state === "working";
+    if (agent) room.tell(agent, text, { title, isSpoken });
+    else room.direct(text, { provider: await pickTool(), repo }, { title, isSpoken });
+    return isBusy ? `${agent.name} reads this when it finishes what it is doing.` : "";
   };
 
   const commands: Record<string, (words: string[]) => string | Promise<string>> = {
@@ -356,11 +366,8 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
     refuse: (words) => answer("refuse", words),
 
     tell([name, ...message]) {
-      const agent = find(name);
-      if (message.length === 0) return "Add a message after the name.";
-      const busy = agent.state === "working";
-      room.tell(agent, message.join(" "));
-      return busy ? `${agent.name} gets this when it finishes what it is doing.` : "";
+      const { name: to } = find(name);
+      return message.length > 0 ? say(message.join(" "), { to }) : "Add a message after the name.";
     },
 
     async stop([name]) {
@@ -444,7 +451,7 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
       const { latest } = builds;
       if (latest?.state !== "failed") return describeBuilds(builds);
       const title = `Fix what failed on GitHub: ${namesOf(latest.list.filter(({ state }) => state === "failed"))}`;
-      return (await say(clean(await builds.askToFix()), clean(title))) || `Teletraan looks into it. ${clean(outcomeOf(latest))}`;
+      return (await say(clean(await builds.askToFix()), { title: clean(title) })) || `Teletraan looks into it. ${clean(outcomeOf(latest))}`;
     },
 
     async resume() {
@@ -506,7 +513,7 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
       });
     },
 
-    say: (text) => orReason(() => say(text)),
+    say: (text, how) => orReason(() => say(text, how)),
 
     next,
     lastTime,

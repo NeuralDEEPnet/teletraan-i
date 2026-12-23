@@ -1,4 +1,5 @@
 import type { Build, Builds } from "../builds.ts";
+import type { How } from "../console.ts";
 import type { Agent, Entry, Pending, Standing } from "../core.ts";
 import type { Step } from "../next.ts";
 import type { Left } from "../plan.ts";
@@ -139,8 +140,8 @@ export interface News {
 // What the page can ask for. Text that comes back is for the person to read. It is empty when there is nothing to say.
 
 export interface DeskCalls {
-  /** Passes a message on to the coordinator. */
-  say(message: string): Promise<string>;
+  /** Passes a message on to the coordinator, or to another agent. */
+  say(message: string, how?: How): Promise<string>;
   /** Does what a command says, exactly as in the command line. */
   run(words: string[]): Promise<string>;
   /** Reads a line as if it was typed into the command line. */
@@ -180,8 +181,8 @@ export interface SpeechCalls {
   getSpeech(): void;
   /** Stops getting it. What is here stays, so that it can go on from there. */
   stopSpeech(): void;
-  /** Starts to listen, and forgets what was said before. */
-  listen(): Promise<void>;
+  /** Starts to listen, and forgets what was said before. Returns true once it does. */
+  listen(): Promise<boolean>;
   /** Takes what the microphone heard since the last time: one channel with 16,000 numbers a second. */
   hear(sound: Int16Array): Promise<Heard>;
   /** The person is done. Returns every word. */

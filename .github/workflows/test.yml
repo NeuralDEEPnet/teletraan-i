@@ -6,14 +6,16 @@ jobs:
   talk:
     strategy: { fail-fast: false, matrix: { include: [{ os: ubuntu-latest, node: 22 }, { os: macos-latest, node: 24 }, { os: windows-latest, node: 26 }, { os: windows-11-arm, node: 24 }] } }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 9
+    timeout-minutes: 12
     defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
       - uses: actions/setup-node@v4
         with: { node-version: "${{ matrix.node }}" }
+      - run: npm ci 2>&1 | tail -1
+      - run: npm install --global @anthropic-ai/claude-code@2.1.354 2>&1 | tail -1
       - if: runner.os == 'Linux'
-        run: sudo apt-get install -y -qq espeak-ng > /dev/null
-      - run: npm ci --omit=dev --omit=optional --ignore-scripts 2>&1 | tail -1
-      - run: node probe/talk.ts 2>&1 | grep "^::\|rror"
+        run: sh linux-sandbox.sh > /dev/null
+      - run: npx install-electron
+      - run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}node probe/app.ts 2>&1 | grep "^::\|rror"
