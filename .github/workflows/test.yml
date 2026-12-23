@@ -3,13 +3,18 @@ on: push
 permissions:
   contents: read
 jobs:
-  pipe:
-    runs-on: windows-latest
-    timeout-minutes: 5
+  audio:
+    strategy: { fail-fast: false, matrix: { os: [macos-latest, ubuntu-latest, windows-latest] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 6
+    defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
-      - shell: powershell
-        run: ./probe/pipe.ps1
-      - shell: pwsh
-        run: ./probe/pipe.ps1
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci 2>&1 | tail -1
+      - run: npx install-electron
+      - if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}node probe/audio.ts > said.txt 2>&1; grep "^::\|rror" said.txt
