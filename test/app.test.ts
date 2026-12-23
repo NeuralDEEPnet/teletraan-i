@@ -237,16 +237,18 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
     await pressTooEarly(page, "a", ".ask", "git push");
     await launch("Show the page");
     assert.equal(await pressed.count(), 0, "nobody can have read it that fast");
+    const once = page.locator(".ask .go:enabled", { hasText: "Approve once" });
+    await once.waitFor();
     await drawLate(page, 1000);
     // The second press comes before the person can see that it takes one.
-    await page.locator(".ask .go", { hasText: "Approve once" }).evaluate((button: HTMLElement) => {
+    await once.evaluate((button: HTMLElement) => {
       button.click();
       setTimeout(() => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true })), 600);
     });
     await pressed.waitFor();
     assert.equal(await page.locator(".event", { hasText: "Approved" }).count(), 0);
     await drawLate(page, 0);
-    await page.waitForTimeout(600);
+    await page.waitForTimeout(1200);
     await page.keyboard.press("a");
     await page.locator(".ask").waitFor({ state: "detached" });
 
