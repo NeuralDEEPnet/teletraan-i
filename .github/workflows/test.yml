@@ -3,14 +3,6 @@ on: push
 permissions:
   contents: read
 jobs:
-  models:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v4
-        with: { persist-credentials: false }
-      - run: bash probe/models.sh
-        env: { GH_TOKEN: "${{ github.token }}" }
   voices:
     strategy: { fail-fast: false, matrix: { os: [ubuntu-latest, macos-latest, windows-latest] } }
     runs-on: ${{ matrix.os }}
@@ -21,5 +13,5 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
-      - run: time bash probe/get.sh parakeet kokoro kokorofull
-      - run: node probe/voices.ts 2>/dev/null | grep "^::"
+      - run: time bash probe/get.sh parakeet supertonic supertonic3 kittens
+      - run: node probe/voices2.ts 2>&1 | grep "^::\|rror"
