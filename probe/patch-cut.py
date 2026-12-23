@@ -7,7 +7,7 @@ edit("test/disturbed.test.ts", [
 ('''      await ended;
     };
     return { ended, cut };''', '''      await ended;
-      console.log("CUT", child.pid, isWindows ? spawnSync("powershell", ["-NoProfile", "-Command", "Get-CimInstance Win32_Process -Filter \\"name='git.exe'\\" | ForEach-Object { \\"$($_.ProcessId) $($_.ParentProcessId) $($_.CommandLine)\\" }"]).stdout.toString().split(/\\r?\\n/).filter((line) => /update-ref/.test(line)).join(" ; ") : "");
+      if (isWindows) console.log("CUT", spawnSync("powershell", ["-NoProfile", "-Command", `Get-CimInstance Win32_Process -Filter "name='git.exe'" | Where-Object { $_.CommandLine -like '*${folder.split("\\\\").at(-2)}*' } | ForEach-Object { "LEFT $($_.ProcessId) $($_.ParentProcessId) $((Get-Date) - $_.CreationDate) $($_.CommandLine.Substring($_.CommandLine.Length - 150))" }`]).stdout.toString().replaceAll("\\r\\n", " ; "));
     };
     return { ended, cut };'''),
 ('''    const third = await createWorkspace(folder, "plover-1", join(folder, "../copies"));
