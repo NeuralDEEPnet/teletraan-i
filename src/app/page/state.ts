@@ -12,7 +12,7 @@ declare global {
 }
 
 /** The app as it is now. */
-export let view: View = { tools: [], recent: [], speaks: false, speech: { state: "missing", bytes: 0, here: 0 } };
+export let view: View = { tools: [], recent: [], speaks: false, speech: { state: "missing", bytes: 0, here: 0 }, isNew: [] };
 
 /** What every agent did, oldest first. */
 export const trails = new Map<string, Entry[]>();
@@ -24,7 +24,7 @@ export const ui = {
   selected: undefined as string | undefined,
   tab: "activity" as "activity" | "changes" | "limits",
   drawer: undefined as "log" | "command" | undefined,
-  dialog: undefined as "launch" | "race" | "tools" | "help" | "push" | "talk" | "picture" | "memory" | undefined,
+  dialog: undefined as "launch" | "race" | "tools" | "help" | "push" | "talk" | "picture" | "memory" | "new" | undefined,
   /** The picture that is open, and where the person goes when they close it. */
   picture: undefined as { agent: string; name: string; from?: "race" } | undefined,
   /** Whether the person is about to launch a race, and not one agent. */

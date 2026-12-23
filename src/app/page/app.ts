@@ -17,6 +17,7 @@ import { cancel, press, release } from "./talk.ts";
 import { captions, talkKey, talkPage } from "./talk-parts.ts";
 import { toolList } from "./tools.ts";
 import { tell, tellBuilds, toggleVoice } from "./voice.ts";
+import { newPage } from "./whats-new.ts";
 
 // The console: the hood on top, the agents, the main display and the panel in the middle, and the desk with the keys below.
 
@@ -162,7 +163,10 @@ function desk(): ComponentChild {
 
 // ---------- Dialogs ----------
 
-const shut = () => change({ dialog: ui.dialog === "picture" ? ui.picture?.from : undefined, ...(ui.dialog === "memory" && { note: "" }) });
+const shut = () => {
+  if (ui.dialog === "new") void call("sawNew");
+  change({ dialog: ui.dialog === "picture" ? ui.picture?.from : undefined, ...(ui.dialog === "memory" && { note: "" }) });
+};
 
 function launch(event: Event): void {
   event.preventDefault();
@@ -220,7 +224,7 @@ const toolsPage = () => [h("h2", null, "Your tools"), h("p", { class: "quiet" },
 function showDialog(dialog: HTMLDialogElement | null): void {
   if (dialog && !dialog.open) dialog.showModal();
 }
-const dialog = () => h("dialog", { class: "screen", key: ui.dialog, ref: (dialog: HTMLDialogElement | null) => showDialog(dialog), onClose: shut }, { launch: launchForm, race: racePage, tools: toolsPage, help, push: pushForm, picture: () => picturePage(shut), talk: talkPage, memory: () => memoryPage(shut) }[ui.dialog!](), captions());
+const dialog = () => h("dialog", { class: "screen", key: ui.dialog, ref: (dialog: HTMLDialogElement | null) => showDialog(dialog), onClose: shut }, { launch: launchForm, race: racePage, tools: toolsPage, help, push: pushForm, picture: () => picturePage(shut), talk: talkPage, memory: () => memoryPage(shut), new: () => newPage(shut) }[ui.dialog!](), captions());
 
 // ---------- Everything together ----------
 
@@ -336,5 +340,8 @@ function onEntry(entry: Entry): void {
 }
 
 document.documentElement.style.setProperty("--metal-tile", `url(${metalTile()})`);
-begin(draw, onEntry, tellBuilds);
+begin(draw, onEntry, (before) => {
+  tellBuilds(before);
+  if (before.isNew.length === 0 && view.isNew.length > 0) ui.dialog ??= "new";
+});
 setInterval(() => document.hidden || drawPulses(agents()), 110);

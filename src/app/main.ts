@@ -10,6 +10,7 @@ import type { Entry } from "../core.ts";
 import { nameOf, projectAt } from "../folder.ts";
 import { folder as ownFolder, providers } from "../room.ts";
 import { allDone } from "../store.ts";
+import { newParts } from "../whats-new.ts";
 import { lookInNewPlaces } from "../which.ts";
 import { mendFolder } from "../workspace.ts";
 import { openCamera } from "./camera.ts";
@@ -54,12 +55,14 @@ const settings = {
   place: undefined as (Rectangle & { isMaximized: boolean }) | undefined,
   /** How big the person wants letters and everything else. */
   size: 1,
+  /** The new parts that the person knows of. For somebody who starts today, nothing is new. */
+  seen: newParts.map(({ id }) => id as string),
 };
 const settingsFile = () => join(app.getPath("userData"), "settings.json");
 function recall(): void {
   try {
-    const { recent, speaks, place, size } = JSON.parse(readFileSync(settingsFile(), "utf8"));
-    Object.assign(settings, { recent: recent.filter(existsSync), speaks: speaks === true, place, size: size || 1 });
+    const { recent, speaks, place, size, seen = [] } = JSON.parse(readFileSync(settingsFile(), "utf8"));
+    Object.assign(settings, { recent: recent.filter(existsSync), speaks: speaks === true, place, size: size || 1, seen });
   } catch {
     // This is the first start.
   }
@@ -196,7 +199,7 @@ function openWindow(repo?: string): void {
       isSending = false;
       if (window.isDestroyed()) return;
       const news: News = {
-        view: { ...toolbox.view(), desk: open.desk?.view(), opening: open.opening, recent: settings.recent, speaks: settings.speaks, speech: speech.view() },
+        view: { ...toolbox.view(), desk: open.desk?.view(), opening: open.opening, recent: settings.recent, speaks: settings.speaks, speech: speech.view(), isNew: newParts.filter(({ id }) => !settings.seen.includes(id)) },
         entries: isNewTrail ? open.desk?.trail ?? [] : fresh,
         isAll: isNewTrail,
       };
@@ -273,6 +276,10 @@ function openWindow(repo?: string): void {
       },
       setVoice(speaks) {
         keep({ speaks: speaks === true });
+        sendAll();
+      },
+      sawNew() {
+        keep({ seen: newParts.map(({ id }) => id) });
         sendAll();
       },
       openPage(about, tool) {

@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { text } from "node:stream/consumers";
 import { describe, test, type TestContext } from "node:test";
+import { newParts, newSince } from "../src/whats-new.ts";
 import { fakeAnthropic } from "./fake-models.ts";
 import { cleanEnv, putFiles, setup } from "./setup.ts";
 
@@ -24,6 +25,14 @@ describe("command line, without a terminal", { concurrency: 4, timeout: 60_000 }
       assert.match(out, /^Usage: teletraan[^]*\/approve <number>[^]*\/launch <task>/);
       assert.equal(code, 0);
     }
+  });
+
+  test("after an update, it says what is new, and how to use that", () => {
+    const [talk, ...later] = newParts;
+    assert.equal(newSince(newParts, newParts), "");
+    const news = newSince([talk!], newParts);
+    assert.ok(!news.includes(talk!.title));
+    for (const { title, command } of later) assert.match(news, new RegExp(`  ${title}\\. .*\\n    ${command}`));
   });
 
   test("a wrong option or no command does nothing and explains", async (t) => {

@@ -13,6 +13,7 @@ import { openApp } from "./open-app.ts";
 import { homeOf, isInside } from "./reach.ts";
 import { canMakeSandbox, openRoom, providers, sandboxStep } from "./room.ts";
 import { allDone } from "./store.ts";
+import { newParts, newSince } from "./whats-new.ts";
 import { commandFor, installWith, lookInNewPlaces } from "./which.ts";
 import { mendFolder } from "./workspace.ts";
 
@@ -79,7 +80,12 @@ if (command[0] === "help") {
 if (command[0] === "update") {
   const from = "https://raw.githubusercontent.com/NeuralDEEPnet/teletraan-i/main/install";
   const [program, ...args] = installWith({ posix: `curl -fsSL ${from}.sh | sh`, windows: `irm ${from}.ps1 | iex` }).command;
-  process.exit(spawnSync(program, args, { stdio: "inherit" }).status ?? 1);
+  const { status } = spawnSync(program, args, { stdio: "inherit" });
+  // By now, the new version is where this one was.
+  const now = await import(new URL("whats-new.ts?now", import.meta.url).href).catch(() => ({}));
+  const news = status === 0 && now.newParts && newSince(newParts, now.newParts);
+  if (news) console.log(news);
+  process.exit(status ?? 1);
 }
 lookInNewPlaces();
 if (command[0] === "app") {

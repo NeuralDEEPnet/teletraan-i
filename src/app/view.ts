@@ -8,6 +8,7 @@ import type { Note, Notes, Scope } from "../memory.ts";
 import type { Lane, Race } from "../race.ts";
 import type { Unsent } from "../remote.ts";
 import type { ApprovalRequest, Readiness } from "../types.ts";
+import type { NewPart } from "../whats-new.ts";
 import type { Heard } from "./listener.ts";
 
 // What crosses over between the app and the page in its window. All of it is plain data, and what an agent wrote is cleaned first.
@@ -151,6 +152,8 @@ export interface View extends ToolsView {
   /** Whether it says out loud when an agent needs the person. */
   speaks: boolean;
   speech: SpeechView;
+  /** What came with an update, and what the person has not seen yet. */
+  isNew: NewPart[];
 }
 
 /** What it takes to talk with Teletraan I: a program and what it learned, on this computer. */
@@ -209,6 +212,8 @@ export interface WindowCalls {
   openProject(path?: string): Promise<string>;
   /** Turns the voice on or off, in every window and from now on. */
   setVoice(speaks: boolean): void;
+  /** The person has seen what is new. */
+  sawNew(): void;
   /** Shows a page in the person's own browser: where to get a tool, where to sign in to it, or the builds on GitHub. */
   openPage(about: "get" | "sign in" | "builds" | "wsl", tool?: string): void;
   /** Shows where the system keeps who may use the microphone. */

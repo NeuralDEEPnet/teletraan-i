@@ -60,7 +60,7 @@ Files that often hold keys, such as `.env` or `id_rsa`, never go into a copy of 
 <details>
 <summary>What gets installed, and how to update or remove it</summary>
 
-The program goes into `~/.teletraan/program`, and a small file called `teletraan` goes on your `PATH`. On a computer with a screen, the app goes among your other apps. It runs on [Electron](https://www.electronjs.org), which is a download of about 120 MB. To update, type `teletraan update`, and then close and open the app.
+The program goes into `~/.teletraan/program`, and a small file called `teletraan` goes on your `PATH`. On a computer with a screen, the app goes among your other apps. It runs on [Electron](https://www.electronjs.org), which is a download of about 120 MB. To update, type `teletraan update`, and then close and open the app. It shows you once what is new.
 
 To [talk](#talk) with it, there is 0.8 GB more to get. The app asks before it does that, and puts it into `~/.teletraan/speech`.
 

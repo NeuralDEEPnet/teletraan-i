@@ -7,6 +7,7 @@ import { describe, test, type TestContext } from "node:test";
 import type { BrowserWindow } from "electron";
 import { _electron, type ElectronApplication, type Locator, type Page } from "playwright-core";
 import { terminalMark } from "../src/app/terminal.ts";
+import { newParts } from "../src/whats-new.ts";
 import { FakeGitHub, putOnGitHub } from "./fake-github.ts";
 import { fakeAnthropic, fakeOpenAI, type Script } from "./fake-models.ts";
 import { putSpeech } from "./fake-speech.ts";
@@ -50,6 +51,8 @@ describe("app", { concurrency: 2, timeout: 300_000, skip }, () => {
   /** Presses this button when the app asks something in a window of the system, which a test can't reach. */
   const answer = (app: ElectronApplication, button: number) =>
     app.evaluate(({ dialog }, response) => void (dialog.showMessageBox = async () => ({ response, checkboxChecked: false })), button);
+  /** What the app kept for somebody who knows all of it. */
+  const settings = (own: object) => ({ "app/settings.json": JSON.stringify({ recent: [], seen: newParts.map(({ id }) => id), ...own }) });
   const say = async (page: Page, text: string) => {
     await page.locator("#message").fill(text);
     await page.locator("#message").press("Enter");
@@ -291,7 +294,7 @@ describe("app", { concurrency: 2, timeout: 300_000, skip }, () => {
   test("a person talks with it, from the goal to the merge", async (t) => {
     const { start, home, repo, anthropic } = await open(t, { run: "echo new> page.txt", leave: "To renew it" });
     const speech = putSpeech(home);
-    putFiles(home, { "app/settings.json": JSON.stringify({ recent: [], speaks: true }) });
+    putFiles(home, settings({ speaks: true }));
     const { page } = await start(repo, ...speech.flags);
     await page.getByText("What do you want done?").first().waitFor();
     const spoken = (words: string) => until(() => speech.spoken().some((line) => line.includes(words)), `to hear ${words}`);
@@ -319,7 +322,7 @@ describe("app", { concurrency: 2, timeout: 300_000, skip }, () => {
   test("a voice needs two talks for what can't be undone, and a tap listens until the person is done", async (t) => {
     const { start, home, repo, anthropic } = await open(t, { run: "git push origin HEAD:preview", leave: "To show it" });
     const speech = putSpeech(home);
-    putFiles(home, { "app/settings.json": JSON.stringify({ recent: [], speaks: true }) });
+    putFiles(home, settings({ speaks: true }));
     const { page } = await start(repo, ...speech.flags);
     const [message, key, heard] = [page.locator("#message"), page.locator(".key.talk"), page.locator(".captions .heard")];
     await page.getByText("What do you want done?").first().waitFor();
@@ -362,7 +365,7 @@ describe("app", { concurrency: 2, timeout: 300_000, skip }, () => {
   test("a yes only counts for what was on the screen when the person began to talk", async (t) => {
     const { start, home, repo } = await open(t, (prompt) => ({ run: `echo ${prompt.includes("first") ? "one" : "two"}> page.txt`, leave: "To try it" }));
     const speech = putSpeech(home);
-    putFiles(home, { "app/settings.json": JSON.stringify({ recent: [], speaks: true }) });
+    putFiles(home, settings({ speaks: true }));
     const { page } = await start(repo, ...speech.flags);
     await page.getByText("What do you want done?").first().waitFor();
     const run = (...words: string[]) => page.evaluate((words) => (window as Window & { teletraan?: any }).teletraan.call("run", words), words);
@@ -386,7 +389,7 @@ describe("app", { concurrency: 2, timeout: 300_000, skip }, () => {
     const { start, home, repo, anthropic } = await open(t, (prompt) =>
       prompt.includes("everything here is in cents") ? { use: "remember", with: { note: "Prices are in cents" } } : { write: "page.txt", content: "new" });
     const speech = putSpeech(home);
-    putFiles(home, { "app/settings.json": JSON.stringify({ recent: [], speaks: true }) });
+    putFiles(home, settings({ speaks: true }));
     const { page } = await start(repo, ...speech.flags);
     await say(page, "No, everything here is in cents");
     const noted = page.locator(".activity .noted", { hasText: "Keeps in mind: Prices are in cents" });
@@ -487,7 +490,7 @@ describe("app", { concurrency: 2, timeout: 300_000, skip }, () => {
       return { use: "start_race", with: { task: "Add a search box" } };
     });
     const speech = putSpeech(home);
-    putFiles(home, { "app/settings.json": JSON.stringify({ recent: [], speaks: true }) });
+    putFiles(home, settings({ speaks: true }));
     const { page } = await start(repo, ...speech.flags);
     await page.getByText("What do you want done?").first().waitFor();
     await page.keyboard.press("l");
@@ -535,9 +538,26 @@ describe("app", { concurrency: 2, timeout: 300_000, skip }, () => {
     await page.locator("dialog").waitFor({ state: "detached" });
   });
 
+  test("after an update, it shows once what is new", async (t) => {
+    const { start, home, repo } = await open(t, "hang");
+    // From before the app kept what somebody has seen.
+    putFiles(home, { "app/settings.json": JSON.stringify({ recent: [repo], speaks: false }) });
+    const { app, page } = await start(repo);
+    const news = page.locator("dialog", { hasText: "New since your last update" });
+    for (const { title } of newParts) await news.getByText(title, { exact: true }).waitFor();
+    await news.locator("li", { hasText: "Say things once" }).getByRole("button", { name: "Open it" }).click();
+    await page.locator("dialog", { hasText: "What Teletraan keeps in mind" }).getByRole("button", { name: "Close" }).click();
+    await page.locator("dialog").waitFor({ state: "detached" });
+    await app.close();
+
+    const { page: later } = await start(repo);
+    await later.getByText("What do you want done?").first().waitFor();
+    assert.equal(await later.locator("dialog").count(), 0);
+  });
+
   test("from its icon, it finds the person's tools and opens their last project", { skip: process.platform === "win32" && "Windows gives every program the same" }, async (t) => {
     const { startWith, env, home, repo } = await open(t, "hang");
-    putFiles(home, { ".bash_profile": `export PATH='${env.PATH}' ANTHROPIC_API_KEY=test-only ANTHROPIC_BASE_URL='${env.ANTHROPIC_BASE_URL}'\n`, "app/settings.json": JSON.stringify({ recent: [repo] }) });
+    putFiles(home, { ".bash_profile": `export PATH='${env.PATH}' ANTHROPIC_API_KEY=test-only ANTHROPIC_BASE_URL='${env.ANTHROPIC_BASE_URL}'\n`, ...settings({ recent: [repo] }) });
     // This is all that an icon gives to an app.
     const { page } = await startWith({ ...env, PATH: "/usr/bin:/bin:/usr/sbin:/sbin", SHELL: "/bin/bash", ANTHROPIC_API_KEY: undefined, ANTHROPIC_BASE_URL: undefined });
     await page.locator(".project", { hasText: "repo" }).waitFor();
