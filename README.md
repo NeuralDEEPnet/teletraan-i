@@ -92,7 +92,6 @@ Hold `Space` or the **Talk** key, say what you want done, and let go. Or tap it,
 | "What's going on?" or "How is Heron?" | Tells you how things stand |
 | "What does it want?" and then "Approve." | Reads what an agent asks for, and allows it |
 | "No, use the other file." | Refuses, and tells the agent why |
-| "What does it look like?" | Shows you the newest [picture](#pictures) of what an agent built |
 | "What changed?", "Merge it." and "Undo the merge." | Shows you the changes, and brings them into your files or out again |
 | "How is the build?", "Fix the build." and "Push it." | The same as on the screen for your builds |
 | "Stop Heron." or "Stop everyone." | Stops them, and keeps the files |

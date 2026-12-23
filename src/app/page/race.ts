@@ -1,7 +1,6 @@
 import { h, type ComponentChild } from "preact";
 import type { LaneView, RaceView } from "../view.ts";
 import { open } from "./acts.ts";
-import { gallery } from "./gallery.ts";
 import { icon, written, type IconName } from "./parts.ts";
 import { agents, call, change, plural, toolName, ui, view } from "./state.ts";
 
@@ -11,7 +10,7 @@ const agentOf = (id: string | undefined) => agents().find((agent) => agent.id ==
 const nameOf = (id: string | undefined) => agentOf(id)?.name ?? "It";
 
 /** How one of them stands, as a sentence. It can begin with who tested it. */
-export const sentence = ({ racer, about }: LaneView) => `${/^\p{Lu}/u.test(about) ? "" : `${nameOf(racer)} `}${about.replace(/\.$/, "")}.`;
+export const sentence = ({ racer, about }: LaneView) => (/^\p{Lu}/u.test(about) ? about : `${nameOf(racer)} ${about}`);
 
 type Lamp = { look: "" | "running" | "passed" | "failed"; about: string; count?: number };
 
@@ -74,8 +73,7 @@ function column(lane: LaneView, race: RaceView): ComponentChild {
   };
   return h("article", { class: `card ${lane.racer === race.winner ? "won" : ""}` },
     h("header", null, h("h3", null, name), h("small", null, toolName(agent?.provider ?? "")), lane.racer === race.winner && h("em", null, "Won")),
-    h("p", { class: "stands" }, lamps(lane), h("span", null, sentence(lane))),
-    agent && gallery(agent),
+    h("p", { class: "stands" }, lamps(lane), h("span", null, `${sentence(lane)}.`)),
     agent !== undefined && agent.files > 0 && h("p", null, h("button", { class: "small", onClick: see }, `See its changes: ${plural(agent.files, "file")}`)),
     said && [h("h4", null, `What ${name} says`), h("div", { class: "words" }, written(said))],
     (tried || faults) && [
@@ -108,5 +106,5 @@ export function raceAloud(): string {
   if (!race) return "There is no race. To start one, say race, and then what you want done.";
   if (race.phase === "over") return race.winner ? `${nameOf(race.winner)} won. ${race.why ?? ""}` : "Nobody won the race.";
   if (race.phase === "choosing") return "Everything is tested. I compare the results now.";
-  return race.lanes.map(sentence).join(" ");
+  return race.lanes.map((lane) => `${sentence(lane)}.`).join(" ");
 }

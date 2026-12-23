@@ -3,22 +3,23 @@ on: push
 permissions:
   contents: read
 jobs:
-  proof:
-    strategy: { fail-fast: false, matrix: { include: [{ os: ubuntu-latest, node: 22 }, { os: macos-latest, node: 24 }, { os: windows-latest, node: 24 }, { os: windows-11-arm, node: 24 }] } }
+  race:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+        run:
+          - node --test --test-reporter=spec test/providers.test.ts
+          - node --test --test-reporter=spec --test-name-pattern="a race, from" test/app.test.ts
+          - node --test --test-reporter=spec test/race.test.ts test/core.test.ts
     runs-on: ${{ matrix.os }}
     timeout-minutes: 14
-    defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
       - uses: actions/setup-node@v4
-        with: { node-version: "${{ matrix.node }}" }
-      - run: npm ci 2>&1 | tail -1
-      - run: npm install --global @anthropic-ai/claude-code@2.1.354 2>&1 | tail -1
-      - if: runner.os == 'Linux'
-        run: sh linux-sandbox.sh > /dev/null
+        with: { node-version: 24 }
+      - run: npm ci
+      - run: npm install --global @anthropic-ai/claude-code@2.1.354
       - run: npx install-electron
-      - run: node --test --test-reporter=spec test/camera.test.ts || true
-      - run: node --test --test-reporter=spec --test-name-pattern="sees the picture" test/providers.test.ts || true
-      - run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}node --test --test-reporter=spec --test-name-pattern="pictures of what|a race, from" test/app.test.ts || true
-      - run: if [ "$RUNNER_OS" = Windows ]; then tasklist //FI "IMAGENAME eq electron.exe"; else ps -eo pid,ppid,rss,etime,args | grep -i "electron" | grep -v grep | cut -c1-200; fi
+      - run: ${{ matrix.run }}

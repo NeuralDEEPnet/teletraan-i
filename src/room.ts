@@ -20,7 +20,7 @@ export const providers: Provider[] = [claude, codex];
 export const folder = join(homedir(), ".teletraan");
 export const logFile = join(folder, "audit.jsonl");
 
-export interface OpenOptions extends Pick<RoomOptions, "attended" | "maxAgents" | "maxMinutes" | "camera"> {
+export interface OpenOptions extends Pick<RoomOptions, "attended" | "maxAgents" | "maxMinutes"> {
   repo: string;
   /** What agents run on unless the person names another tool. */
   tool?: string;

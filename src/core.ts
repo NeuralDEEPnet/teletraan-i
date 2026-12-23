@@ -6,13 +6,12 @@ import { shelfTools, teamTools, type Shelf, type Team } from "./coordinator.ts";
 import { findName, namesOf, nothingLeft, type LeftOut } from "./folder.ts";
 import { openGate, type Gate } from "./gate.ts";
 import { askWhatIsLeft } from "./plan.ts";
-import { pictureTool, type Album, type Camera, type Picture } from "./pictures.ts";
 import { commandsOf, Race, type Result, type Rules } from "./race.ts";
 import { isInside, programsAround } from "./reach.ts";
 import { risks, type Risk } from "./risk.ts";
 import { checkParts } from "./store.ts";
 import { ask, type AgentEvent, type AgentRun, type Answer, type ApprovalRequest, type Outcome, type Packages, type Provider, type Readiness, type RunOptions, type UsedUp } from "./types.ts";
-import { catchUp, changedFiles, changeSummary, countUncommitted, createWorkspace, ignoredBy, newsOf, placeForPackages, placeForPictures, startAt, takeIn, takeSnapshot, topOf, type News, type Start, type Workspace } from "./workspace.ts";
+import { catchUp, changedFiles, changeSummary, countUncommitted, createWorkspace, ignoredBy, newsOf, placeForPackages, startAt, takeIn, takeSnapshot, topOf, type News, type Start, type Workspace } from "./workspace.ts";
 
 const names = [
   "Heron", "Swift", "Plover", "Merlin", "Kestrel", "Tern", "Curlew", "Avocet", "Dunlin", "Fulmar", "Lapwing", "Petrel",
@@ -49,8 +48,6 @@ export interface Agent {
   ideas?: string[];
   workspace?: Workspace;
   sessionId?: string;
-  /** What it took for the person to see, the newest one last. */
-  pictures?: Picture[];
 }
 
 export interface Asked {
@@ -111,8 +108,6 @@ export type RoomEvent =
   | ({ type: "told"; text: string; by?: string } & Manner)
   /** How a race goes, and what came of it. */
   | { type: "race"; text: string; result?: Result }
-  /** Something to look at. */
-  | ({ type: "picture" } & Picture)
   | { type: "working"; path: string; branch: string }
   | ({ type: "asked" } & Asked);
 
@@ -159,8 +154,6 @@ export interface RoomOptions {
   maxSteps?: number;
   /** Where the agents' copies go. */
   worktrees: string;
-  /** Lets agents see what they build. Without it, they can't. */
-  camera?: Camera;
 }
 
 interface Job extends Saved, Manner {
@@ -577,27 +570,11 @@ export class ControlRoom {
     const { parts, left, outgrown } = agent.workspace!;
     const canAsk = parts !== undefined && !parts.includes(".") && !agent.onTeam;
     const place: Place = { top: agent.repo, parts, left, outgrown, canAsk };
-    const { camera } = this.#options;
-    const tools = [...(this.race?.toolsOf(agent) ?? []), ...(camera ? [pictureTool(this.#album(job, camera))] : []), ...(canAsk ? shelfTools(this.#shelf(job)) : [])];
-    if (!agent.coordinates) return { instructions: forAgent(asksFirst, canDownload, place, camera !== undefined), ...(tools.length > 0 && { tools }) };
+    const tools = canAsk ? shelfTools(this.#shelf(job)) : [];
+    const ofRace = this.race?.toolsOf(agent) ?? [];
+    if (!agent.coordinates) return { instructions: forAgent(asksFirst, canDownload, place), ...((canAsk || ofRace.length > 0) && { tools: [...ofRace, ...tools] }) };
     const ready = (await this.tools()).filter(({ readiness }) => readiness.state === "ready").map(({ provider }) => provider.id);
-    return { instructions: forCoordinator(asksFirst, canDownload, place, camera !== undefined, ready), tools: [...teamTools(this.#team(job), this.#options.providers.map(({ id }) => id)), ...tools] };
-  }
-
-  /** Lets an agent see what it built, and show that to the person. */
-  #album(job: Job, camera: Camera): Album {
-    const { agent } = job;
-    return {
-      camera,
-      copy: agent.workspace!.path,
-      ...(agent.coordinates && { copyOf: (name: string) => this.#helper(name).agent.workspace!.path }),
-      folder: placeForPictures(agent.workspace!),
-      onLook: (about, picture) => {
-        if (!picture) return this.#record(job, { type: "tool", tool: "look", detail: about });
-        agent.pictures = [...(agent.pictures ?? []), picture].slice(-50);
-        this.#record(job, { type: "picture", ...picture });
-      },
-    };
+    return { instructions: forCoordinator(asksFirst, canDownload, place, ready), tools: [...teamTools(this.#team(job), this.#options.providers.map(({ id }) => id)), ...tools] };
   }
 
   /** Lets an agent see names in a folder that is too big for a copy, and ask for parts of it. */
@@ -642,14 +619,12 @@ export class ControlRoom {
     }
   }
 
-  /** Finds one of the coordinator's agents, as it calls them. */
-  #helper(name: string): Job {
-    const job = this.#jobs.find(({ agent }) => agent.onTeam && agent.name.toLowerCase() === name.toLowerCase());
-    if (!job) throw new Error(`You have no agent called ${name}.`);
-    return job;
-  }
-
   #team(lead: Job): Team {
+    const find = (name: string): Job => {
+      const job = this.#jobs.find(({ agent }) => agent.onTeam && agent.name.toLowerCase() === name.toLowerCase());
+      if (!job) throw new Error(`You have no agent called ${name}.`);
+      return job;
+    };
     // Without this, a coordinator that goes in circles could spend the person's whole plan.
     const count = (tasks = 1) => {
       const most = this.#options.maxSteps ?? 20;
@@ -686,7 +661,7 @@ export class ControlRoom {
         return this.race.choose(name, why);
       },
       message: async (name, text) => {
-        const job = this.#helper(name);
+        const job = find(name);
         if (this.race?.holds(job.agent)) throw new Error(`${job.agent.name} is in the race. You get everything when that is over.`);
         count();
         this.#tell(job, text, lead.agent.name);
@@ -694,7 +669,7 @@ export class ControlRoom {
         return `${job.agent.name} ${job.again ? "reads it when it finishes what it is doing" : "is working on it"}.`;
       },
       stop: async (name) => {
-        const job = this.#helper(name);
+        const job = find(name);
         await this.#stop(job, `${lead.agent.name} stopped it.`, true);
         return `${job.agent.name} was stopped.`;
       },

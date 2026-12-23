@@ -1,11 +1,9 @@
-import { basename } from "node:path";
 import { aboutBuild, outcomeOf } from "../builds.ts";
 import { clean, describe, matching, readLine, type How } from "../console.ts";
 import { isBusy, type Agent, type Entry } from "../core.ts";
 import { nameOf, type Project } from "../folder.ts";
 import { lastEntries } from "../log.ts";
 import type { Situation } from "../next.ts";
-import type { Camera } from "../pictures.ts";
 import { standingOf } from "../race.ts";
 import { nameOf as websiteOf, targetOf, unsentOf } from "../remote.ts";
 import { logFile, openRoom } from "../room.ts";
@@ -25,8 +23,6 @@ export interface Desk {
   lookAgain(): void;
   /** The page on GitHub that shows the builds. */
   buildsPage(): string | undefined;
-  /** Where a picture is that an agent took for the person. */
-  pictureFile(agent: string, name: string): string | undefined;
   /** Stops every agent, and lets go of the project. */
   close(): Promise<void>;
 }
@@ -46,10 +42,9 @@ const most = 4000;
 const cleaned = <T>(value: T): T => JSON.parse(JSON.stringify(value), (_, part) => (typeof part === "string" ? clean(part) : part));
 
 /** Runs one project for one window. Knows nothing about windows. */
-export function openDesk({ top: repo, store }: Project, tools: () => Situation["tools"], { onEntry, onCall, onChange }: Listener, camera?: Camera): Desk {
+export function openDesk({ top: repo, store }: Project, tools: () => Situation["tools"], { onEntry, onCall, onChange }: Listener): Desk {
   const { room, console, autopilot, builds, close } = openRoom({
     repo,
-    camera,
     attended: true,
     onPlan: () => onChange(),
     onBuilds: () => void refresh(),
@@ -80,9 +75,9 @@ export function openDesk({ top: repo, store }: Project, tools: () => Situation["
   let scores = "";
 
   const viewOf = (agent: Agent): AgentView => {
-    const { id, name, provider, task, coordinates, onTeam, asksFirst, message, workspace, pictures = [] } = cleaned(agent);
+    const { id, name, provider, task, coordinates, onTeam, asksFirst, message, workspace } = cleaned(agent);
     const about = changes.get(id) ?? { changes: "none", files: 0, canUndo: false };
-    return { id, name, provider, task, coordinates, onTeam, asksFirst, message, standing: room.standing(agent), branch: workspace?.branch, seesNames: !onTeam && workspace?.parts?.includes(".") === false, pictures: pictures.map(({ text, width, height, file }) => ({ name: basename(file), text, width, height })), ...about };
+    return { id, name, provider, task, coordinates, onTeam, asksFirst, message, standing: room.standing(agent), branch: workspace?.branch, seesNames: !onTeam && workspace?.parts?.includes(".") === false, ...about };
   };
 
   const viewOfBuilds = (): DeskView["builds"] => {
@@ -200,7 +195,6 @@ export function openDesk({ top: repo, store }: Project, tools: () => Situation["
         (await lastEntries(logFile, matching(words.split(/\s+/).filter(Boolean)), 300)).map((entry) => ({ at: entry.at, text: describe(entry) })),
     },
     buildsPage: () => builds.page,
-    pictureFile: (id, name) => room.agents.find((agent) => agent.id === id)?.pictures?.find(({ file }) => basename(file) === name)?.file,
     trail,
     busy: () => room.agents.filter(isBusy).length,
     refresh,

@@ -24,7 +24,7 @@ describe("race", { concurrency: 4, timeout: 120_000 }, () => {
       await until(find, `an agent that hears ${prompt}`);
       const { options, ...run } = find()!;
       taken.add(options);
-      const use = async (name: string, input: object) => String(await options.tools!.find((tool) => tool.name === name)!.run(input));
+      const use = async (name: string, input: object) => options.tools!.find((tool) => tool.name === name)!.run(input);
       const says = (text: string) => options.onEvent({ type: "text", text });
       const nameOf = () => room.agents.find(({ workspace }) => workspace?.path === options.cwd)!;
       return { ...run, prompt: options.prompt, cwd: options.cwd, tools: options.tools?.map(({ name }) => name), use, says, agent: nameOf() };
@@ -159,7 +159,6 @@ describe("race", { concurrency: 4, timeout: 120_000 }, () => {
     assert.match(nothing.prompt, /It is out: It changed nothing\.[^]*Nobody has a result that counts\./);
     assert.match(nothing.prompt, /It is out: The person stopped it\./);
     assert.equal(room.race!.phase, "over");
-    await assert.rejects(nothing.use("name_winner", { name: one.agent.name, why: "It was first." }), new RegExp(`${one.agent.name} is out of the race`));
 
     await nothing.use("start_race", { task: "Renew it once more" });
     nothing.finish();

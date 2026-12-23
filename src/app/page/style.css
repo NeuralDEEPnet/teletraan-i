@@ -317,22 +317,6 @@ textarea { padding: 9px 12px; resize: none; field-sizing: content; line-height: 
 .diff .added { background: #2f8fd033; color: #d3f1ff; }
 .diff .removed { background: #a3152044; color: var(--rose); }
 .diff .place { color: var(--line); }
-/* Pictures of what agents built. */
-figure { --high: 300px; --wide: min(100%, var(--high) * var(--ratio)); margin: 0; }
-figure button { display: block; width: var(--wide); padding: 0; border: 1.5px solid var(--line); border-radius: 6px; background: #fff; cursor: zoom-in; overflow: hidden; }
-figure button:hover { border-color: #fff; }
-figure img { display: block; width: 100%; height: auto; aspect-ratio: var(--ratio); object-fit: cover; object-position: top; }
-figcaption { margin-top: 4px; font-size: 14px; line-height: 1.35; color: var(--dim); overflow-wrap: anywhere; }
-.gallery { display: flex; align-items: flex-start; gap: 12px; padding: 4px 0 8px; overflow-x: auto; scrollbar-color: var(--line) transparent; scrollbar-width: thin; }
-.gallery figure { --high: 150px; --wide: calc(var(--high) * var(--ratio)); flex: none; width: max(112px, var(--wide)); }
-.columns .gallery figure { --high: 262px; --wide: min(100%, var(--high) * var(--ratio)); width: min(100%, max(150px, var(--high) * var(--ratio))); }
-dialog:has(.big) { width: fit-content; max-width: calc(100vw - 60px); min-width: min(420px, calc(100vw - 60px)); }
-.big { margin-top: 12px; border-radius: 6px; overflow: auto; scrollbar-color: var(--line) transparent; }
-.big img { display: block; width: auto; height: auto; max-width: 100%; max-height: calc(100vh - 250px); margin: 0 auto; background: #fff; }
-.big.tall { max-height: calc(100vh - 250px); }
-.big.tall img { max-height: none; }
-dialog .actions .quiet { align-self: center; }
-
 .limits ul { margin-top: 4px; }
 .limits li { position: relative; padding: 2px 0 2px 18px; }
 .limits li::before { content: ""; position: absolute; left: 3px; top: .65em; width: 7px; height: 7px; background: var(--work); }
@@ -392,7 +376,6 @@ kbd { font: 13px var(--face); }
 .note p { overflow: auto; max-height: 36vh; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 dialog { width: min(560px, calc(100vw - 60px)); max-height: calc(100% - 60px); margin: auto; padding: 22px 26px 24px; overflow: auto; }
-dialog { scrollbar-color: var(--line) transparent; scrollbar-width: thin; }
 dialog::backdrop { background: #2b0e02bb; }
 dialog h2 { font-size: 23px; }
 dialog h3 { margin-top: 18px; }

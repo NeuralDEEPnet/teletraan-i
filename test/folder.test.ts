@@ -440,7 +440,7 @@ describe("a job in a folder without Git", { concurrency: 4, timeout: 120_000 }, 
     };
     const list = async () => (await desk.next()).map(({ title }) => title);
     const notices = () => log.flatMap((entry) => (entry.type === "notice" ? entry.text : []));
-    const use = async (run: number, name: string, input: unknown) => String(await runs[run]!.options.tools!.find((tool) => tool.name === name)!.run(input));
+    const use = (run: number, name: string, input: unknown) => runs[run]!.options.tools!.find((tool) => tool.name === name)!.run(input);
     return { folder, room, runs, type, list, notices, use, log, text: (name: string) => readFileSync(join(folder, name), "utf8") };
   };
 

@@ -2,7 +2,6 @@ import type { Build, Builds } from "../builds.ts";
 import type { How } from "../console.ts";
 import type { Agent, Entry, Pending, Standing } from "../core.ts";
 import type { Step } from "../next.ts";
-import type { Picture } from "../pictures.ts";
 import type { Left } from "../plan.ts";
 import type { Lane, Race } from "../race.ts";
 import type { Unsent } from "../remote.ts";
@@ -109,13 +108,6 @@ export interface AgentView extends Pick<Agent, "id" | "name" | "provider" | "tas
   branch?: string;
   /** Whether it can see the names of everything in the person's folder, because that is too big for a copy. */
   seesNames: boolean;
-  /** What it took for the person to see, the newest one last. */
-  pictures: PictureView[];
-}
-
-/** A picture of a page that an agent made. The page gets it at /pictures/, then the agent's id, then its name. */
-export interface PictureView extends Pick<Picture, "text" | "width" | "height"> {
-  name: string;
 }
 
 export interface RequestView extends ApprovalRequest, Pick<Pending, "number" | "risks" | "isRepeat" | "asksFirst"> {

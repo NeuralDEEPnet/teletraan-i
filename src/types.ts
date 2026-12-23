@@ -41,16 +41,7 @@ export interface HostTool {
   name: string;
   description: string;
   input: ZodRawShape;
-  /** Whether it can answer with a picture. */
-  isVisual?: boolean;
-  run(input: any): Promise<string | Shown>;
-}
-
-/** An answer with something to look at. */
-export interface Shown {
-  text: string;
-  /** A JPEG. */
-  picture: Buffer;
+  run(input: any): Promise<string>;
 }
 
 /** What sandboxed commands need besides the copy, above all to get packages. */

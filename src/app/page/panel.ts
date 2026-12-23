@@ -4,7 +4,6 @@ import type { Answer } from "../../types.ts";
 import type { AgentView, ChangeView, RequestView } from "../view.ts";
 import { bring } from "./acts.ts";
 import { buildsPanel } from "./builds.ts";
-import { gallery, thumb } from "./gallery.ts";
 import { nextList } from "./next.ts";
 import { firstLine, icon, pill, written } from "./parts.ts";
 import { agents, call, change, changeAndThen, coordinator, firstTitle, isAnyReady, listed, plural, requestsOf, run, selected, settling, toolName, trailOf, ui, view } from "./state.ts";
@@ -126,7 +125,6 @@ function saying(entry: Entry, agent: AgentView): ComponentChild {
     case "text": return h("div", { class: "said" }, written(entry.text));
     case "notice": return h("p", { class: "notice" }, entry.text);
     case "race": return h("p", { class: "notice" }, h("b", null, "Race: "), entry.text);
-    case "picture": return thumb(agent.id, { ...entry, name: entry.file.split(/[\\/]/).at(-1)! });
     case "approval": return h("p", { class: "event" }, icon(entry.answer.allow ? "finished" : "stuck"), h("span", null, `${decided(entry.answer)}: `, h("code", null, firstLine(entry.request.detail)), !entry.answer.allow && entry.answer.reason && ` ${entry.answer.reason}`));
     case "finished": return h("p", { class: `event ${entry.outcome}` }, icon({ completed: "finished", stopped: "stopped", failed: "stuck" }[entry.outcome] as "finished"),
       h("span", null, { completed: "Finished", stopped: "Stopped", failed: "Stuck" }[entry.outcome], entry.message ? `: ${entry.message}` : ".", entry.files ? ` ${plural(entry.files, "file")} changed so far.` : ""));
@@ -202,7 +200,6 @@ function changesTab(agent: AgentView): ComponentChild {
   }[agent.changes];
   return h("div", { class: "changes" },
     h("p", { class: "quiet" }, about),
-    gallery(agent),
     agent.changes !== "merged" && found.advice && h("p", { class: "advice" }, found.advice),
     found.files.map(({ file, added, removed }) =>
       h("details", { key: file, onToggle: (event: Event) => (event.currentTarget as HTMLDetailsElement).open && !diffs.has(file) && void loadDiff(agent.id, file) },

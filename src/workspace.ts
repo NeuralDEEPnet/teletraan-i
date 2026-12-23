@@ -30,8 +30,6 @@ export interface Workspace {
 
 /** What an agent's commands need besides its copy. It is next to the copy, and goes with it. */
 const packagesOf = ({ path }: Workspace) => ({ folder: `${path}.packages`, notes: `${path}.notes`, certificates: `${path}.pem` });
-/** Where the pictures go that an agent takes for the person. Its commands can't change them there. */
-export const placeForPictures = ({ path }: Workspace): string => `${path}.pictures`;
 
 /** Makes a place for the packages that an agent's commands download, and for what gets them through the gate. */
 export async function placeForPackages(workspace: Workspace, gate?: Gate): Promise<Packages> {
@@ -288,7 +286,7 @@ export async function standing(workspace: Workspace, repo: string): Promise<"onl
 export async function removeWorkspace(workspace: Workspace, keepBranch: boolean): Promise<void> {
   const { commonDir, path, branch } = workspace;
   await git(["--git-dir", commonDir, ...noPrograms, "worktree", "remove", "--force", path]);
-  for (const place of [...Object.values(packagesOf(workspace)), placeForPictures(workspace)]) await rm(place, { recursive: true, force: true });
+  for (const place of Object.values(packagesOf(workspace))) await rm(place, { recursive: true, force: true });
   if (!keepBranch) await git(["--git-dir", commonDir, ...noPrograms, "branch", "--quiet", "-D", branch]);
   // Nobody needs the store of an agent once it has no copy, nothing to take back, and nothing that could not be put back.
   const isInUse = !isOfAgent(commonDir) || (await readdir(commonDir).catch(() => [])).some(isKept) || (await readdir(join(commonDir, "worktrees")).catch(() => [])).length > 0 || (await mergesIn(commonDir)).length > 0;
