@@ -41,6 +41,23 @@ describe("what the person says", () => {
     assert.equal(mend("The television runs on electron, said Teletron."), "The television runs on electron, said Teletraan.");
   });
 
+  test("what is left when the first word was lost", () => {
+    check(calm, [
+      ["What going on?", { does: "status" }], ["Going on?", { does: "status" }], ["Is going on?", { does: "status" }], ["Is Heron doing?", { does: "status", name: "Heron" }], ["Is next?", { does: "next" }], ["Did Heron change?", { does: "changes", name: "Heron" }],
+      ["Me the log.", { does: "log", words: "" }], ["Me the changes.", { does: "changes", name: undefined }], ["Me Heron.", tell("Me Heron.")], ["Heron doing?", { does: "status", name: "Heron" }],
+    ]);
+    check(asked, [["Does it want?", { does: "request" }], ["It want?", tell("It want?")]]);
+    // One word alone can mean too much, and nothing that does something is guessed.
+    for (const text of ["Next.", "It.", "Everyone.", "To GitHub.", "The build."]) assert.notEqual(understand(text, calm).does, "stop all", text);
+    check(calm, [["Everyone.", tell("Everyone.")], ["To GitHub.", tell("To GitHub.")]]);
+  });
+
+  test("a name that was heard as two words", () => {
+    check(calm, [["Stop here on.", { does: "stop", name: "Heron" }], ["Stop here and", { does: "stop", name: "Heron" }], ["Stop hearing.", { does: "stop", name: "Heron" }], ["How is here on doing?", { does: "status", name: "Heron" }]]);
+    check(calm, [["Stop here.", { does: "stop", name: undefined }]]);
+    for (const text of ["Stop there and then.", "Open the menu and close it."]) check(calm, [[text, tell(text)]]);
+  });
+
   test("anything more than an order goes to an agent, word for word", () => {
     for (const text of [
       "Stop using tabs in this file.", "Approve the design and go on with the next page.", "Merge the two functions in cart.ts.", "Push the button to the left.", "Fix the invoice total when a discount is over 100.",

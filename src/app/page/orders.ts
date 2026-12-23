@@ -87,14 +87,14 @@ const sentences: [means: (part: string | undefined, situation: Situation) => Ord
   [() => ({ does: "refuse", why: "" }), `(no )?(refuse|refused|deny|denied|reject|decline)${it}`],
 
   [() => ({ does: "stop all" }), "(stop|halt|freeze) (all|everyone|everybody|everything|them|them all|all of (them|you)|all( the)? agents|the agents|all work)", "emergency stop", "all stop", "everybody stop", "everyone stop"],
-  [(name) => ({ does: "stop", name }), "(stop|halt)( it| that| this| working)*", "(stop|halt) NAME"],
+  [(name) => ({ does: "stop", name }), "(stop|halt)( it| that| this| working| here)*", "(stop|halt) NAME"],
 
   [() => ({ does: "next" }), "what (is|comes) next", "what next", `${the}next steps?`, `(what are|${show}) ${the}(next steps|options|ideas)`, "what (can|should|could) (i|we) do( next)?", "any ideas"],
   [(word, { steps }) => (steps > 0 && !doubtful.test(word!) ? { does: "step", number: numberOf(word!) } : undefined), `(do |take |pick |choose |lets do |go with )?(the )?${number}( one)?`],
   [(word) => ({ does: "step", number: numberOf(word!) }), `(do |take |pick |choose |lets do |go with )?(number|option|step|idea) ${number}`],
 
   [(name) => ({ does: "status", name }), "(what|how) is NAME( doing| going| up to| working on)*", "is NAME (done|finished|stuck|ready|busy|working)( yet)?", "what did NAME (do|say|find|find out)"],
-  [() => ({ does: "status" }), "(a |the )?(status|report|update|news)( report| update)?( please)?", "(give me|whats|what is) (a|the|an|your) (status|report|update|news)( report| update)?", "any (news|updates?)", "what is (going on|happening|up|new)", "how is it going", "how are (things|we|you|they)( doing| going)?", "where are we", "who (is (working|busy|stuck|done|asking)|needs me|needs what)", "what (are|is) (you|they|everyone|everybody|the agents) (doing|working on|up to)", "are (you|they|we) (all )?(done|finished|ready)( yet)?", "is (anyone|anybody|everyone|everybody) (done|finished|stuck|ready)( yet)?"],
+  [() => ({ does: "status" }), "(a |the )?(status|report|update|news)( report| update)?( please)?", "(give me|whats|what is) (a|the|an|your) (status|report|update|news)( report| update)?", "any (news|updates?)", "what (is )?(going on|happening|up|new)", "how is it going", "how are (things|we|you|they)( doing| going)?", "where are we", "who (is (working|busy|stuck|done|asking)|needs me|needs what)", "what (are|is) (you|they|everyone|everybody|the agents) (doing|working on|up to)", "are (you|they|we) (all )?(done|finished|ready)( yet)?", "is (anyone|anybody|everyone|everybody) (done|finished|stuck|ready)( yet)?"],
   [() => ({ does: "request" }), "what (does|do) (it|he|she|they|you|NAME) want", "what (is|are) (it|he|she|they|you|NAME) asking( for)?", "read (it|that|this|the request)( to me| out| out loud| aloud| again)*", "what is (the request|the question|it about)"],
 
   [(name) => ({ does: "changes", name }), `((${show}|what are|read) )?${the}changes`, "what (has |is )?changed", "what did (you|it|he|she|they) change", "what (did|has) NAME changed?", `(${show}|what are|read) (the )?changes (of|by|from) NAME`, `(${show} )?NAMEs changes`],
@@ -166,18 +166,38 @@ export function understand(text: string, situation: Situation): Order {
   return { does: "tell", text: mended };
 }
 
+/** What only shows or tells something. */
+const isHarmless = ({ does }: Order) => ["next", "request", "status", "changes", "builds", "log", "race"].includes(does);
+
 /** The order in these words, if all of them together are one. */
 function read(words: string[], situation: Situation): Order | undefined {
   let line = words.join(" ");
   while (fillers.test(line)) line = line.replace(fillers, "");
   while (endings.test(line)) line = line.replace(endings, "");
+  const found = match(line, situation);
+  if (found) return found;
+  // Whoever starts to talk before the microphone is on loses the first word.
+  for (const lost of ["what", "what is", "how", "show", "show me"]) {
+    const order = match(`${lost} ${line}`, situation);
+    if (order && isHarmless(order) && line.includes(" ")) return order;
+  }
+  return undefined;
+}
+
+function match(line: string, situation: Situation): Order | undefined {
   const all = [lead, ...situation.names];
-  // As it was said, and with each word that sounds like the name of an agent as that name.
-  const named = line.split(" ").map((word) => plain(nameLike(word, all) ?? nameLike(word.replace(/s$/, ""), all)?.concat("s") ?? word)).join(" ");
+  const words = line.split(" ");
+  // As it was said, and with each word that sounds like the name of an agent as that name. A name can also be heard as two
+  // words, such as "here on".
+  const lines = [line, words.map((word) => plain(nameLike(word, all) ?? nameLike(word.replace(/s$/, ""), all)?.concat("s") ?? word)).join(" ")];
+  for (const [index, word] of words.entries()) {
+    const name = words.length > 2 && index > 0 && index < words.length - 1 ? nameLike(word + words[index + 1]!, all) : undefined;
+    if (name) lines.push([...words.slice(0, index), plain(name), ...words.slice(index + 2)].join(" "));
+  }
   for (const [means, ...ways] of sentences) {
     for (const way of ways) {
       const pattern = new RegExp(`^(?:${way.replaceAll("NAME", `(?<name>${all.map(plain).join("|")})`)})$`);
-      const match = line.match(pattern) ?? named.match(pattern);
+      const match = lines.map((line) => line.match(pattern)).find(Boolean);
       if (!match) continue;
       const name = all.find((one) => plain(one) === match.groups?.name);
       const order = means(name ?? match.findLast((part) => part !== undefined && new RegExp(`^${number}$`).test(part)), situation);

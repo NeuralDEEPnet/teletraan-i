@@ -263,4 +263,4 @@ What it takes to talk isn't part of this project. The app gets it from its maker
 - [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) runs the models below. Apache 2.0.
 - [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA understands you. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The makers of sherpa-onnx [made it smaller](https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8).
 - [Silero VAD](https://github.com/snakers4/silero-vad) notices when you talk. MIT.
-- [Supertonic 2](https://huggingface.co/Supertone/supertonic-2) by Supertone speaks. Its code is under MIT, and its model under OpenRAIL-M, which says what nobody may use it for. The makers of sherpa-onnx [made it smaller](https://huggingface.co/csukuangfj2/sherpa-onnx-supertonic-tts-int8-2026-03-06), too.
+- [Supertonic 3](https://huggingface.co/Supertone/supertonic-3) by Supertone speaks. Its code is under MIT, and its model under OpenRAIL-M, which says what nobody may use it for. The makers of sherpa-onnx [made it smaller](https://huggingface.co/csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11), too.
