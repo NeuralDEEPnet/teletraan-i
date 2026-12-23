@@ -72,7 +72,7 @@ export function talkPage(): ComponentChild[] {
         ]
       : [
           h("p", null, about),
-          h("p", { class: "quiet" }, `What you say never leaves this computer. For that, Teletraan I needs a program and its voices once: ${size}, from npm and Hugging Face. While you talk, it takes 1 GB of memory.`),
+          h("p", { class: "quiet" }, `Your voice never leaves this computer. For that, Teletraan I needs a program and its voices once: ${size}, from npm and Hugging Face. While you talk, it takes 1 GB of memory.`),
         ]),
     trouble && h("p", { class: "advice" }, trouble),
     state === "getting" && h("div", { class: "progress" }, h("progress", { max: 100, value: percent(), "aria-label": "Here so far" }), h("span", null, `${percent()}% of ${size}. You can go on with your work.`)),

@@ -4,7 +4,12 @@
 
 A control room for coding agents. Say what you want done, and Teletraan I plans it, runs Claude Code and Codex agents side by side, checks their work and brings it together for you to review. It works in any folder, with Git or without. Every agent works freely inside its own copy of your files, and anything that would leave that copy asks you first.
 
-![The control room. In the middle is the main display, with a big number 1 for the one agent that needs you. On the left are four agents, and below them a board of lamps for the builds on Windows, macOS and Linux. On the right, one of them asks to run "git push", and there are buttons to approve and refuse.](docs/app.webp)
+![The control room. In the middle is the main display, with a big number 1 for the one agent that needs you. On the left are four agents, and below them a board of lamps for the builds on Windows, macOS and Linux. On the right, one of them asks to run "git push", and there are buttons to approve and refuse. At the bottom is a big key to talk to it.](docs/app.webp)
+
+- **[Talk](#talk) to it.** Hold a key and say what you want. It answers out loud, and your voice stays on your computer.
+- **[Race](#race) for the better result.** Two agents do the same task, others try to break what they made, and you get the better one.
+- **[See](#pictures) what they built.** Agents open their work, try it like a person would, and show you pictures.
+- **Say things [once](#memory).** What you or an agent learned about a project, every agent knows from then on, on every tool.
 
 **Status: early, but it does real work.** It has a desktop app and a command line, for Windows, macOS and Linux.
 
@@ -102,7 +107,7 @@ Hold `Space` or the **Talk** key, say what you want done, and let go. Or tap it,
 | "Remember that prices are in cents." and "What do you remember?" | [Keeps it in mind](#memory) for every agent, and shows you everything it knows |
 | Anything else, such as "The invoice total is wrong when a discount is over 100. Fix it, and add a test." | Goes to Teletraan, or to the agent that is open, word for word |
 
-- **What you say never leaves your computer.** A program there turns it into text. Nothing is recorded or kept, and the microphone is only open while you talk.
+- **Your voice never leaves your computer.** A program there turns it into text, and your tools only get that, as if you had typed it. No sound is kept, and the microphone is only open while you talk.
 - **It understands English and 24 more languages of Europe**, from Bulgarian to Ukrainian. The short orders above work in English, and it speaks English.
 - **A yes is as careful as with a key.** You must have the whole request on the screen, and it only counts for the one that you saw when you began to talk. What can't be undone takes two separate yeses.
 - **The first time, it gets a program and its voices**, 0.8 GB from npm and Hugging Face, once you say so. While you talk, it needs about 1 GB of memory. Ten minutes later it lets go of that.

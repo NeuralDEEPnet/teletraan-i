@@ -78,7 +78,7 @@ TypeScript on Node, because the official ways to run both tools work well from i
 
 ## How talking works
 
-- **What the person says stays on their computer.** The models that hear and speak run there, in a program of its own next to the app. The app starts it when somebody talks, and ends it after ten quiet minutes, because it takes a gigabyte of memory. Nothing of the sound is written down.
+- **The person's voice stays on their computer.** The tools only get the text. The models that hear and speak run there, in a program of its own next to the app. The app starts it when somebody talks, and ends it after ten quiet minutes, because it takes a gigabyte of memory. Nothing of the sound is written down.
 - **We know every file by its checksum.** They come from npm and Hugging Face, when the person asks for them. One that is cut off goes on where it stopped. One that isn't what we know is deleted. If the program ever ends by itself, the next try looks through all of the files and gets the bad ones again.
 - **The microphone is only open while the person holds the key,** or after a tap until they stop talking. There is no word that wakes it up: for that, it would have to listen all the time.
 - **Only a whole sentence is an order.** "Stop Heron" stops Heron. "Stop using tabs in this file" is a message. In doubt, it is a message, word for word, and a yes or a no only counts while something is asked. So what somebody says can be misheard, but an order that nobody gave is rare.
