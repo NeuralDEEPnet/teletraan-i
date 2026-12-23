@@ -1,0 +1,17 @@
+name: Probe
+on: push
+permissions:
+  contents: read
+jobs:
+  voice:
+    strategy: { fail-fast: false, matrix: { way: ['["8"]', '["16"]', '["8","0.9"]', '["8","1","","  "]', '["32"]', '["8","1","... "," ..."]'] } }
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci 2>&1 | tail -1
+      - run: node probe/voice.ts > said.txt 2>&1 || echo "::ended with $?" >> said.txt; grep "^::\|rror" said.txt | sed 's/^:://' | cut -c1-300
+        env: { WAY: "${{ matrix.way }}" }
