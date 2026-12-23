@@ -23,6 +23,7 @@ This is what makes several agents at once useful: they don't stop for every smal
 | Any folder: a repo, a folder without Git, a whole drive | Works |
 | Taking back a merge | Works |
 | A race of two tools on the same task | Works |
+| Agents that look at what they built, and show you pictures of it | Works, in the app, for pages that need no server |
 | Command line | Works |
 | Desktop app | Works |
 | Talking with it, and hearing its answers | Works, in the app |
@@ -56,6 +57,7 @@ The tests drive the real app, Claude Code 2.1.354 and Codex 0.179.0 against scri
 - **Command line** (`src/cli.ts`): the console in a terminal.
 - **App** (`src/app`): the console in a window, on Electron. Its buttons send the same commands that you can type.
 - **Speech** (`src/app/speech.ts`, `src/app/listener.ts`): the program that hears and speaks, and how it gets here.
+- **Camera** (`src/pictures.ts`, `src/app/camera.ts`, `src/app/viewer.ts`): opens a page that an agent built, uses it, and takes pictures of it.
 - **Orders** (`src/app/page/orders.ts`, `src/app/page/obey.ts`): what the person means when they talk, and doing it.
 - **Guard** (`src/process.ts`): on macOS and Linux, a small process that ends all agents when Teletraan I is killed. Windows does that by itself.
 
@@ -108,6 +110,19 @@ Two agents do the same task, so that the person gets the better result. The core
 - **The person has the last word.** They see both next to each other, and can take the other one, also later.
 - **It only starts when the person asks for it,** because it uses several times as much of their plans. It counts as four pieces of work against the coordinator's limit.
 - **The log keeps who won,** so that the person sees over time which tool is better at their project. A tool that raced against itself doesn't count.
+
+## How pictures are taken
+
+An agent asks for a picture with a tool: which page of its copy, how wide and high, and what to do there first, such as a click. It gets the picture, and everything that went wrong on the page. With a few words about what it shows, the person gets it too.
+
+- **A page is the work of a model, so it gets no network at all.** Otherwise it would be a way around the sandbox: a script on it could send out what the agent's own commands can't. The page is opened by a program of its own, which looks up no names, because a name alone can carry something out. Every request has to be for a file, and everything else is refused by us, by the browser and by a proxy that doesn't exist.
+- **It shows files of the copy and nothing else.** Each file is opened first and then checked for where it really is, because an agent can put a link there, and change it at any time.
+- **It works like the web server that most projects end up on.** The page thinks it is on a website, `/about` finds `about.html`, and an app with a single page gets that one for every address. A wrong name is an error that tells which pages there are.
+- **Every look starts from nothing.** It has its own cookies and storage, and leaves nothing behind.
+- **An agent finds things as a person would,** by the words on them. If it asks for a button that isn't there, it hears which ones are.
+- **The person's pictures are out of reach for the agent's commands.** They lie next to its copy, and go away with it. The app's own page can only load those that an agent took for the person.
+- **A page can't hurt the app.** It has 40 seconds, and what hangs or crashes there ends with the page. The program ends after five quiet minutes.
+- **In a race, the coordinator can look at both results** with the same steps, and the person sees both side by side.
 
 ## How it goes on
 

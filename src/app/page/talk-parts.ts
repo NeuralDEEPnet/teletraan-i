@@ -38,6 +38,7 @@ const orders: [say: string, about: string][] = [
   ["What does it want? Approve.", "Answers a request. If it can’t be undone, say yes twice."],
   ["No, use the other file.", "Refuses it, and says why"],
   ["Stop. Stop Heron. Stop everyone.", "Stops work. All files stay."],
+  ["What does it look like?", "Shows you the newest picture of what was built"],
   ["What changed? Merge it. Undo the merge.", "Brings changes into your files, or out again"],
   ["How is the build? Fix the build. Push it.", "The same as on the screen for builds"],
   ["Autopilot on. Be quiet.", "Turns autopilot or the voice on and off"],
