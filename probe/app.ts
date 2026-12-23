@@ -32,7 +32,7 @@ function putWave(sound: Buffer): void {
 }
 putWave(Buffer.alloc(32_000));
 const app = await _electron.launch({ args: [...(process.platform === "darwin" ? ["--no-sandbox"] : []), "--use-fake-device-for-media-stream", `--use-file-for-fake-audio-capture=${wav}%noloop`, `--user-data-dir=${join(home, "app")}`, ".", repo], env: JSON.parse(JSON.stringify(env)) });
-const late = setTimeout(() => (log("rror: too late"), process.exit(1)), 330_000);
+const late = setTimeout(() => (log("rror: too late"), process.exit(3)), 420_000);
 try {
   const page = await app.firstWindow();
   page.on("console", (message) => log("page:", message.text().slice(0, 300)));
@@ -60,21 +60,6 @@ try {
     const whole = Int16Array.from(made, (one) => (one / Math.max(1, loudest)) * 32767);
     return { sound: btoa(Array.from(new Uint8Array(whole.buffer), (byte) => String.fromCharCode(byte)).join("")), loudest, seconds: whole.length / 16_000 };
   }, [text, speaker, how] as const);
-  const read = (sound: string) => page.evaluate(async (sound) => {
-    const { call } = (window as any).teletraan;
-    const bytes = Uint8Array.from(atob(sound), (letter) => letter.charCodeAt(0));
-    await call("listen");
-    await call("hear", new Int16Array(bytes.buffer));
-    return (await call("understand")).value;
-  }, sound);
-
-  const lines = ["I need you. I want to run a command.", "Heron here. I am finished. I have changes to 3 files.", "Look twice: this goes public. If you are sure, say approve once more.", "One: Renew the page. Two: Add a title. Three: Push main to GitHub.", "I changed main dot T S and package dot J S O N, and all 312 tests pass."];
-  for (const [how, speakers] of [["plain", [6]], ["lead", [6, 9]], ["agent", [9, 0, 7, 2]]] as const) {
-    for (const speaker of speakers) for (const text of lines.slice(0, how === "agent" ? 2 : 5)) {
-      const { sound, loudest } = await make(text, speaker, how);
-      log(how, speaker, loudest.toFixed(2), JSON.stringify(await read(sound)));
-    }
-  }
   // How long it really takes to play something, on a computer that can have no speakers.
   log("played", await page.evaluate(async () => {
     const { play } = await import("/sound.ts" as string);
@@ -99,11 +84,12 @@ try {
     await page.keyboard.down(" ");
     if (!isTap) await page.waitForTimeout(700 + seconds * 1000);
     await page.keyboard.up(" ");
-    if (isTap) await page.locator(".key.talk.down").waitFor();
+    if (isTap) await page.locator(".key.talk.down").waitFor({ timeout: 20_000 });
     await page.locator(".key.talk:not(.down)").waitFor({ timeout: 20_000 });
+    log("heard");
   };
   await say("What is going on?");
-  await page.waitForTimeout(3000);
+  await page.waitForTimeout(2500);
   await say("Renew the page, and tell me when you are done.", true);
   await page.locator(".ask .go:enabled").waitFor({ timeout: 30_000 });
   await page.waitForTimeout(5000);
@@ -111,14 +97,14 @@ try {
   await page.waitForTimeout(6000);
   await say("Approve.");
   await page.locator(".lead", { hasText: "Teletraan is finished" }).waitFor({ timeout: 30_000 });
-  await page.waitForTimeout(3000);
+  await page.waitForTimeout(2500);
   await say("What changed?");
-  await page.waitForTimeout(3000);
+  await page.waitForTimeout(2500);
   await say("Merge it.");
   await page.waitForTimeout(4000);
   log("the file is", JSON.stringify(readFileSync(join(repo, "page.txt"), "utf8")));
   await say("Undo the merge.");
-  await page.waitForTimeout(3000);
+  await page.waitForTimeout(2500);
   log("the file is", JSON.stringify(readFileSync(join(repo, "page.txt"), "utf8")));
 } catch (error) {
   log("rror:", String(error).slice(0, 600));

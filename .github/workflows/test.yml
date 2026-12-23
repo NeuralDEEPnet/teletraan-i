@@ -18,4 +18,5 @@ jobs:
       - if: runner.os == 'Linux'
         run: sh linux-sandbox.sh > /dev/null
       - run: npx install-electron
-      - run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}node probe/app.ts > said.txt 2>&1; grep "^::\|rror" said.txt; if [ "$RUNNER_OS" = Windows ]; then tasklist //FI "IMAGENAME eq node.exe"; tasklist //FI "IMAGENAME eq electron.exe"; else ps -eo pid,ppid,rss,etime,args | grep -i "electron\|listener\|codex\|claude\|/bin/sh" | grep -v grep | cut -c1-200; fi
+      - run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}node probe/app.ts > said.txt 2>&1 || echo "::ended with $?" >> said.txt; grep "^::\|rror" said.txt | sed 's/^:://' | cut -c1-400
+      - run: if [ "$RUNNER_OS" = Windows ]; then tasklist //FI "IMAGENAME eq node.exe"; tasklist //FI "IMAGENAME eq electron.exe"; else ps -eo pid,ppid,rss,etime,args | grep -i "electron\|listener\|codex\|claude\|/bin/sh" | grep -v grep | cut -c1-200; fi

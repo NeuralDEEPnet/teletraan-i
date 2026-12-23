@@ -128,7 +128,6 @@ export function describe(entry: Entry): string {
     case "text": return quote(entry.text, `${name} | `);
     case "tool": return `${name} | [${clean(entry.tool)}] ${short(entry.detail)}`;
     case "notice": return `${name}: ${short(entry.text, 400)}`;
-    case "race": return `Race: ${short(entry.text, 600)}`;
     case "asked": return describeRequest(name, entry);
     case "approval": return `${name}'s request was ${decided(entry.answer)}: ${short(entry.request.detail)}`;
     case "finished": return `${name} ${outcomes[entry.outcome]}${entry.message ? `: ${clean(entry.message)}` : "."}${entry.files ? ` It changed ${count(entry.files, "file")}.` : ""}`;

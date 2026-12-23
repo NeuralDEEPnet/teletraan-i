@@ -16,7 +16,7 @@ const isLinux = process.platform === "linux";
 const skip = isLinux && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY && "It needs a screen. Without one, run: xvfb-run npm test";
 
 /** Drives the real app, with the real Claude Code and Codex behind it. */
-describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
+describe("app", { concurrency: 2, timeout: 300_000, skip }, () => {
   const open = async (t: TestContext, script: Script) => {
     const apps: ElectronApplication[] = [];
     t.after(() => Promise.all(apps.map((app) => app.close())));

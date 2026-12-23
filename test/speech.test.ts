@@ -27,6 +27,8 @@ function pack(files: Record<string, string>, kind = "0"): Buffer {
 interface Habits {
   /** After how many bytes it hangs up, each time. */
   most?: number;
+  /** How much the app has of the file. The server hangs up when all that it sent has arrived, because what is still on its way then gets lost. */
+  here?: () => number;
   /** Whether it can begin in the middle. */
   hasRanges?: boolean;
   /** Whether it says nothing at all. */
@@ -37,7 +39,7 @@ interface Habits {
 async function serve(t: TestContext, files: Record<string, Buffer>, habits: Habits = {}) {
   const asked: { path: string; range?: string }[] = [];
   const server = createServer((request, response) => {
-    const { most = Infinity, hasRanges = true, isSilent } = habits;
+    const { most = Infinity, here = () => Infinity, hasRanges = true, isSilent } = habits;
     const { range } = request.headers;
     asked.push({ path: request.url!, range });
     const content = files[request.url!];
@@ -47,7 +49,7 @@ async function serve(t: TestContext, files: Record<string, Buffer>, habits: Habi
     const rest = content.subarray(from);
     response.writeHead(from > 0 ? 206 : 200, { "content-length": rest.length });
     if (rest.length <= most) return void response.end(rest);
-    response.write(rest.subarray(0, most), () => setTimeout(() => response.destroy(), 20));
+    response.write(rest.subarray(0, most), () => until(() => here() >= from + most).finally(() => response.destroy()));
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => (server.closeAllConnections(), server.close()));
@@ -60,8 +62,8 @@ describe("big files", () => {
   const content = Buffer.from(Array.from({ length: 50_000 }, (_, index) => index % 251));
   const begin = async (t: TestContext, habits?: Habits) => {
     const { home } = setup(t);
-    const server = await serve(t, { "/ears/big": content }, habits);
     let here = 0;
+    const server = await serve(t, { "/ears/big": content }, { ...habits, here: () => here });
     const way: Way = { get: fetch, onBytes: (more) => (here += more), signal: AbortSignal.timeout(20_000), pause: 1 };
     return { ...server, folder: home, file: join(home, "ears", "big"), way, parcel: server.parcel("/ears/big"), here: () => here };
   };
