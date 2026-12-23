@@ -26,8 +26,9 @@ async function examine(window: BrowserWindow, isReady: () => boolean): Promise<v
     tell(name, now);
     if (now === true) { cure = name; break; }
   }
-  const isBad = !was || cure !== "nothing";
-  console.log(`START ${isBad ? "BAD" : "fine"} ready ${was} then ${isReady()} cure ${cure || "none"} ${isBad ? told.join(" | ") + " " + JSON.stringify(app.getGPUFeatureStatus()) : ""}`);
+  const isBad = !was || cure !== "nothing" || !window.isVisible();
+  const isCured = told.filter((line) => /did-start-loading/.test(line)).length > 1;
+  console.log(`START ${isBad ? "BAD" : isCured ? "CURED" : "fine"} ready ${was} then ${isReady()} cure ${cure || "none"} ${isBad || isCured ? told.join(" | ") + " " + JSON.stringify(app.getGPUFeatureStatus()) : ""}`);
   process.stdout.write("", () => app.exit(0));
 }
 let awake: number | undefined;''')
@@ -36,8 +37,7 @@ edit('  window.once("ready-to-show", show);\n', '''  let isReady = false;
   window.once("ready-to-show", () => { isReady = true; if (!process.env.STAY) setTimeout(() => void examine(window, () => isReady), 300); });
   for (const what of ["ready-to-show", "show", "hide", "focus", "blur", "resize"]) window.on(what as "show", () => tell("window", what));
   for (const what of ["did-start-loading", "did-navigate", "did-finish-load", "dom-ready", "render-process-gone", "zoom-changed"]) window.webContents.on(what as "dom-ready", () => tell("contents", what));
-  window.webContents.once("did-finish-load", () => setTimeout(() => void examine(window, () => isReady), 5000));
+  window.webContents.once("did-finish-load", () => setTimeout(() => void examine(window, () => isReady), 12000));
 ''')
-edit("setTimeout(show, 2000)", "setTimeout(() => (tell('would show late', !isShown)), 2000)")
 edit("    window.webContents.setZoomFactor(size);\n", '    window.webContents.setZoomFactor(size);\n    tell("fit", size);\n')
 open(p, "w", encoding="utf8", newline="\n").write(s)

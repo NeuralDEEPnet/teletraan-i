@@ -157,16 +157,17 @@ function openWindow(repo?: string): void {
     webPreferences: { preload: inPage("../preload.cjs"), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false },
   });
   let isShown = false;
-  const show = () => {
-    if (isShown || isLeaving || isEnding || window.isDestroyed()) return;
-    isShown = true;
+  const show = (): boolean => {
+    if (isShown || isLeaving || isEnding || window.isDestroyed()) return false;
     if (place.x !== undefined && settings.place?.isMaximized) window.maximize();
     window.show();
+    return (isShown = true);
   };
   // Not before there is something to see. On a Mac, it would be black until then.
   window.once("ready-to-show", show);
-  // Windows sometimes never says that, and then nobody would ever see the window.
-  window.webContents.once("did-finish-load", () => setTimeout(show, 2000));
+  // On Windows without a graphics card, about one start in a thousand never gets that far, and the window would stay
+  // empty for good. Nothing but loading the page once more helps then.
+  window.webContents.once("did-finish-load", () => setTimeout(() => show() && window.webContents.reload(), 3000));
   const id = window.webContents.id;
   const fit = () => {
     // On a Mac, the page can still get ready after its window is gone.

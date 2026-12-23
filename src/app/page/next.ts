@@ -8,17 +8,13 @@ import { agents, call, change, coordinator, run, settling, view } from "./state.
 const steps = (): Step[] => view.desk?.next ?? [];
 
 /** The list on the screen, and since when it stands there. */
-let shown = { titles: "", since: Infinity };
+let shown = { titles: "", since: 0 };
 /** Whether the list has been there for a moment. Right after it changed, a press was meant for what stood in that place before. */
 function isSettled(): boolean {
   const titles = steps().map(({ title }) => title).join("\n");
   if (titles !== shown.titles) {
-    const list = (shown = { titles, since: Infinity });
-    // From the first picture with it. As long as nobody can see the window, there is none.
-    requestAnimationFrame(() => {
-      list.since = Date.now();
-      setTimeout(change, settling + 20);
-    });
+    shown = { titles, since: Date.now() };
+    setTimeout(change, settling + 20);
   }
   return Date.now() - shown.since >= settling;
 }

@@ -9,7 +9,7 @@ import { cleanEnv, putFiles, setup } from "../test/setup.ts";
 const [how, what, seconds, atOnce] = [process.env.HOW, process.env.WHAT, Number(process.env.SECONDS ?? 60), Number(process.env.AT_ONCE ?? 3)];
 const electron = createRequire(import.meta.url)("electron") as unknown as string;
 const isLinux = process.platform === "linux";
-const counts = { fine: 0, bad: 0, silent: 0 };
+const counts = { fine: 0, cured: 0, bad: 0, silent: 0 };
 async function one(): Promise<void> {
   const after: (() => unknown)[] = [];
   const { home, repo } = setup({ after: (then: () => unknown) => after.push(then) } as never, { "page.txt": "old\n" });
@@ -35,8 +35,9 @@ async function one(): Promise<void> {
   const [line] = said.match(/^(START|MISSING|RESULT).*$/m) ?? [];
   if (!line) counts.silent++;
   else if (/^START fine|^RESULT/.test(line)) counts.fine++;
+  else if (/^START CURED/.test(line)) counts.cured++;
   else counts.bad++;
-  if (!line || /^START BAD|^MISSING/.test(line)) console.log("==", how, what, line ?? `silent: ${said.slice(-300)}`, "ERRORS", errors.split("\n").filter((text) => /gpu|viz|compos|context|surface|frame/i.test(text)).join(" / ").slice(0, 800));
+  if (!line || /^START (BAD|CURED)|^MISSING/.test(line)) console.log("==", how, what, line ?? `silent: ${said.slice(-300)}`, "ERRORS", errors.split("\n").filter((text) => /gpu|viz|compos|context|surface|frame/i.test(text)).join(" / ").slice(0, 800));
   await Promise.all(after.map((then) => then()));
 }
 const mark = /terminalMark = "(\w+)"/.exec(readFileSync("src/app/terminal.ts", "utf8"))![1]!;

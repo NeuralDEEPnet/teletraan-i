@@ -148,21 +148,8 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
     await lead.getByRole("button", { name: "Renew the page" }).waitFor();
 
     await pressFirst();
-    await page.getByRole("button", { name: "Approve once" }).waitFor();
-    // From here on, nobody sees the window. A step that comes meanwhile must not be ready for a key right when they look again.
-    const lookAgain = await page.evaluateHandle(() => {
-      const [real, waiting]: [typeof requestAnimationFrame, FrameRequestCallback[]] = [window.requestAnimationFrame, []];
-      window.requestAnimationFrame = (then) => -waiting.push(then);
-      return () => {
-        window.requestAnimationFrame = real;
-        waiting.forEach((then) => real(then));
-      };
-    });
     await page.getByRole("button", { name: "Approve once" }).click();
     await lead.getByRole("button", { name: "See what changed" }).waitFor();
-    await page.waitForTimeout(1200);
-    assert.ok(await lead.getByRole("button", { name: "See what changed" }).isDisabled());
-    await lookAgain.evaluate((look) => look());
     // Then the same key means something else at once. A second press that comes too fast must not merge.
     await pressTooEarly(page, "1", ".lead .go", "Merge it into");
     await pressFirst();
@@ -317,16 +304,22 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
     const outside = await page.locator("button").evaluateAll((buttons) => buttons.filter((button) => button.getBoundingClientRect().right > innerWidth || button.getBoundingClientRect().bottom > innerHeight).map(({ textContent }) => textContent));
     assert.deepEqual(outside, [], "a small window still shows everything");
 
-    // Nobody asks a window for a picture while others cover it. It must not be empty when it comes to light.
-    await app.context().addInitScript(() => (window.requestAnimationFrame = () => 0));
+    // Windows sometimes never says that a page is ready to be seen. Then it loads once more, and nobody is left without a window.
+    await app.evaluate(({ app }) => void app.once("browser-window-created", (_event, window) => {
+      const emit = window.emit.bind(window) as (...event: unknown[]) => boolean;
+      window.emit = (...event: unknown[]) => (event[0] === "ready-to-show" ? false : emit(...event));
+    }));
     const [second] = await Promise.all([
       app.waitForEvent("window"),
       app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.items.find(({ label }) => label === "File")!.submenu!.items[0]!.click()),
     ]);
+    const window = await app.browserWindow(second);
+    await until(() => window.evaluate((window: BrowserWindow) => window.isVisible()), "the second window");
+    await until(() => second.evaluate(() => (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming).type === "reload").catch(() => false), "its page to load once more");
     await second.locator("h1").first().waitFor();
 
     // On a Mac, a page can still get ready after its window is gone. An error then would keep the app open, behind a box.
-    await (await app.browserWindow(second)).evaluate(async (second: BrowserWindow) => {
+    await window.evaluate(async (second: BrowserWindow) => {
       const page = second.webContents;
       const gone = new Promise<void>((resolve) => second.once("closed", () => resolve()));
       second.close();

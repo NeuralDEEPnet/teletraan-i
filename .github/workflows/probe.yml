@@ -3,25 +3,41 @@ on: push
 permissions:
   contents: read
 jobs:
-  cut:
-    strategy: { fail-fast: false, matrix: { try: [1, 2, 3, 4, 5, 6] } }
-    runs-on: windows-11-arm
-    timeout-minutes: 22
+  starts:
+    strategy: { fail-fast: false, matrix: { try: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] } }
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env: { HOW: alone, WHAT: app }
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
       - run: npm ci
+      - run: npm install --global @anthropic-ai/claude-code@2.1.354
+      - run: npx install-electron
       - shell: bash
         run: |
-          python probe/patch-cut.py || python3 probe/patch-cut.py
-          load() { while [ $SECONDS -lt 780 ]; do node --test --test-timeout=400000 test/bring.test.ts test/folder.test.ts > load.txt 2>&1 || { echo "== load FAILED"; grep -A30 "failing tests" load.txt; }; done; }
+          python probe/patch-starts.py
+          env SECONDS=1020 AT_ONCE=3 node probe/starts.ts
+  app:
+    strategy: { fail-fast: false, matrix: { try: [1, 2, 3, 4] } }
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci
+      - run: npm install --global @anthropic-ai/claude-code@2.1.354
+      - run: npx install-electron
+      - shell: bash
+        run: |
           go() {
             for i in $(seq 1 100); do
-              [ $SECONDS -gt 780 ] && break
-              node --test --test-timeout=400000 test/disturbed.test.ts > out$1.txt 2>&1 && echo "== $1 $i ok $SECONDS" || { echo "== $1 $i FAILED"; cat out$1.txt; }
-              grep -E "LOST|update-ref" out$1.txt | cut -c1-400 || true
+              [ $SECONDS -gt 1020 ] && break
+              node --test --test-timeout=400000 --test-name-pattern="closing it asks" test/app.test.ts > out$1.txt 2>&1 && echo "== $1 $i ok $SECONDS" || { echo "== $1 $i FAILED"; cat out$1.txt; }
             done
           }
-          load & go a & go b & go c & wait
+          go a & go b & wait
