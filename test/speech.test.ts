@@ -139,7 +139,7 @@ test("speech gets what it needs, hears and speaks, and mends itself", async (t) 
   calls.getSpeech();
   await until(() => speech.view().state === "ready", "the parts");
   assert.ok(seen.some(({ state, here, bytes }) => state === "getting" && here === bytes));
-  assert.equal(existsSync(join(folder, "speech", "0")), false);
+  await until(() => !existsSync(join(folder, "speech", "0")), "the older version to go");
 
   const say = async (sound: Int16Array) => {
     await calls.listen();
