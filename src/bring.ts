@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { createReadStream, createWriteStream, type Stats } from "node:fs";
-import { chmod, lstat, lutimes, mkdir, open, readdir, readFile, readlink, rename, rm, rmdir, statfs, symlink, truncate, unlink, writeFile } from "node:fs/promises";
+import { createReadStream, type Stats } from "node:fs";
+import { chmod, lstat, lutimes, mkdir, open, readdir, readFile, readlink, rename, rm, rmdir, statfs, symlink, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -43,6 +43,8 @@ const isGone = (error: NodeJS.ErrnoException) => {
   return undefined;
 };
 const look = (path: string): Promise<Stats | undefined> => lstat(path).catch(isGone);
+/** Whether another program may have a file open, or it belongs to someone else. */
+const isClosed = ({ code }: NodeJS.ErrnoException) => /^(EBUSY|EPERM|EACCES|ETXTBSY)$/.test(code ?? "");
 
 const isLink = (entry: Entry) => entry.mode === "120000";
 const runs = (entry: Entry) => entry.mode === "100755";
@@ -314,22 +316,33 @@ async function isCutOff({ top }: Plain, work: string, { name, now, next }: Step,
 async function putBack(project: Plain, work: string, { steps, around, fresh }: Pick<Plan, "steps" | "around" | "fresh">, isTheirs: (step: Step, there: Facts | undefined) => boolean | Promise<boolean>): Promise<{ saved: string[]; lost: string[] }> {
   const { top } = project;
   const [lost, saved, written]: [string[], string[], string[]] = [[], [], []];
+  // On Windows, a virus scanner or a program that copies to the cloud can have a file for itself for a moment, above all
+  // right after a write. In all, this waits 5 seconds for them.
+  let waits = process.platform === "win32" ? 25 : 0;
   // First what makes room, because the drive can be full: new files go, and then those come first that get smaller, or grow the least.
   const growth = new Map<Step, number>();
   for (const step of steps) growth.set(step, step.now ? (step.about?.size ?? 0) - ((await look(join(top, step.name)).catch(() => undefined))?.size ?? 0) : -Infinity);
   for (const step of [...steps].sort((one, other) => (growth.get(one)! < growth.get(other)! ? -1 : 1))) {
     const { name, now, about } = step;
     const place = join(top, name);
-    const restore = async () => {
+    const lookThere = async () => {
       const found = await look(place);
       // Only folders of ours can have come here.
-      const there = found?.isDirectory() ? undefined : factsOf(found);
+      return found?.isDirectory() ? undefined : factsOf(found);
+    };
+    /** What the last try left there, which can be half of it. */
+    let left: { there: Facts | undefined } | undefined;
+    let isOurs = false;
+    const restore = async () => {
+      const there = await lookThere();
       const setTimes = async () => about && (await lutimes(place, about.atimeMs / 1000, about.mtimeMs / 1000).catch(() => {}));
       if (await holds(project, work, step, "old", there)) {
         if (there && there.mtimeMs !== about?.mtimeMs) await setTimes();
         return there?.isFile && about && there.mode !== about.mode ? chmod(place, about.mode & 0o7777) : undefined;
       }
-      if (!(await holds(project, work, step, "new", there)) && (await isTheirs(step, there))) return void saved.push(name);
+      const isLeft = left && isUntouched(left.there, there);
+      if (!isLeft && !(await holds(project, work, step, "new", there)) && (await isTheirs(step, there))) return void saved.push(name);
+      isOurs = true;
       if (!now) return void (await unlink(place).catch(isGone));
       for (const folder of foldersAround(name).reverse()) {
         const isNew = await mkdir(join(top, folder)).then(() => true, () => false);
@@ -341,8 +354,14 @@ async function putBack(project: Plain, work: string, { steps, around, fresh }: P
       await setTimes();
       if (about?.isFile) written.push(name);
     };
+    const restoreInTime = (): Promise<void> => restore().catch(async (error) => {
+      if (!isClosed(error) || waits-- <= 0) throw error;
+      if (isOurs) left = { there: await lookThere() };
+      await sleep(200);
+      return restoreInTime();
+    });
     // Where a link led to is in no file.
-    await restore().catch(async () => lost.push(now && isLink(now) ? `${name}, a link to ${await contentOf(project.store, now.blob)}` : name));
+    await restoreInTime().catch(async () => lost.push(now && isLink(now) ? `${name}, a link to ${await contentOf(project.store, now.blob)}` : name));
   }
   for (const folder of fresh) await rmdir(join(top, folder)).catch(() => {});
   for (const [folder, mode] of Object.entries(around)) {
@@ -379,7 +398,8 @@ export async function mend(project: Plain): Promise<string | undefined> {
         await keepOld(work);
         continue;
       }
-      const isOver = !(await succeeds(lstat(planFile(work)))) || (await hasSign(work, signs.over));
+      // If it is there and nobody can look at it, the old versions must not go.
+      const isOver = !(await look(planFile(work)).catch(() => true)) || (await hasSign(work, signs.over));
       const plan = isOver ? undefined : await readPlan(work).catch(() => undefined);
       if (!isOver && !plan) {
         said.push(`${about} Its notes can't be read any more, so nothing was put back, and some files may be half done. ${await keepOld(work)}`);
@@ -513,10 +533,10 @@ async function change(project: Plain, after: string, steps: Step[], work: string
       staying.add(work);
       throw new Error("Another window of Teletraan I took over in the middle of this merge, because this one stood still for too long. It puts back what was done until then. Try the merge again.");
     }
-    const { message, code } = error as NodeJS.ErrnoException;
+    const { message } = error as Error;
     const { saved, lost } = await putBack(project, work, { ...plan, steps: begun }, ({ name }) => done.has(name));
     if (lost.length > 0) throw new Error(`Something went wrong, and these files could not be put back: ${listed(lost)}. ${await keepOld(work)}\n${message}`);
-    const why = /^(EBUSY|EPERM|EACCES|ETXTBSY)$/.test(code ?? "") ? " Another program may have a file open, or it is not yours to change." : "";
+    const why = isClosed(error as Error) ? " Another program may have a file open, or it is not yours to change." : "";
     const but = saved.length > 0 ? ` You saved these at the same moment, and they stay as you saved them: ${listed(saved)}.` : "";
     throw new Error(`Nothing was changed, because not everything could be written.${why}${but}\n${message}`);
   }
@@ -541,9 +561,15 @@ async function put(from: { file: string } | { target: string }, place: string, a
   if (stays && old && !(old.mode & 0o200)) await chmod(place, old.mode | 0o200);
   const version = await lstat(from.file);
   const mode = (rights | 0o600) & 0o666;
-  // Before the rest, so that the last thing that happens to the content is a write. The person can save it right after that.
-  if (stays && old && old.size > version.size) await truncate(place, version.size);
-  await pipeline(createReadStream(from.file), createWriteStream(place, { flags: stays ? "r+" : "wx", mode: version.mode & 0o100 ? running(mode) : mode }));
+  // Opened once for all of this, so that nobody can get in between.
+  const file = await open(place, stays ? "r+" : "wx", version.mode & 0o100 ? running(mode) : mode);
+  try {
+    // Before the rest, so that the last thing that happens to the content is a write. The person can save it right after that.
+    if (stays && old && old.size > version.size) await file.truncate(version.size);
+    await pipeline(createReadStream(from.file), file.createWriteStream());
+  } finally {
+    await file.close().catch(() => {});
+  }
   if (!about?.isFile) return;
   const wanted = isProgram === undefined ? about.mode : isProgram ? running(about.mode) : about.mode & ~0o111;
   // Some drives don't know rights.

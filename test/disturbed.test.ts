@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { describe, test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { alone, allDone } from "../src/store.ts";
@@ -56,6 +56,9 @@ describe("a merge that something gets into the way of", { concurrency: 4, timeou
       if (isWindows) spawnSync("taskkill", ["/T", "/F", "/PID", String(child.pid)]);
       else process.kill(-child.pid!, "SIGKILL");
       await ended;
+      // A Git that started while taskkill made its list is not on it. It would wait for its turn, and finish the merge after all.
+      const itsGit = `Get-CimInstance Win32_Process -Filter "name='git.exe'" | Where-Object { $_.CommandLine -like '*${basename(dirname(folder))}*' }`;
+      if (isWindows) spawnSync("powershell.exe", ["-NoProfile", "-Command", `while ($left = ${itsGit}) { $left | ForEach-Object { Stop-Process -Force -Id $_.ProcessId -ErrorAction SilentlyContinue }; Start-Sleep -Milliseconds 50 }`], { timeout: 60_000 });
     };
     return { ended, cut };
   };
@@ -145,6 +148,19 @@ describe("a merge that something gets into the way of", { concurrency: 4, timeou
     assert.equal(await mendFolder(folder), undefined);
     assert.deepEqual(all(), { ...files, "long.txt": old, "a.txt": "a backup of mine\n", "new/e.txt": "the only one\n" });
     assert.equal(await standing(workspace, folder), "only here");
+  });
+
+  test("also a file that another program has for itself for a moment is put back", { skip: !isWindows && "Elsewhere, no program can have that" }, async (t) => {
+    const { folder, workspace, all, isIn, hold } = await open(t);
+    const free = hold(60);
+    const { cut } = elsewhere(folder, workspace);
+    await until(isIn);
+    await cut();
+    free();
+    const scanner = spawn("powershell.exe", ["-NoProfile", "-Command", `$file = [IO.File]::Open('${join(folder, "a.txt")}', 'Open', 'ReadWrite', 'None'); 'open'; Start-Sleep 3; $file.Close()`]);
+    await once(scanner.stdout, "data");
+    assert.match((await mendFolder(folder))!, /Your files are as they were before it, and the work is still in its copy\.$/);
+    assert.deepEqual(all(), files);
   });
 
   test("it is put back in the folder that it was, and not in another one that is there now", async (t) => {
