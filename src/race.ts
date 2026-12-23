@@ -40,12 +40,19 @@ export interface Track {
   /** Starts an agent on a task, from what is in that lane. Without a lane, it starts from what the coordinator has. */
   start(task: string, tool: string, lane?: Lane): Agent;
   tell(agent: Agent, text: string): void;
-  /** Tells the person how it goes. */
-  show(text: string): void;
+  /** Tells the person how it goes, and in the end what came of it. */
+  show(text: string, result?: Result): void;
   /** Wakes the coordinator with all there is to know. */
   report(text: string): void;
-  /** There is a winner, or there won't be one. */
-  onEnd(): void;
+}
+
+/** What came of a race, by the tools that ran in it. The log keeps this. */
+export interface Result {
+  /** A race can have another result later, when the person wants the other one. */
+  race: string;
+  repo: string;
+  tools: string[];
+  winner?: string;
 }
 
 export interface Rules {
@@ -162,7 +169,6 @@ export class Race {
     this.phase = lanes.some(hasResult) ? "choosing" : "over";
     if (lanes.every(({ isCalledOff }) => isCalledOff)) this.#track.show("The race was called off.");
     else this.#track.report(forJudge(lanes));
-    if (this.phase === "over") this.#track.onEnd();
   }
 
   /** What the coordinator says about who won. It can think again when the person wants the other one. */
@@ -170,17 +176,26 @@ export class Race {
     if (this.phase === "running") throw new Error("The race is still running. You get everything when it is over.");
     const lane = this.lanes.find((lane) => nameOf(lane).toLowerCase() === name.trim().toLowerCase());
     if (!lane && name.trim().toLowerCase() !== "none") throw new Error(`There is no ${name} in this race.`);
-    [this.winner, this.why] = [lane?.racer, inOneLine(why, 400)];
-    this.#track.show(`${lane ? `${nameOf(lane)} wins the race.` : "Nobody wins the race."} ${this.why}`);
-    this.close();
+    [this.phase, this.winner, this.why] = ["over", lane?.racer, inOneLine(why, 400)];
+    const [{ racer }] = this.lanes as [Lane];
+    const result = { race: racer.id, repo: racer.repo, tools: this.lanes.map(({ racer }) => racer.provider), winner: lane?.racer.provider };
+    this.#track.show(`${lane ? `${nameOf(lane)} wins the race.` : "Nobody wins the race."} ${this.why}`, result);
     return "The person sees that.";
   }
 
-  /** Nobody chooses any more. */
+  /** Nobody says who won any more. */
   close(): void {
     this.phase = "over";
-    this.#track.onEnd();
   }
+}
+
+/** How often each tool won, the best one first. Takes the results in the order in which they came. */
+export function scores(results: Result[]): { tool: string; won: number; ran: number }[] {
+  const last = [...new Map(results.map((result) => [result.race, result])).values()];
+  // One that races against itself can't lose.
+  const real = last.filter(({ tools }) => new Set(tools).size > 1);
+  const count = (tool: string) => ({ tool, won: real.filter(({ winner }) => winner === tool).length, ran: real.filter(({ tools }) => tools.includes(tool)).length });
+  return [...new Set(real.flatMap(({ tools }) => tools))].map(count).toSorted((one, other) => other.won - one.won);
 }
 
 // ---------- What agents hear ----------

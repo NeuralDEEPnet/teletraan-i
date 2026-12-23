@@ -7,7 +7,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { ControlRoom, type Entry, type RoomOptions } from "../src/core.ts";
 import type { Action, Script } from "./fake-models.ts";
 import { realTools } from "./real-tools.ts";
-import { puppet, putFiles, setup, until } from "./setup.ts";
+import { puppet, putFiles, setup, shell, until } from "./setup.ts";
 
 const yes = { allow: true } as const;
 
@@ -262,7 +262,7 @@ describe("coordinator", { concurrency: 4, timeout: 120_000 }, () => {
     first.finish();
     await until(() => coordinator.state === "completed");
 
-    putFiles(agent.options.cwd, { "page.txt": "new\n", "more.txt": "more\n" });
+    putFiles(agent.options.cwd, { "page.txt": "neü\n", "more.txt": "more\n" });
     agent.options.onEvent({ type: "text", text: "I renewed it." });
     agent.finish();
     const second = await run(3);
@@ -270,8 +270,8 @@ describe("coordinator", { concurrency: 4, timeout: 120_000 }, () => {
     assert.match(second.options.prompt, /^Heron is finished\.\n\nWhat it said last:\nI renewed it\.\n\nWhat it changed:\n[^]*page\.txt[^]*None of your agents is busy now\.$/);
     assert.ok(!second.options.prompt.includes("plan.txt"), "the plan was there before");
     const takeOver = second.options.prompt.match(/git diff --binary .*/)![0];
-    execSync(takeOver, { cwd: second.options.cwd });
-    assert.equal(readFileSync(join(second.options.cwd, "page.txt"), "utf8").trim(), "new");
+    execSync(takeOver, { cwd: second.options.cwd, shell });
+    assert.equal(readFileSync(join(second.options.cwd, "page.txt"), "utf8").trim(), "neü", "every letter stays as it was");
 
     // Windows asks before every command, and this one was written by the core itself.
     assert.deepEqual(await second.ask(takeOver), { allow: true, as: "our own" });

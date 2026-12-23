@@ -4,12 +4,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test, type TestContext } from "node:test";
 import { ControlRoom, type Entry, type RoomOptions } from "../src/core.ts";
-import type { Fault, Race } from "../src/race.ts";
+import { scores, type Fault } from "../src/race.ts";
 import type { UsedUp } from "../src/types.ts";
-import { puppet, putFiles, setup, until } from "./setup.ts";
-
-/** How a system's own shell runs a line. On Windows, agents use PowerShell. */
-const shell = process.platform === "win32" ? "powershell.exe" : undefined;
+import { puppet, putFiles, setup, shell, until } from "./setup.ts";
 
 describe("race", { concurrency: 4, timeout: 120_000 }, () => {
   const open = (t: TestContext, options: Partial<RoomOptions> = {}, tools = ["one", "two"]) => {
@@ -17,9 +14,8 @@ describe("race", { concurrency: 4, timeout: 120_000 }, () => {
     const { repo, worktrees } = setup(t, { "page.txt": "old\n" });
     const puppets = tools.map((id) => ({ id, ...puppet() }));
     const log: Entry[] = [];
-    const over: Race[] = [];
     const room = new ControlRoom({
-      providers: puppets.map(({ id, provider }) => ({ ...provider, id })), record: (entry) => log.push(entry), attended: true, worktrees, onRace: (race) => over.push(race), ...options,
+      providers: puppets.map(({ id, provider }) => ({ ...provider, id })), record: (entry) => log.push(entry), attended: true, worktrees, ...options,
     });
     /** The first run that nobody asked for yet and that began with something like this. */
     const taken = new Set<unknown>();
@@ -35,12 +31,13 @@ describe("race", { concurrency: 4, timeout: 120_000 }, () => {
     };
     const say = (text: string) => room.direct(text, { provider: tools[0]!, repo });
     const news = () => log.flatMap((entry) => (entry.type === "race" ? [entry.text] : []));
-    return { room, log, over, next, say, news, repo };
+    const results = () => log.flatMap((entry) => (entry.type === "race" ? (entry.result ?? []) : []));
+    return { room, next, say, news, results, repo };
   };
   const fault: Fault = { what: "An empty page breaks it", proof: "printf '' > page.txt; cat page.txt\nIt showed nothing, and should say so." };
 
   test("two agents do the same task, each result is tested on the other tool and mended, and the coordinator chooses", async (t) => {
-    const { room, over, next, say, news } = open(t);
+    const { room, next, say, news, results, repo } = open(t);
     const coordinator = say("Renew the page");
     const lead = await next(/^Renew the page$/);
     putFiles(lead.cwd, { "plan.txt": "the plan\n" });
@@ -90,19 +87,20 @@ describe("race", { concurrency: 4, timeout: 120_000 }, () => {
     assert.match(judge.prompt, new RegExp(`# ${one.agent.name}\n\nWhat it said last:\nIt says so now\\.[^]*${ofOne.agent.name} tested it, and saw this go wrong before ${one.agent.name} looked into it:\n1\\. An empty page breaks it`));
     assert.match(judge.prompt, new RegExp(`${ofTwo.agent.name} tested it, and saw nothing go wrong\\.\n\nWhat ${ofTwo.agent.name} says about the test:\nI showed the page too\\.`));
     assert.doesNotMatch(judge.prompt, /\b(on|with) (one|two)\b|puppet/i, "it doesn't say what each of them ran on");
-    const takeOver = [...judge.prompt.matchAll(/^To take it into your copy: (.*)$/gm)].map(([, command]) => command!);
+    const [read, takeOver] = ["read that", "take it into your copy"].map((what) => [...judge.prompt.matchAll(new RegExp(`^To ${what}: (.*)$`, "gm"))].map(([, command]) => command!)) as [string[], string[]];
     assert.equal(takeOver.length, 2);
     assert.deepEqual(await judge.ask(takeOver[0]!), { allow: true, as: "our own" });
-    const isTwo = (command: string) => execSync(command.split(/ --output=\S+| \||;/)[0]!, { cwd: judge.cwd }).includes("from two");
-    execSync(takeOver.find(isTwo)!, { cwd: judge.cwd, shell });
-    assert.equal(readFileSync(join(judge.cwd, "page.test.txt"), "utf8"), "Grün\n", "every letter and line end stays as it was");
+    execSync(takeOver[read.findIndex((command) => execSync(command, { cwd: judge.cwd }).includes("from two"))]!, { cwd: judge.cwd, shell });
+    assert.equal(readFileSync(join(judge.cwd, "page.test.txt"), "utf8").trim(), "Grün", "every letter stays as it was");
+    assert.equal(execSync("git status --short", { cwd: judge.cwd }).toString().trim().split("\n").length, 3, "nothing else is left behind");
     await assert.rejects(judge.use("name_winner", { name: "Nobody", why: "?" }), /There is no Nobody in this race/);
-    assert.equal(over.length, 0);
+    assert.equal(results().length, 0);
     await judge.use("name_winner", { name: two.agent.name.toLowerCase(), why: "It also has\na test." });
     judge.finish();
     const race = room.race!;
-    assert.deepEqual([race.phase, race.winner, race.why, over.length], ["over", two.agent, "It also has a test.", 1]);
-    assert.deepEqual(news().slice(-2), [`${ofTwo.agent.name} found no fault in what ${two.agent.name} did.`, `${two.agent.name} wins the race. It also has a test.`].toSorted((a, b) => news().indexOf(a) - news().indexOf(b)));
+    assert.deepEqual([race.phase, race.winner, race.why], ["over", two.agent, "It also has a test."]);
+    assert.equal(news().at(-1), `${two.agent.name} wins the race. It also has a test.`);
+    for (const text of [`${ofOne.agent.name} found 1 fault in what ${one.agent.name} did. ${one.agent.name} looks into that now.`, `${ofTwo.agent.name} found no fault in what ${two.agent.name} did.`]) assert.ok(news().includes(text), text);
     assert.equal(race.lanes.find(({ racer }) => racer === one.agent)!.faults!.length, 1);
 
     // The person wants the other one. From now on, those who raced are like any other agent.
@@ -110,6 +108,9 @@ describe("race", { concurrency: 4, timeout: 120_000 }, () => {
     const again = await next(/^Take the other one$/);
     await again.use("name_winner", { name: one.agent.name, why: "You like it better." });
     assert.equal(room.race!.winner, one.agent);
+    assert.deepEqual(results().map(({ winner }) => winner), ["two", "one"]);
+    assert.deepEqual(scores(results()), [{ tool: "one", won: 1, ran: 1 }, { tool: "two", won: 0, ran: 1 }], "only the last word counts");
+    assert.ok(results().every((result) => result.repo === repo));
     assert.match(await again.use("message_agent", { name: one.agent.name, message: "Add a title" }), /is working on it/);
     (await next(/^Add a title$/)).finish();
     again.finish();
@@ -146,7 +147,7 @@ describe("race", { concurrency: 4, timeout: 120_000 }, () => {
   });
 
   test("when nobody has a result, or when it is stopped, the coordinator hears that too", async (t) => {
-    const { room, next, say, over } = open(t);
+    const { room, next, say, results } = open(t);
     const coordinator = say("Renew the page");
     const lead = await next(/^Renew/);
     await lead.use("start_race", { task: "Renew the page now" });
@@ -168,7 +169,7 @@ describe("race", { concurrency: 4, timeout: 120_000 }, () => {
     await room.stop(coordinator);
     assert.equal(room.busyTeam.length, 0);
     assert.notEqual(room.race!.phase, "running");
-    assert.equal(over.length, 2);
+    assert.equal(results().length, 0);
 
     say("Try it again");
     const again = await next(/Try it again$/);

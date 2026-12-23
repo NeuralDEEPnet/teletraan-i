@@ -6,7 +6,7 @@ import { shelfTools, teamTools, type Shelf, type Team } from "./coordinator.ts";
 import { findName, namesOf, nothingLeft, type LeftOut } from "./folder.ts";
 import { openGate, type Gate } from "./gate.ts";
 import { askWhatIsLeft } from "./plan.ts";
-import { commandsOf, Race, type Rules } from "./race.ts";
+import { commandsOf, Race, type Result, type Rules } from "./race.ts";
 import { isInside, programsAround } from "./reach.ts";
 import { risks, type Risk } from "./risk.ts";
 import { checkParts } from "./store.ts";
@@ -106,8 +106,8 @@ export type RoomEvent =
   /** "by" is the agent that did this, if it wasn't the person. "isSpoken" says whether the person said it out loud. */
   | { type: "launched"; task: string; repo: string; by?: string; isSpoken?: boolean }
   | { type: "told"; text: string; by?: string; isSpoken?: boolean }
-  /** How a race goes. */
-  | { type: "race"; text: string }
+  /** How a race goes, and what came of it. */
+  | { type: "race"; text: string; result?: Result }
   | { type: "working"; path: string; branch: string }
   | ({ type: "asked" } & Asked);
 
@@ -136,8 +136,6 @@ export interface RoomOptions {
   record: (entry: Entry) => void;
   /** Keeps an agent for a later run. Called each time it changes. */
   save?: (saved: Saved) => void;
-  /** Hears about each race that is over, again if another one is chosen after all. */
-  onRace?: (race: Race, repo: string) => void;
   /** Whether a person is there to answer. If not, every request is refused. */
   attended: boolean;
   /** How many agents may work at once. The coordinator doesn't count. */
@@ -693,13 +691,12 @@ export class ControlRoom {
         this.#tell(job, text, name);
         this.#queue(job);
       },
-      show: (text) => this.#record(lead, { type: "race", text }),
+      show: (text, result) => this.#record(lead, { type: "race", text, result }),
       report: (text) => {
         commandsOf(race.lanes).forEach((command) => this.#handedOut.add(command));
         this.#tell(lead, text, "The race");
         if (!lead.stopping) this.#queue(lead);
       },
-      onEnd: () => this.#options.onRace?.(race, repo),
     });
     return race;
   }

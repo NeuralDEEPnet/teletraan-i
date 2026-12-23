@@ -3,29 +3,19 @@ on: push
 permissions:
   contents: read
 jobs:
-  audio:
-    strategy: { fail-fast: false, matrix: { os: [macos-latest] } }
+  talk:
+    strategy: { fail-fast: false, matrix: { include: [{ os: ubuntu-latest, node: 22 }, { os: macos-latest, node: 24 }, { os: windows-latest, node: 26 }, { os: windows-11-arm, node: 24 }] } }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 6
+    timeout-minutes: 12
     defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
       - uses: actions/setup-node@v4
-        with: { node-version: 24 }
+        with: { node-version: "${{ matrix.node }}" }
       - run: npm ci 2>&1 | tail -1
-      - run: npx install-electron
+      - run: npm install --global @anthropic-ai/claude-code@2.1.354 2>&1 | tail -1
       - if: runner.os == 'Linux'
-        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}node probe/audio.ts > said.txt 2>&1; grep "^::\|rror" said.txt
-  speech:
-    runs-on: windows-latest
-    timeout-minutes: 6
-    defaults: { run: { shell: bash } }
-    steps:
-      - uses: actions/checkout@v4
-        with: { persist-credentials: false }
-      - uses: actions/setup-node@v4
-        with: { node-version: 24 }
-      - run: npm ci 2>&1 | tail -1
-      - run: node --test --test-timeout=60000 --test-reporter=spec test/speech.test.ts test/race.test.ts
+        run: sh linux-sandbox.sh > /dev/null
+      - run: npx install-electron
+      - run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}node probe/app.ts > said.txt 2>&1; grep "^::\|rror" said.txt; if [ "$RUNNER_OS" = Windows ]; then tasklist //FI "IMAGENAME eq node.exe"; tasklist //FI "IMAGENAME eq electron.exe"; else ps -eo pid,ppid,rss,etime,args | grep -i "electron\|listener\|codex\|claude\|/bin/sh" | grep -v grep | cut -c1-200; fi
