@@ -7,13 +7,27 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        how: [alone, playwright]
-        what: [app, lab]
-        try: [1, 2, 3, 4]
-        exclude: [{ what: lab, try: 3 }, { what: lab, try: 4 }]
+        include:
+          - { name: app alone 1, how: alone, what: app }
+          - { name: app alone 2, how: alone, what: app }
+          - { name: app alone 3, how: alone, what: app }
+          - { name: app alone 4, how: alone, what: app }
+          - { name: app alone 5, how: alone, what: app }
+          - { name: focus 1, how: alone, what: lab, focus: "1", first: size }
+          - { name: focus 2, how: alone, what: lab, focus: "1", first: show }
+          - { name: focus 3, how: alone, what: lab, focus: "1", first: zoom }
+          - { name: tool size, how: playwright, what: lab, first: size }
+          - { name: tool show, how: playwright, what: lab, first: show }
+          - { name: tool zoom, how: playwright, what: lab, first: zoom }
+          - { name: tool hide, how: playwright, what: lab, first: hide and show }
+          - { name: tool reload, how: playwright, what: lab, first: reload }
+          - { name: windows app, how: windows, mode: app }
+          - { name: windows none, how: windows, mode: none }
+          - { name: windows focus, how: windows, mode: app, focus: "1" }
+    name: ${{ matrix.name }}
     runs-on: windows-latest
     timeout-minutes: 22
-    env: { HOW: "${{ matrix.how }}", WHAT: "${{ matrix.what }}", SECONDS: "840", AT_ONCE: "3" }
+    env: { HOW: "${{ matrix.how }}", WHAT: "${{ matrix.what }}", FIRST: "${{ matrix.first }}", FOCUS: "${{ matrix.focus }}", MODE: "${{ matrix.mode }}" }
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
@@ -25,4 +39,5 @@ jobs:
       - shell: bash
         run: |
           python probe/patch-starts.py
-          env SECONDS=840 node probe/starts.ts
+          if [ "$HOW" != windows ]; then env SECONDS=840 AT_ONCE=3 node probe/starts.ts; exit; fi
+          while [ $SECONDS -lt 840 ]; do COUNT=1000 AT_ONCE=4 timeout 400 node probe/windows.ts | grep -aE "^(RESULT|MISSING)" | cut -c1-600 | sed 's/^/TOTAL /' || true; done

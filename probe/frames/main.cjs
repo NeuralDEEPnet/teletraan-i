@@ -10,6 +10,7 @@ const hasFrame = (window) => Promise.race([window.webContents.executeJavaScript(
 const counts = { ok: 0, missing: 0, cured: {} };
 const cures = [
   ["nothing", async () => {}],
+  ["wait", () => sleep(4000)],
   ["show", async (w) => w.show()],
   ["invalidate", async (w) => w.webContents.invalidate()],
   ["zoom", async (w) => { w.webContents.setZoomFactor(1.1); w.webContents.setZoomFactor(1); }],
@@ -18,6 +19,8 @@ const cures = [
   ["minimize", async (w) => { w.minimize(); await sleep(200); w.restore(); }],
   ["reload", async (w) => { w.webContents.reload(); await sleep(1000); }],
 ];
+const first = process.env.FIRST;
+if (first) cures.sort(([one], [other]) => (other === first) - (one === first)).unshift(cures.splice(cures.findIndex(([name]) => name === "nothing"), 1)[0]);
 async function one(index) {
   const { width, height } = screen.getPrimaryDisplay().workAreaSize;
   const window = new BrowserWindow({ width: Math.min(Number(process.env.WIDE || 1024), width), height: Math.min(720, height), show: false, backgroundColor: "#cc6c1c", titleBarStyle: "hidden",
@@ -34,6 +37,10 @@ async function one(index) {
   if (mode.startsWith("app")) window.webContents.on("dom-ready", fit);
   if (mode.startsWith("later")) window.webContents.on("did-finish-load", () => setTimeout(fit, index % 60));
   if (mode.startsWith("often")) window.webContents.on("dom-ready", async () => { for (let i = 0; i < 40; i++) { fit(); await sleep(3); } });
+  if (process.env.FOCUS) {
+    window.webContents.debugger.attach();
+    window.webContents.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true }).then(() => steps.push("focus " + (Date.now() - at)), (error) => steps.push(String(error)));
+  }
   window.once("ready-to-show", () => { isReady = true; steps.push("ready " + (Date.now() - at)); });
   window.webContents.once("did-finish-load", () => { isLoaded = true; steps.push("loaded " + (Date.now() - at)); });
   window.loadURL(`lab://window-${window.webContents.id}/`);

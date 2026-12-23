@@ -14,7 +14,7 @@ async function one(): Promise<void> {
   const after: (() => unknown)[] = [];
   const { home, repo } = setup({ after: (then: () => unknown) => after.push(then) } as never, { "page.txt": "old\n" });
   putFiles(home, { ".gitconfig": "[user]\nname = Test\nemail = test@example.com\n" });
-  const env = { ...cleanEnv(home), ...(isLinux ? { DISPLAY: process.env.DISPLAY, XAUTHORITY: process.env.XAUTHORITY } : {}), PATH: [resolve("node_modules/.bin"), process.env.PATH].join(delimiter), ANTHROPIC_API_KEY: "test-only", ANTHROPIC_BASE_URL: "http://127.0.0.1:9", TELETRAAN_TERMINAL: "1", [mark]: "1", COUNT: "1", AT_ONCE: "1", MODE: "app" };
+  const env = { ...cleanEnv(home), ...(isLinux ? { DISPLAY: process.env.DISPLAY, XAUTHORITY: process.env.XAUTHORITY } : {}), PATH: [resolve("node_modules/.bin"), process.env.PATH].join(delimiter), ANTHROPIC_API_KEY: "test-only", ANTHROPIC_BASE_URL: "http://127.0.0.1:9", TELETRAAN_TERMINAL: "1", [mark]: "1", COUNT: "1", AT_ONCE: "1", MODE: "app", FIRST: process.env.FIRST, FOCUS: process.env.FOCUS };
   const args = [...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), `--user-data-dir=${join(home, "app")}`, ...(what === "app" ? [".", repo] : ["probe/frames"])];
   let [said, errors] = ["", ""];
   const hear = (child: ReturnType<typeof spawn>) => {
