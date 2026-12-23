@@ -23,7 +23,7 @@ This is what makes several agents at once useful: they don't stop for every smal
 | Any folder: a repo, a folder without Git, a whole drive | Works |
 | Taking back a merge | Works |
 | A race of two tools on the same task | Works |
-| Agents that look at what they built, and show you pictures of it | Works, in the app, for pages that need no server |
+| Agents that look at what they built, and show you pictures of it | Works, for pages that need no server |
 | Notes from one job to the next, for every tool | Works |
 | Command line | Works |
 | Desktop app | Works |
@@ -124,6 +124,7 @@ An agent asks for a picture with a tool: which page of its copy, how wide and hi
 - **An agent finds things as a person would,** by the words on them. If it asks for a button that isn't there, it hears which ones are.
 - **The person's pictures are out of reach for the agent's commands.** They lie next to its copy, and go away with it. The app's own page can only load those that an agent took for the person.
 - **A page can't hurt the app.** It has 40 seconds, and what hangs or crashes there ends with the page. The program ends after five quiet minutes.
+- **It comes with the app, and agents in a terminal have it too.** They go without it on a computer that never got the app, and as root, because a browser has no sandbox there.
 - **In a race, the coordinator can look at both results** with the same steps, and the person sees both side by side.
 
 ## How it remembers

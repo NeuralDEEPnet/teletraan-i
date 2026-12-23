@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,6 +11,15 @@ import { commandEnv } from "../reach.ts";
 function electronFile(): string {
   const folder = dirname(createRequire(import.meta.url).resolve("electron/package.json"));
   return join(folder, "dist", readFileSync(join(folder, "path.txt"), "utf8"));
+}
+
+/** Whether it can work here. Its program comes with the app, so a computer without a screen may not have it, and it doesn't run as root. */
+export function hasCamera(): boolean {
+  try {
+    return process.getuid?.() !== 0 && existsSync(electronFile());
+  } catch {
+    return false;
+  }
 }
 
 interface Viewer {

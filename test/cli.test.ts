@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { text } from "node:stream/consumers";
 import { describe, test, type TestContext } from "node:test";
+import { hasCamera } from "../src/app/camera.ts";
 import { newParts, newSince } from "../src/whats-new.ts";
 import { fakeAnthropic } from "./fake-models.ts";
 import { cleanEnv, putFiles, setup } from "./setup.ts";
@@ -64,6 +65,15 @@ describe("command line, without a terminal", { concurrency: 4, timeout: 60_000 }
     assert.equal(code, 0, out + err);
     assert.match(out, /Teletraan starts Heron \(claude\): Write the file/);
     if (process.platform !== "win32") assert.match(out, /Teletraan is finished\. It changed 1 file\./);
+  });
+
+  test("agents see what they built, and the person gets the picture as a file", { skip: !hasCamera() && "The camera is not here, or it would run as root" }, async (t) => {
+    const model = await fakeAnthropic({ use: "take_picture", with: { page: "/page.txt", for_person: "The page" } });
+    t.after(() => model.close());
+    const { out, err, code } = await run(t, ["launch", "Show me the page"], useModel(model.url));
+    assert.equal(code, 0, out + err);
+    const [, file] = out.match(/Heron took a picture for you: The page\n {2}(\S+\.webp)/) ?? [];
+    assert.equal(readFileSync(file!).subarray(8, 12).toString(), "WEBP", out);
   });
 
   test("it works in any folder, but not in one that is not there", async (t) => {

@@ -129,7 +129,7 @@ A race uses several times as much of your plans as one agent. So it only starts 
 
 When agents build something that a browser can show, such as a website, they look at it themselves: they click and type there like a person, also as on a phone, and mend what looks wrong. At the end, they take pictures for you, so that you can judge the result without reading code.
 
-You see them in the activity of each agent, and above its changes, right where you decide whether to take them. A press makes one big, and the arrow keys go to the next. After a [race](#race), the pictures of both results are side by side. You can also hold `Space` and ask: "What does it look like?"
+You see them in the activity of each agent, and above its changes, right where you decide whether to take them. A press makes one big, and the arrow keys go to the next. After a [race](#race), the pictures of both results are side by side. You can also hold `Space` and ask: "What does it look like?" In a terminal, you read where each picture is.
 
 The pages open in a window that nobody sees, and that has no way to the internet. So a page that gets its data from a server shows up without it, for now.
 

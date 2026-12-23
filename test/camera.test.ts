@@ -27,7 +27,8 @@ describe("camera", { timeout: 120_000, concurrency: 4 }, () => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "camera-")));
   const copy = join(home, "copy");
   // Chromium has no sandbox for root.
-  const camera = openCamera(home, process.getuid?.() === 0 ? ["--no-sandbox"] : []);
+  const flags = process.getuid?.() === 0 ? ["--no-sandbox"] : [];
+  const camera = openCamera(home, flags);
   const look = (what: Partial<Look> = {}) => camera.look({ copy, site: ".", page: "/", width: 800, height: 600, ...what });
   before(() => putFiles(copy, files));
   after(async () => {
@@ -59,6 +60,16 @@ describe("camera", { timeout: 120_000, concurrency: 4 }, () => {
 
   test("an app with a single page gets that one for every address", async () => {
     for (const page of ["/orders/7", "/people/j.smith"]) assert.equal((await look({ site: "app", page })).title, `App at ${page}`);
+  });
+
+  test("the app and a terminal can use it at the same time", async () => {
+    const other = openCamera(home, flags);
+    const what = { copy, site: ".", page: "/about", width: 800, height: 600 };
+    try {
+      for (let round = 0; round < 3; round++) assert.deepEqual((await Promise.all([look(what), other.look(what)])).map(({ title }) => title), ["About", "About"]);
+    } finally {
+      await other.close();
+    }
   });
 
   test("a page that isn't there is no picture, but a hint", async () => {
