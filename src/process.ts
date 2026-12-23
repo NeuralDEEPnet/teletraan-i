@@ -51,21 +51,28 @@ process.once("exit", () => asked.forEach(killTree));
 
 /**
  * Runs a short command and returns what it printed, also when it fails. It runs away from our terminal, and ends with us:
- * on a Mac, we can't end ourselves while a program that we left behind still has a closed terminal in use.
+ * on a Mac, we can't end ourselves while a program that we left behind still has a closed terminal in use. After this
+ * many milliseconds, what it said until then is the answer.
  */
-export const outputOf = ([program, ...args]: string[], env: NodeJS.ProcessEnv, cwd?: string): Promise<{ ok: boolean; text: string }> =>
+export const outputOf = ([program, ...args]: string[], env: NodeJS.ProcessEnv, cwd?: string, limit = 20_000): Promise<{ ok: boolean; text: string }> =>
   new Promise((resolve) => {
     const child = spawn(program!, args, { env, cwd, stdio: ["ignore", "pipe", "pipe"], windowsHide: true, detached: process.platform !== "win32" });
     asked.add(child);
     const said = { stdout: "", stderr: "" };
-    for (const from of ["stdout", "stderr"] as const) child[from].setEncoding("utf8").on("data", (more: string) => (said[from] += more));
-    const late = setTimeout(() => killTree(child), 20_000);
+    const late = setTimeout(() => {
+      killTree(child);
+      // Something that it left behind can hold these open, and would keep us waiting.
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+    }, limit);
     const end = (code?: number | null) => {
       clearTimeout(late);
       asked.delete(child);
       resolve({ ok: code === 0, text: (said.stdout || said.stderr).trim() });
     };
     child.once("error", () => end()).once("close", end);
+    // Without a free place for one more open file, there are none.
+    for (const from of ["stdout", "stderr"] as const) child[from]?.setEncoding("utf8").on("data", (more: string) => (said[from] += more));
   });
 
 const running = (child: ChildProcess) => child.pid !== undefined && child.exitCode === null && child.signalCode === null;

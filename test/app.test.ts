@@ -148,8 +148,21 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
     await lead.getByRole("button", { name: "Renew the page" }).waitFor();
 
     await pressFirst();
+    await page.getByRole("button", { name: "Approve once" }).waitFor();
+    // From here on, nobody sees the window. A step that comes meanwhile must not be ready for a key right when they look again.
+    const lookAgain = await page.evaluateHandle(() => {
+      const [real, waiting]: [typeof requestAnimationFrame, FrameRequestCallback[]] = [window.requestAnimationFrame, []];
+      window.requestAnimationFrame = (then) => -waiting.push(then);
+      return () => {
+        window.requestAnimationFrame = real;
+        waiting.forEach((then) => real(then));
+      };
+    });
     await page.getByRole("button", { name: "Approve once" }).click();
     await lead.getByRole("button", { name: "See what changed" }).waitFor();
+    await page.waitForTimeout(1200);
+    assert.ok(await lead.getByRole("button", { name: "See what changed" }).isDisabled());
+    await lookAgain.evaluate((look) => look());
     // Then the same key means something else at once. A second press that comes too fast must not merge.
     await pressTooEarly(page, "1", ".lead .go", "Merge it into");
     await pressFirst();

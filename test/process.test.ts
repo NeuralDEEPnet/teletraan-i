@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
+import { outputOf } from "../src/process.ts";
 import { until } from "./setup.ts";
 
 const isRunning = (id: number) => {
@@ -55,4 +56,14 @@ test("a program that Teletraan I only asks something ends with it too", { timeou
   assert.ok(isRunning(slow));
   teletraan.stdin.end();
   await until(() => !isRunning(slow), "it to end");
+});
+
+test("a program that leaves something behind with its output open doesn't keep Teletraan I waiting", { timeout: 30_000 }, async (t) => {
+  const code = `
+    const left = require("child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 100000)"], { stdio: "inherit", detached: true });
+    left.unref();
+    console.log(left.pid);`;
+  const { ok, text } = await outputOf([process.execPath, "-e", code], process.env, undefined, 3000);
+  t.after(() => process.kill(Number(text), "SIGKILL"));
+  assert.ok(ok && isRunning(Number(text)), text);
 });
