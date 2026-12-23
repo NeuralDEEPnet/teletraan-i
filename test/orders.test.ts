@@ -20,6 +20,7 @@ describe("what the person says", () => {
       ["What's going on?", { does: "status" }], ["Give me a status report.", { does: "status" }], ["How is Heron doing?", { does: "status", name: "Heron" }], ["Is Kestrel finished yet?", { does: "status", name: "Kestrel" }], ["What are you doing?", { does: "status" }],
       ["Show me the changes.", { does: "changes", name: undefined }], ["What did Heron change?", { does: "changes", name: "Heron" }], ["Show me Heron's changes", { does: "changes", name: "Heron" }], ["What changed?", { does: "changes", name: undefined }],
       ["Merge it.", { does: "merge", name: undefined }], ["Merge what Heron did.", { does: "merge", name: "Heron" }], ["Put it into my folder.", { does: "merge", name: undefined }], ["Undo that.", { does: "undo" }], ["Take it back.", { does: "undo" }],
+      ["What does it look like?", { does: "pictures", name: undefined }], ["Show me what the page looks like now.", { does: "pictures", name: undefined }], ["Show me the pictures.", { does: "pictures", name: undefined }], ["Show me what Heron built.", { does: "pictures", name: "Heron" }], ["Heron's pictures", { does: "pictures", name: "Heron" }],
       ["Push it to GitHub.", { does: "push", isSure: false }], ["Push my branch", { does: "push", isSure: false }], ["How is the build?", { does: "builds" }], ["Did the build pass?", { does: "builds" }], ["Fix the build.", { does: "fix" }],
       ["Turn on autopilot.", { does: "autopilot", isOn: true }], ["Auto pilot", { does: "autopilot", isOn: true }], ["Autopilot off.", { does: "autopilot", isOn: false }], ["Take over.", { does: "autopilot", isOn: true }],
       ["Be quiet.", { does: "voice", isOn: false }], ["Speak to me.", { does: "voice", isOn: true }], ["Open the log.", { does: "log", words: "" }], ["Help!", { does: "help" }], ["Never mind.", { does: "close" }],
@@ -64,7 +65,7 @@ describe("what the person says", () => {
       "Stop using tabs in this file.", "Approve the design and go on with the next page.", "Merge the two functions in cart.ts.", "Push the button to the left.", "Fix the invoice total when a discount is over 100.",
       "Open the settings page and add a switch.", "What's next to the button should be blue.", "Undo the change to the header.", "Yes, but only for new users.", "No, use the other colour.", "Go ahead and write the tests.",
       "Two of the tests are slow. Look into that.", "To", "Swift is the language that I want for this.", "The first one should be red, and the second one blue.", "Help me find out why the login is slow.", "Read the log of the server and explain it.",
-      "Turn the light on.", "Close the database when the server ends.", "Show me how the login works.", "Tell me why the build is slow.", "How is the price calculated?", "Yes.", "Okay, do it.",
+      "Turn the light on.", "Close the database when the server ends.", "Show me how the login works.", "Tell me why the build is slow.", "How is the price calculated?", "Show me what the page looks like on a phone.", "Yes.", "Okay, do it.",
     ]) check(calm, [[text, tell(text)]]);
   });
 

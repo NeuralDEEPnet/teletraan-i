@@ -6,7 +6,7 @@ export type Order =
   | { does: "refuse"; why: string }
   | { does: "step"; number: number }
   /** Without a name, this is about the agent that is open. */
-  | { does: "stop" | "open" | "changes" | "merge" | "undo" | "status"; name?: string }
+  | { does: "stop" | "open" | "changes" | "merge" | "undo" | "status" | "pictures"; name?: string }
   | { does: "push"; isSure: boolean }
   | { does: "autopilot" | "voice"; isOn: boolean }
   | { does: "log"; words: string }
@@ -72,6 +72,7 @@ const it = "( it| that| this| them| these| everything| the changes| the work| al
 const the = "(the |my |your |its )?";
 const show = "(open|show|show me|see|let me see|look at|bring up|go to|switch to|take me to|select)";
 const yes = "(yes|yep|yeah|sure|okay|go ahead|do it|go for it|that is fine|sounds good|agreed)";
+const page = "(it|that|this|(the |my |our )?(page|website|site|app|result))";
 const numbers = ["one|won|first", "two|to|too|second", "three|third", "four|for|fourth", "five|fifth", "six|sixth", "seven|seventh", "eight|ate|eighth", "nine|ninth"];
 const number = `([1-9]|${numbers.join("|")})`;
 /** Words that sound like a number, but are far more often something else. */
@@ -97,6 +98,7 @@ const sentences: [means: (part: string | undefined, situation: Situation) => Ord
   [() => ({ does: "status" }), "(a |the )?(status|report|update|news)( report| update)?( please)?", "(give me|whats|what is) (a|the|an|your) (status|report|update|news)( report| update)?", "any (news|updates?)", "what (is )?(going on|happening|up|new)", "how is it going", "how are (things|we|you|they)( doing| going)?", "where are we", "who (is (working|busy|stuck|done|asking)|needs me|needs what)", "what (are|is) (you|they|everyone|everybody|the agents) (doing|working on|up to)", "are (you|they|we) (all )?(done|finished|ready)( yet)?", "is (anyone|anybody|everyone|everybody) (done|finished|stuck|ready)( yet)?"],
   [() => ({ does: "request" }), "what (does|do) (it|he|she|they|you|NAME) want", "what (is|are) (it|he|she|they|you|NAME) asking( for)?", "read (it|that|this|the request)( to me| out| out loud| aloud| again)*", "what is (the request|the question|it about)"],
 
+  [(name) => ({ does: "pictures", name }), `(${show} )?${the}(a |last |latest |newest )?(pictures?|screenshots?)( of (it|that|this))?`, `(what does|how does|${show} (what|how)) ${page} looks?( like)?( now)?`, `(what did|${show} what) NAME (build|built|make|made)`, `(${show} )?NAMEs (pictures?|screenshots?)`],
   [(name) => ({ does: "changes", name }), `((${show}|what are|read) )?${the}changes`, "what (has |is )?changed", "what did (you|it|he|she|they) change", "what (did|has) NAME changed?", `(${show}|what are|read) (the )?changes (of|by|from) NAME`, `(${show} )?NAMEs changes`],
   [(name) => ({ does: "merge", name }), `merge${it}( (in|into|to|with)( my| the| our)?( folder| branch| project| files| repo| code| main)?)?`, "(put|bring) (it|them|that|this|the changes) (in|into)( my| the)? (folder|branch|project|files)", "merge (what )?NAME( did| changes)?( in)?", "merge NAMEs (changes|work)"],
   [() => ({ does: "undo" }), `(undo|revert)${it}( last)?( merge)?`, "(undo|revert|under|undue) the( last)? merge", "(take|put) (it|that|them|everything) back"],
@@ -167,7 +169,7 @@ export function understand(text: string, situation: Situation): Order {
 }
 
 /** What only shows or tells something. */
-const isHarmless = ({ does }: Order) => ["next", "request", "status", "changes", "builds", "log", "race"].includes(does);
+const isHarmless = ({ does }: Order) => ["next", "request", "status", "changes", "pictures", "builds", "log", "race"].includes(does);
 
 /** The order in these words, if all of them together are one. */
 function read(words: string[], situation: Situation): Order | undefined {

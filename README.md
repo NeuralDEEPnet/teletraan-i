@@ -92,6 +92,7 @@ Hold `Space` or the **Talk** key, say what you want done, and let go. Or tap it,
 | "What's going on?" or "How is Heron?" | Tells you how things stand |
 | "What does it want?" and then "Approve." | Reads what an agent asks for, and allows it |
 | "No, use the other file." | Refuses, and tells the agent why |
+| "What does it look like?" | Shows you the newest [picture](#pictures) of what an agent built |
 | "What changed?", "Merge it." and "Undo the merge." | Shows you the changes, and brings them into your files or out again |
 | "How is the build?", "Fix the build." and "Push it." | The same as on the screen for your builds |
 | "Stop Heron." or "Stop everyone." | Stops them, and keeps the files |
@@ -116,6 +117,14 @@ For something that has to be right, let two agents do it and take the better one
 You see how far each of them is while they run. **Compare** puts the results next to each other: what changed, what was tried, and every fault with its proof. If you like the other one better, **Take** gets you that one. Over time you also see which tool wins in your project.
 
 A race uses several times as much of your plans as one agent. So it only starts when you ask for one.
+
+## Pictures
+
+When agents build something that a browser can show, such as a website, they look at it themselves: they click and type there like a person, also as on a phone, and mend what looks wrong. At the end, they take pictures for you, so that you can judge the result without reading code.
+
+You see them in the activity of each agent, and above its changes, right where you decide whether to take them. A press makes one big, and the arrow keys go to the next. After a [race](#race), the pictures of both results are side by side. You can also hold `Space` and ask: "What does it look like?"
+
+The pages open in a window that nobody sees, and that has no way to the internet. So a page that gets its data from a server shows up without it, for now.
 
 ## A job from start to finish
 

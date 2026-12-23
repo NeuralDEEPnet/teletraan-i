@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { describe, test, type TestContext } from "node:test";
 import type { BrowserWindow } from "electron";
-import { _electron, type ElectronApplication, type Page } from "playwright-core";
+import { _electron, type ElectronApplication, type Locator, type Page } from "playwright-core";
 import { terminalMark } from "../src/app/terminal.ts";
 import { FakeGitHub, putOnGitHub } from "./fake-github.ts";
 import { fakeAnthropic, fakeOpenAI, type Script } from "./fake-models.ts";
@@ -380,6 +380,56 @@ describe("app", { concurrency: 2, timeout: 300_000, skip }, () => {
     await until(() => speech.spoken().some((line) => line.startsWith("6: This is another one. Swift wants to run a command.")), "what is asked now");
     assert.equal(await page.locator(".ask", { hasText: "echo two" }).count(), 1);
     assert.equal(readFileSync(join(repo, "page.txt"), "utf8"), "old\n");
+  });
+
+  test("pictures of what was built, small, big and side by side", async (t) => {
+    const picture = (more: object) => ({ use: "take_picture", isVisual: true, with: { page: "/shop.html", ...more } });
+    const { start, repo, anthropic } = await open(t, (prompt) => {
+      if (prompt.includes("Make a shop")) return { write: "shop.html", content: "<title>Shop</title><h1>Our shop</h1><button onclick=\"document.body.style.background = 'gold'\">Buy</button>" };
+      if (prompt.includes("on a phone")) return picture({ width: 390, height: 844, for_person: "The shop on a phone" });
+      return picture({ steps: [{ do: "click", on: "Buy" }], for_person: "The shop after a press on Buy" });
+    });
+    const { page } = await start(repo);
+    await page.getByRole("heading", { name: "What do you want done?" }).waitFor();
+    const widthOf = (image: Locator) => image.evaluate((one: HTMLImageElement) => one.naturalWidth);
+    const isOver = page.locator(".lead", { hasText: "Teletraan is finished" });
+    const have = async (order: string) => {
+      await say(page, order);
+      await page.locator(".you", { hasText: order }).waitFor();
+      await page.locator(".said").nth((await page.locator(".you").count()) - 1).waitFor();
+      await isOver.waitFor();
+    };
+    await have("Make a shop");
+    await have("Show it to me");
+    await have("Now on a phone");
+    assert.match(anthropic.requests.at(-1)!, /"media_type":"image\/jpeg"/, "the agent sees it too");
+
+    const small = page.locator(".activity figure");
+    assert.deepEqual(await small.locator("figcaption").allInnerTexts(), ["The shop after a press on Buy", "The shop on a phone"]);
+    await until(() => widthOf(small.locator("img").first()), "the small picture");
+    await small.getByRole("button").first().click();
+    const big = page.locator("dialog");
+    await big.getByRole("heading", { name: "The shop after a press on Buy" }).waitFor();
+    await big.getByText("By Teletraan, 1280 by 800").waitFor();
+    await until(() => widthOf(big.locator("img")), "the big picture");
+    assert.equal(await widthOf(big.locator("img")), 2560, "sharp enough for every screen");
+    await page.keyboard.press("ArrowRight");
+    await big.getByRole("heading", { name: "The shop on a phone" }).waitFor();
+    await big.getByText("as on a phone").waitFor();
+    await page.keyboard.press("Escape");
+    await big.waitFor({ state: "detached" });
+
+    await page.getByRole("tab", { name: "Changes" }).click();
+    await page.locator(".gallery figure").nth(1).waitFor();
+    assert.deepEqual(await page.locator(".gallery figcaption").allInnerTexts(), ["The shop on a phone", "The shop after a press on Buy"]);
+    // Nobody gets at any other file this way.
+    const found = await page.evaluate(async () => {
+      const own = document.querySelector<HTMLImageElement>(".gallery img")!.src;
+      const tries = { own, other: own.replace(/\d+\.webp/, "9.webp"), up: own.replace(/\d+\.webp/, "../../index.html"), agent: own.replace(/pictures\/[^/]+/, "pictures/someone") };
+      const answers = await Promise.all(Object.entries(tries).map(async ([name, url]) => [name, await new Promise((done) => { const image = new Image(); image.onload = () => done("there"); image.onerror = () => done("not there"); image.src = url; })]));
+      return Object.fromEntries(answers);
+    });
+    assert.deepEqual(found, { own: "there", other: "not there", up: "not there", agent: "not there" });
   });
 
   test("a race, from the launch to the one that the person takes", async (t) => {
