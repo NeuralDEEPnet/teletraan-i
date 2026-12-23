@@ -7,6 +7,8 @@ export const program = `
 const { appendFileSync, readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const folder = join(__dirname, "..", "..", "..");
+// The real one has a gigabyte to give back when it ends, and that takes a moment.
+process.on("exit", () => { for (const end = Date.now() + 1200; Date.now() < end; ); });
 module.exports = {
   OfflineRecognizer: { createAsync: async () => ({
     createStream: () => ({ acceptWaveform({ samples }) { this.seconds = samples.length / 16000; } }),
@@ -42,8 +44,8 @@ export function putSpeech(home: string) {
   putFiles(home, { [inFolder("ready")]: "", [inFolder("said.txt")]: "", [inFolder("spoken.txt")]: "", [inFolder("program/node_modules/sherpa-onnx-node/index.js")]: program });
   writeFileSync(join(home, "microphone.wav"), wave);
   return {
-    /** For Chromium, which then hears a file in place of a microphone. Its program for sound can't read files by itself. */
-    flags: ["--use-fake-device-for-media-stream", "--disable-features=AudioServiceOutOfProcess,AudioServiceSandbox", `--use-file-for-fake-audio-capture=${join(home, "microphone.wav")}%noloop`],
+    /** For Chromium, which then hears a file in place of a microphone. On a Mac, its program for sound can't read files from inside its sandbox. */
+    flags: ["--use-fake-device-for-media-stream", `--use-file-for-fake-audio-capture=${join(home, "microphone.wav")}%noloop`, ...(process.platform === "darwin" ? ["--no-sandbox"] : [])],
     /** What the person says next. */
     willSay: (text: string) => writeFileSync(join(folder, "said.txt"), text),
     /** Everything that was said out loud so far: the number of the voice, and the words. */

@@ -121,6 +121,8 @@ describe("big files", () => {
 });
 
 test("speech gets what it needs, hears and speaks, and mends itself", async (t) => {
+  // Cleanup runs in the order it is asked for, and Windows keeps a folder as long as a program is in it.
+  t.after(() => speech.close());
   const { home } = setup(t);
   // Without a recorded sound, the stand-in hears what this file says.
   const files = { "/sherpa.tgz": pack({ "package/index.js": program, "package/package.json": "{}" }), "/said": Buffer.from("What's next?") };
@@ -129,7 +131,6 @@ test("speech gets what it needs, hears and speaks, and mends itself", async (t) 
   const folder = join(home, ".teletraan");
   const speech = openSpeech({ folder, get: fetch, onChange: () => void seen.push(speech.view()), parcels: () => parcels });
   const seen: SpeechView[] = [];
-  t.after(() => speech.close());
   const { calls } = speech;
   assert.equal(speech.view().state, "missing");
   await assert.rejects(calls.listen(), /has to get what it needs for this first/);
@@ -139,7 +140,7 @@ test("speech gets what it needs, hears and speaks, and mends itself", async (t) 
   calls.getSpeech();
   await until(() => speech.view().state === "ready", "the parts");
   assert.ok(seen.some(({ state, here, bytes }) => state === "getting" && here === bytes));
-  assert.equal(existsSync(join(folder, "speech", "0")), false);
+  await until(() => !existsSync(join(folder, "speech", "0")), "the older version to go");
 
   const say = async (sound: Int16Array) => {
     await calls.listen();
@@ -156,7 +157,7 @@ test("speech gets what it needs, hears and speaks, and mends itself", async (t) 
 
   // Something damaged a part of it.
   const main = join(folder, "speech", "1", "program", "node_modules", "sherpa-onnx-node", "index.js");
-  speech.close();
+  await speech.close();
   writeFileSync(main, "throw new Error('No such thing')");
   rmSync(join(folder, "speech", "1", "said.txt"));
   await assert.rejects(calls.listen(), /can't hear or speak right now/);

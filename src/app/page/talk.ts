@@ -28,9 +28,8 @@ const [pause, patience] = [1.3, 8];
 /** The way from the microphone to us. It is made once, and sleeps in between. */
 let input: Promise<AudioContext> | undefined;
 async function openInput(): Promise<AudioContext> {
-  // This rate is what the program that listens wants, and the browser changes it best. Nothing of this goes to the
-  // speakers, so it also works on a computer without any.
-  const context = new AudioContext({ sampleRate: 16_000, sinkId: { type: "none" } } as AudioContextOptions);
+  // This rate is what the program that listens wants, and the browser changes it best.
+  const context = new AudioContext({ sampleRate: 16_000 });
   await context.audioWorklet.addModule("/recorder.ts");
   return context;
 }

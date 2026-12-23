@@ -11,8 +11,8 @@ import type { SpeechCalls, SpeechView } from "./view.ts";
 export interface Speech {
   view(): SpeechView;
   calls: SpeechCalls;
-  /** Ends the program that listens, and stops getting what is missing. */
-  close(): void;
+  /** Stops getting what is missing, and ends the program that listens. Settles once that is gone. */
+  close(): Promise<void>;
 }
 
 export interface SpeechOptions {
@@ -84,17 +84,18 @@ export function openSpeech({ folder, get, onChange, parcels = parcelsFor }: Spee
   let listener: Peer | undefined;
   let idle: ReturnType<typeof setTimeout> | undefined;
 
-  function rest(): void {
+  async function rest(): Promise<void> {
     clearTimeout(idle);
-    void listener?.close();
+    const mine = listener;
     listener = undefined;
+    await mine?.close();
   }
 
   /** Asks the program that listens, and starts it if it doesn't run. */
   async function ask(method: string, params: object = {}): Promise<any> {
     clearTimeout(idle);
     // It takes up a gigabyte of memory, so it goes when nobody talks any more.
-    idle = setTimeout(rest, 10 * 60_000);
+    idle = setTimeout(() => void rest(), 10 * 60_000);
     idle.unref?.();
     if (!listener) {
       const { PATH, SystemRoot, TEMP, TMPDIR } = process.env;
@@ -181,7 +182,7 @@ export function openSpeech({ folder, get, onChange, parcels = parcelsFor }: Spee
     },
     close() {
       getting?.stop.abort();
-      rest();
+      return rest();
     },
   };
 }

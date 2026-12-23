@@ -301,7 +301,8 @@ function openWindow(repo?: string): void {
     isLeaving = true;
     keep({ place: { ...window.getNormalBounds(), isMaximized: window.isMaximized() } });
     window.hide();
-    await closed(open);
+    // On Linux, the app would stay in memory for good if a program of ours still runs when its last window goes.
+    await Promise.all([closed(open), windows.size === 1 && process.platform !== "darwin" && speech.close()]);
     window.destroy();
   }
 
@@ -433,8 +434,7 @@ async function leaveNow(): Promise<void> {
   // Electron shows an error in a box, and waits until somebody closes it.
   process.on("uncaughtException", (error) => console.error(error));
   toolbox.close();
-  speech.close();
-  await Promise.all([...windows.values()].map(closed));
+  await Promise.all([speech.close(), ...[...windows.values()].map(closed)]);
   app.exit();
 }
 
@@ -483,5 +483,5 @@ else {
     await settled;
     await toolbox.look();
   });
-  app.on("will-quit", () => [toolbox, speech].forEach((part) => part?.close()));
+  app.on("will-quit", () => [toolbox, speech].forEach((part) => void part?.close()));
 }

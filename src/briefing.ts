@@ -118,9 +118,12 @@ export interface Report {
   busy: string[];
 }
 
-type Changes = NonNullable<Report["changes"]>;
-const toRead = ({ base, now }: Changes) => `git diff ${base} ${now}`;
-const toTakeOver = ({ base, now }: Changes) => `git diff --binary ${base} ${now} | git apply`;
+export type Changes = NonNullable<Report["changes"]>;
+export const toRead = ({ base, now }: Changes) => `git diff ${base} ${now}`;
+const patch = ".teletraan.patch";
+// The PowerShell that comes with Windows changes letters and line ends on their way through a pipe, so there it goes through a file.
+export const toTakeOver = ({ base, now }: Changes) =>
+  isWindows ? `git diff --binary --output=${patch} ${base} ${now}; git apply ${patch}; Remove-Item ${patch}` : `git diff --binary ${base} ${now} | git apply`;
 const toReadNews = ({ before, now }: Changes) => `git diff ${before} ${now}`;
 /** The commands in a report, word for word. They only read, or change the copy that they run in. */
 export const commandsIn = (changes: Changes): string[] => [toRead, toTakeOver, toReadNews].map((write) => write(changes));
