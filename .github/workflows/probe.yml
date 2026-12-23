@@ -25,3 +25,41 @@ jobs:
             done
           }
           go a & go b & wait
+  merges:
+    strategy: { fail-fast: false, matrix: { os: [windows-latest, windows-11-arm] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci
+      - shell: bash
+        run: |
+          for i in $(seq 1 40); do
+            [ $SECONDS -gt 780 ] && break
+            node --test --test-timeout=400000 test/disturbed.test.ts > out.txt 2>&1 && echo "== merges $i ok $SECONDS" || { echo "== merges $i FAILED"; cat out.txt; }
+          done
+  frames:
+    strategy: { fail-fast: false, matrix: { mode: [app, often, later, app-nozoom, app-nobar, none], how: [windows, starts] } }
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env: { MODE: "${{ matrix.mode }}" }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci
+      - run: npx install-electron
+      - shell: bash
+        run: |
+          E=node_modules/electron/dist/electron.exe
+          if [ ${{ matrix.how }} = windows ]; then
+            while [ $SECONDS -lt 600 ]; do COUNT=1000 AT_ONCE=4 timeout 400 $E probe/frames 2>/dev/null | grep -aE "^(RESULT|MISSING)" | cut -c1-600; done
+          else
+            go() { while [ $SECONDS -lt 600 ]; do COUNT=1 AT_ONCE=1 timeout 60 $E --user-data-dir=$RUNNER_TEMP/data$1 probe/frames 2>/dev/null | grep -aE "^(RESULT|MISSING)" | cut -c1-600; done; }
+            go 1 & go 2 & go 3 & go 4 & wait
+          fi | tee all.txt | grep -a MISSING || true
+          echo "TOTAL $MODE ${{ matrix.how }} $(grep -ac RESULT all.txt) runs, ok $(grep -aoE '"ok":[0-9]+' all.txt | awk -F: '{ n += $2 } END { print n }'), missing $(grep -ac MISSING all.txt)"

@@ -55,10 +55,15 @@ export function change(part: Partial<typeof ui> = {}): void {
   }
   if (isDrawing) return;
   isDrawing = true;
-  requestAnimationFrame(() => {
+  const now = () => {
+    cancelAnimationFrame(frame);
+    clearTimeout(late);
     isDrawing = false;
     draw();
-  });
+  };
+  // Together with the next picture. A window that nobody can see gets none, and would still be empty when it is there.
+  const frame = requestAnimationFrame(now);
+  const late = setTimeout(now, 250);
 }
 
 /** Asks the app for something. If there is a problem, the person reads what it is. */

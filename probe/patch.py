@@ -37,7 +37,18 @@ edit("src/app/main.ts", [
 ('    isNewTrail = true;\n    send();\n    return "";', '    isNewTrail = true;\n    step("desk is open");\n    send();\n    return "";'),
 ('.then((problem) => {\n', '.then((problem) => {\n    step("PROBLEM", problem);\n'),
 ('      start() {\n', '      start() {\n        step("the page starts");\n'),
-('  window.once("ready-to-show", () => {\n', '  for (const what of ["ready-to-show", "show", "hide"]) window.on(what as "show", () => step("window", what));\n  for (const what of ["did-finish-load", "dom-ready", "render-process-gone"]) window.webContents.on(what as "dom-ready", () => step("contents", what));\n  window.once("ready-to-show", () => {\n'),
+('  window.once("ready-to-show", show);\n', '  for (const what of ["ready-to-show", "show", "hide"]) window.on(what as "show", () => step("window", what));\n  for (const what of ["did-finish-load", "dom-ready", "render-process-gone"]) window.webContents.on(what as "dom-ready", () => step("contents", what));\n  window.once("ready-to-show", show);\n'),
+('setTimeout(show, 2000)', '''setTimeout(async () => {
+    if (isShown || isLeaving || isEnding || window.isDestroyed()) return;
+    step("LATE SHOW");
+    const has = () => Promise.race([window.webContents.executeJavaScript("new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(() => done(true))); setTimeout(() => done(false), 1000); })"), sleep(3000).then(() => "no answer")]);
+    const cures: [string, () => unknown][] = [["nothing", () => {}], ["show", show], ["invalidate", () => window.webContents.invalidate()], ["zoom", () => { const size = window.webContents.getZoomFactor(); window.webContents.setZoomFactor(size * 1.1); window.webContents.setZoomFactor(size); }], ["size", async () => { const [x, y] = window.getSize(); window.setSize(x! + 1, y!); await sleep(50); window.setSize(x!, y!); }], ["hide and show", async () => { window.hide(); await sleep(50); window.show(); }], ["minimize", async () => { window.minimize(); await sleep(200); window.restore(); }], ["reload", async () => { window.webContents.reload(); await sleep(1000); }]];
+    for (const [name, cure] of cures) { await cure(); const now = await has(); step("LATE", name, now); if (now === true) break; }
+  }, 2000)'''),
 ('    recall();\n    toolbox', '    step("ready");\n    recall();\n    toolbox'),
 ('    await settled;\n    await toolbox.look();', '    await settled;\n    step("settled");\n    await toolbox.look();\n    step("looked");'),
 ])
+
+edit("src/app/page/state.ts", [("setTimeout(now, 250)", "setTimeout(() => { console.log('LATE DRAW ' + document.visibilityState + ' at ' + Math.round(performance.now())); now(); }, 250)")])
+edit("src/app/main.ts", [("  let isShown = false;\n", "  let isShown = false;\n  window.webContents.on('console-message', (event: any) => { if (/LATE/.test(event.message)) step(event.message); });\n")])
+edit("test/app.test.ts", [("    // Nobody asks a window for a picture while others cover it.", "    console.log('SO FAR', readFileSync(join(home, 'steps.log'), 'utf8').split('\\n').filter((line) => /LATE|begins|window|contents/.test(line)).join(' | '));\n    // Nobody asks a window for a picture while others cover it.")])

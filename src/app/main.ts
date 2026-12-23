@@ -156,11 +156,17 @@ function openWindow(repo?: string): void {
     ...(process.platform === "darwin" ? {} : { icon: iconFile(process.platform === "win32" ? "ico" : "png") }),
     webPreferences: { preload: inPage("../preload.cjs"), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false },
   });
-  // Not before there is something to see. On a Mac, it would be black until then.
-  window.once("ready-to-show", () => {
+  let isShown = false;
+  const show = () => {
+    if (isShown || isLeaving || isEnding || window.isDestroyed()) return;
+    isShown = true;
     if (place.x !== undefined && settings.place?.isMaximized) window.maximize();
     window.show();
-  });
+  };
+  // Not before there is something to see. On a Mac, it would be black until then.
+  window.once("ready-to-show", show);
+  // Windows sometimes never says that, and then nobody would ever see the window.
+  window.webContents.once("did-finish-load", () => setTimeout(show, 2000));
   const id = window.webContents.id;
   const fit = () => {
     // On a Mac, the page can still get ready after its window is gone.

@@ -26,7 +26,8 @@ describe("a merge that something gets into the way of", { concurrency: 4, timeou
     putFiles(workspace.path, work);
     await keepChanges(workspace, "Work");
     const all = () => Object.fromEntries(readdirSync(folder, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map(({ parentPath, name }) => join(parentPath, name)).sort().map((path) => [path.slice(folder.length + 1).replaceAll("\\", "/"), readFileSync(path, "utf8")]));
-    const isIn = () => existsSync(join(folder, "turns/into/a/folder.txt")) && existsSync(join(folder, "new/e.txt")) && existsSync(join(folder, "new/deep/d.txt")) && all()["a.txt"] === "new\n" && all()["b.txt"] === "new\n";
+    // Also what is in them: a new file is there, and empty, a moment before that.
+    const isIn = () => Object.entries(work).every(([name, text]) => existsSync(join(folder, name)) && readFileSync(join(folder, name), "utf8") === text);
     /** Has Git try the last step of a merge for this long, and then fail. All files are written by then. */
     const hold = (seconds: number) => {
       git(workspace.commonDir, "config", "core.filesRefLockTimeout", String(seconds * 1000));

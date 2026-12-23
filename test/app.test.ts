@@ -4,6 +4,7 @@ import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { describe, test, type TestContext } from "node:test";
+import type { BrowserWindow } from "electron";
 import { _electron, type ElectronApplication, type Page } from "playwright-core";
 import { terminalMark } from "../src/app/terminal.ts";
 import { FakeGitHub, putOnGitHub } from "./fake-github.ts";
@@ -303,11 +304,16 @@ describe("app", { concurrency: 2, timeout: 120_000, skip }, () => {
     const outside = await page.locator("button").evaluateAll((buttons) => buttons.filter((button) => button.getBoundingClientRect().right > innerWidth || button.getBoundingClientRect().bottom > innerHeight).map(({ textContent }) => textContent));
     assert.deepEqual(outside, [], "a small window still shows everything");
 
+    // Nobody asks a window for a picture while others cover it. It must not be empty when it comes to light.
+    await app.context().addInitScript(() => (window.requestAnimationFrame = () => 0));
+    const [second] = await Promise.all([
+      app.waitForEvent("window"),
+      app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.items.find(({ label }) => label === "File")!.submenu!.items[0]!.click()),
+    ]);
+    await second.locator("h1").first().waitFor();
+
     // On a Mac, a page can still get ready after its window is gone. An error then would keep the app open, behind a box.
-    await app.evaluate(async ({ BrowserWindow, Menu }) => {
-      const before = BrowserWindow.getAllWindows();
-      Menu.getApplicationMenu()!.items.find(({ label }) => label === "File")!.submenu!.items[0]!.click();
-      const second = BrowserWindow.getAllWindows().find((window) => !before.includes(window))!;
+    await (await app.browserWindow(second)).evaluate(async (second: BrowserWindow) => {
       const page = second.webContents;
       const gone = new Promise<void>((resolve) => second.once("closed", () => resolve()));
       second.close();
