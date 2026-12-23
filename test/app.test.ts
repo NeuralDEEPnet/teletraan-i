@@ -531,7 +531,7 @@ describe("app", { concurrency: 2, timeout: 300_000, skip }, () => {
     const { page } = await start(repo);
     await page.getByText("What do you want done?").first().waitFor();
     await page.keyboard.press(" ");
-    await page.locator("dialog", { hasText: "What you say never leaves this computer." }).getByRole("button", { name: "Not now" }).click();
+    await page.locator("dialog", { hasText: "Your voice never leaves this computer." }).getByRole("button", { name: "Not now" }).click();
     await page.locator("dialog").waitFor({ state: "detached" });
   });
 
