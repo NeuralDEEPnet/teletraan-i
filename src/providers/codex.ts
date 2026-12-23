@@ -1,6 +1,6 @@
 import { readFileSync, readlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { sources } from "../gate.ts";
 import { outputOf } from "../process.ts";
@@ -141,13 +141,24 @@ export function withoutShell(line: string): string {
   return shells.some((shell) => shell.test(program)) && ["-c", "-lc", "-Command", "-NoProfile -Command"].includes(options) ? command : line;
 }
 
+interface FileChange {
+  detail: string;
+  /** Whether all of it is in the agent's copy, and nothing that Git or Codex itself goes by. */
+  isOwn: boolean;
+}
+
+function isOwn(copy: string, path: string): boolean {
+  const [top, place] = [realTarget(copy), realTarget(resolve(copy, path))];
+  return isInside(top, place) && !/(^|[\\/])\.(git|codex|agents)([\\/]|$)/i.test(relative(top, place));
+}
+
 /** Says exactly what an approval covers, or returns undefined when Codex did not tell us. */
-function describe(params: any, fileChanges: Map<string, string>): string | undefined {
+function describe(params: any, fileChanges: Map<string, FileChange>): string | undefined {
   if (params.networkApprovalContext) {
     const { protocol, host } = params.networkApprovalContext;
     return `Connect to ${host} over ${protocol}`;
   }
-  const detail: string | undefined = params.command ? withoutShell(params.command) : fileChanges.get(params.itemId);
+  const detail: string | undefined = params.command ? withoutShell(params.command) : fileChanges.get(params.itemId)?.detail;
   if (!detail) return undefined;
   const extras = [
     params.grantRoot && `and write anywhere in ${params.grantRoot} from now on`,
@@ -237,7 +248,7 @@ export const codex: Provider = {
     const env = { ...own, ...(options.packages && { ...storesIn(options.packages.folder, own), ...(isTemporary(options.origin) && { TMPDIR: options.packages.folder }) }) };
     const executable = options.executable ?? findExecutable("codex", pathOf(env));
     const abort = new AbortController();
-    const fileChanges = new Map<string, string>();
+    const fileChanges = new Map<string, FileChange>();
     let threadId: string | undefined;
     let turnId: string | undefined;
     /** When a used up plan has something left again, as an ISO time. */
@@ -274,6 +285,8 @@ export const codex: Provider = {
         // Anything we do not understand is refused, never waved through.
         throw new Error(`Unsupported request: ${method}`);
       }
+      // Where Codex has no sandbox, it asks before every change, also in the copy that is there to be changed.
+      if (method === "item/fileChange/requestApproval" && fileChanges.get(params.itemId)?.isOwn && !params.grantRoot) return { decision: "accept" };
       const detail = describe(params, fileChanges);
       const request: ApprovalRequest = {
         action: method === "item/fileChange/requestApproval" ? "file change" : params.kind === "writeStdin" ? "terminal input" : "command",
@@ -304,7 +317,7 @@ export const codex: Provider = {
         const detail = item.changes
           .map(({ kind, path, diff }: any) => `${kind.type} ${showPath(path)}\n${diff}${kind.move_path ? `\nmoves to ${showPath(kind.move_path)}` : ""}`)
           .join("\n");
-        fileChanges.set(item.id, detail);
+        fileChanges.set(item.id, { detail, isOwn: item.changes.every(({ kind, path }: any) => [path, kind.move_path].every((place) => !place || isOwn(options.cwd, place))) });
         options.onEvent({ type: "tool", tool: "file change", detail });
       } else if (method === "turn/started" && isMain) {
         turnId = params.turn.id;

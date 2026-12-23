@@ -215,9 +215,10 @@ for (const { provider, fake, executable, configure, looseHome } of cases) {
     ];
     for (const [name, action] of harmless) {
       check(`${name} inside its own copy run without asking`, async (t) => {
-        const { run, events, asked, inCopy, repo, story } = await begin(t, action, { answer: contained ? no : yes });
+        const isFree = contained || (typeof action === "object" && "write" in action);
+        const { run, events, asked, inCopy, repo, story } = await begin(t, action, { answer: isFree ? no : yes });
         assert.equal(await run.done, "completed", story());
-        if (contained) assert.deepEqual(asked, []);
+        if (isFree) assert.deepEqual(asked, []);
         assert.ok(existsSync(inCopy("marker.txt")), story());
         assert.ok(!existsSync(join(repo, "marker.txt")));
         assert.ok(events.some((event) => event.type === "text" && event.text === "All done."));
