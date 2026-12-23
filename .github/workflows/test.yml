@@ -3,8 +3,16 @@ on: push
 permissions:
   contents: read
 jobs:
-  speech:
-    strategy: { fail-fast: false, matrix: { os: [ubuntu-latest, macos-latest, windows-latest, windows-11-arm] } }
+  models:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: bash probe/models.sh
+        env: { GH_TOKEN: "${{ github.token }}" }
+  voices:
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-latest, macos-latest, windows-latest] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 9
     defaults: { run: { shell: bash } }
@@ -13,8 +21,5 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
-      - if: runner.os == 'Linux'
-        run: sudo apt-get install -y -qq espeak-ng > /dev/null
-      - run: time bash probe/get.sh parakeet kokoro nemotron moonshine
-      - run: node probe/speech.ts
-        env: { SPEAKERS: "26,16,3" }
+      - run: time bash probe/get.sh parakeet kokoro kokorofull
+      - run: node probe/voices.ts 2>/dev/null | grep "^::"
