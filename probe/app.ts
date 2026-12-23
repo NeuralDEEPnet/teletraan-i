@@ -31,7 +31,7 @@ function putWave(sound: Buffer): void {
   writeFileSync(wav, Buffer.concat([head, data]));
 }
 putWave(Buffer.alloc(32_000));
-const app = await _electron.launch({ args: ["--use-fake-device-for-media-stream", `--use-file-for-fake-audio-capture=${wav}%noloop`, `--user-data-dir=${join(home, "app")}`, ".", repo], env: JSON.parse(JSON.stringify(env)) });
+const app = await _electron.launch({ args: ["--use-fake-device-for-media-stream", "--disable-features=AudioServiceOutOfProcess,AudioServiceSandbox", `--use-file-for-fake-audio-capture=${wav}%noloop`, `--user-data-dir=${join(home, "app")}`, ".", repo], env: JSON.parse(JSON.stringify(env)) });
 const late = setTimeout(() => (log("rror: too late"), process.exit(1)), 400_000);
 try {
   const page = await app.firstWindow();
