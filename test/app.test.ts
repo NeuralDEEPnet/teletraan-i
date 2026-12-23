@@ -379,6 +379,60 @@ describe("app", { concurrency: 2, timeout: 300_000, skip }, () => {
     assert.equal(readFileSync(join(repo, "page.txt"), "utf8"), "old\n");
   });
 
+  test("a race, from the launch to the one that the person takes", async (t) => {
+    const fault = { what: "An empty search shows an error.", proof: "I searched for nothing.\nIt said: undefined is not a function." };
+    let first: string | undefined;
+    const { start, home, repo } = await open(t, (prompt) => {
+      const tested = prompt.match(/^Test what (\w+) did/m)?.[1];
+      const taken = prompt.match(/^Take what (\w+) did in the race/m)?.[1];
+      if (tested) return { use: "report_faults", with: { tried: "I searched for names and numbers.", faults: tested === (first ??= tested) ? [fault] : [] } };
+      if (taken) return { use: "name_winner", with: { name: taken, why: "You like it better." } };
+      // The one with a fault gets the first word, and the person the last one.
+      if (prompt.includes("The race is run.")) return { use: "name_winner", with: { name: prompt.match(/^# (\w+)\n(?:(?!^# )[^])*saw nothing go wrong/m)![1]!, why: "Nothing broke it." } };
+      if (prompt.includes("saw this go wrong")) return { write: "mended.txt", content: "mended" };
+      if (prompt.includes("Another agent does the same task right now")) return { write: "search.txt", content: "a search box" };
+      return { use: "start_race", with: { task: "Add a search box" } };
+    });
+    const speech = putSpeech(home);
+    putFiles(home, { "app/settings.json": JSON.stringify({ recent: [], speaks: true }) });
+    const { page } = await start(repo, ...speech.flags);
+    await page.getByText("What do you want done?").first().waitFor();
+    await page.keyboard.press("l");
+    await page.locator("dialog").getByText("A race", { exact: true }).click();
+    await page.getByText("Each result is tested by the other tool").waitFor();
+    await page.locator("#task").fill("Add a search box");
+    await page.getByRole("button", { name: "Start the race" }).click();
+    await page.locator(".you", { hasText: "Add a search box" }).getByText("You, for a race").waitFor();
+
+    const strip = page.locator(".race");
+    await strip.locator("p", { hasText: "won. Nothing broke it." }).waitFor();
+    const lanes = (await strip.locator("li").all()).length;
+    const [winner, other] = [strip.locator("li.won"), strip.locator("li:not(.won)")];
+    assert.equal(lanes, 2);
+    assert.deepEqual((await strip.locator("small").allInnerTexts()).toSorted(), ["Claude Code", "Codex"]);
+    assert.equal(await other.locator(".lamp.failed").innerText(), "1");
+    assert.equal(await winner.locator(".lamp.failed").count(), 0);
+    const [won, lost] = [await winner.locator("b").first().innerText(), await other.locator("b").first().innerText()];
+    assert.equal(lost, first);
+    await until(() => speech.spoken().some((line) => line.startsWith(`6: ${won} wins the race.`)), "Teletraan to say who won");
+
+    // Both are side by side, with all that is known. The person has the last word.
+    await strip.getByRole("button", { name: "Compare" }).click();
+    const [ofWinner, ofOther] = [page.locator("dialog article", { hasText: `Take ${won}’s` }), page.locator("dialog article", { hasText: `Take ${lost}’s` })];
+    assert.equal(await ofWinner.count(), 0, "it is taken already");
+    await ofOther.getByText(fault.what).click();
+    await ofOther.getByText("undefined is not a function").waitFor();
+    await page.getByText(/Here so far: .* won 1 of 1 race/).waitFor();
+    await ofOther.getByRole("button", { name: `Take ${lost}’s` }).click();
+    await strip.locator("p", { hasText: `${lost} won. You like it better.` }).waitFor();
+    await speak(page, speech, "Who won?");
+    await until(() => speech.spoken().some((line) => line.startsWith(`6: ${lost} won.`)), "the answer to who won");
+    await page.getByRole("heading", { name: "The race" }).waitFor();
+    await page.keyboard.press("Escape");
+    await strip.getByRole("button", { name: "Close" }).click();
+    await strip.waitFor({ state: "detached" });
+  });
+
   test("before it can hear somebody, it says what it takes", async (t) => {
     const { start, repo } = await open(t, "hang");
     const { page } = await start(repo);

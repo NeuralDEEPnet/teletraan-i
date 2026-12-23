@@ -7,6 +7,7 @@ jobs:
     strategy: { fail-fast: false, matrix: { include: [{ os: ubuntu-latest, node: 22 }, { os: macos-latest, node: 24 }, { os: windows-latest, node: 26 }, { os: windows-11-arm, node: 24 }] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 12
+    env: { EARS: "1" }
     defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v4

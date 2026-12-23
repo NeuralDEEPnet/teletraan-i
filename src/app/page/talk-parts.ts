@@ -42,6 +42,7 @@ const orders: [say: string, about: string][] = [
   ["How is the build? Fix the build. Push it.", "The same as on the screen for builds"],
   ["Autopilot on. Be quiet.", "Turns autopilot or the voice on and off"],
   ["Tell Heron to use the new colours.", "Goes to that agent, word for word"],
+  ["Start a race to fix the login page. Who won?", "Two agents do it, others test both, and the better one wins"],
 ];
 
 const about = "Hold Space, say what you want done, and let go. Teletraan does it, and answers you out loud. It understands English and 24 more languages of Europe, and it speaks English.";

@@ -6,6 +6,7 @@ import { search, toggleDrawer } from "./drawer.ts";
 import { takeStep, toggleAutopilot } from "./next.ts";
 import { lead, understand, type Order } from "./orders.ts";
 import { approve, refuse, shownRequests } from "./panel.ts";
+import { raceAloud } from "./race.ts";
 import { agents, call, change, coordinator, isAnyReady, listed, plural, selected, ui, view } from "./state.ts";
 import { awaitAnswer, hush, say, toggleVoice } from "./voice.ts";
 
@@ -81,7 +82,7 @@ function changes(agent: AgentView | undefined): string {
 }
 
 /** Hands on what the person said, word for word. */
-async function pass(text: string, name: string | undefined): Promise<void> {
+async function pass(text: string, name: string | undefined, isRace = false): Promise<void> {
   if (!isAnyReady()) {
     change({ dialog: "tools" });
     return say("First, sign in to one of your tools. Then tell me again.");
@@ -91,11 +92,11 @@ async function pass(text: string, name: string | undefined): Promise<void> {
   const isBusy = agents().find((agent) => agent.name === to)?.standing === "working";
   if (to === lead) change({ selected: undefined, tab: "activity" });
   awaitAnswer(to);
-  const answer = await call("say", text, { isSpoken: true, ...(to === lead ? {} : { to }) });
+  const answer = await call("say", text, { isSpoken: true, isRace, ...(to === lead ? {} : { to }) });
   if (answer === undefined) return;
   // What goes wrong here comes back as a text, such as when no tool can be used.
   if (answer && !isBusy) return say(sayable(answer));
-  if (to === lead) say(isBusy ? "I will get to that as soon as I can." : "One moment.");
+  if (to === lead) say(isBusy ? "I will get to that as soon as I can." : isRace ? "A race it is." : "One moment.");
   else say(isBusy ? "Got it. I finish this first." : "Got it.", to);
 }
 
@@ -105,6 +106,7 @@ export async function obey(text: string, seen: Seen): Promise<void> {
   const names = agents().filter(({ coordinates }) => !coordinates).map(({ name }) => name);
   const order = understand(text, { names, isAsked: requests.length > 0, isPushing: seen.isPushing, steps: seen.steps.length });
   if (order.does === "tell") return pass(order.text, order.name);
+  if (order.does === "race" && order.task) return pass(order.task[0]!.toUpperCase() + order.task.slice(1), lead, true);
   say(await follow(order, seen));
 }
 
@@ -166,6 +168,9 @@ async function follow(order: Exclude<Order, { does: "tell" }>, seen: Seen): Prom
     case "voice":
       if (order.isOn !== view.speaks) await toggleVoice();
       return order.isOn ? "" : "I am quiet now.";
+    case "race":
+      if (desk.race) change({ dialog: "race" });
+      return raceAloud();
     case "log":
       if (ui.drawer !== "log") toggleDrawer("log");
       if (order.words) void search(order.words);

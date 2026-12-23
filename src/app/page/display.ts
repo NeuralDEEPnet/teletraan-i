@@ -251,13 +251,14 @@ export function startDisplay(box: HTMLElement): void {
   }
 
   /** A line between two agents, bent around the middle so that it doesn't cross what is written there. */
-  function drawBend(from: Dot, to: Dot): void {
+  function drawBend(from: Dot, to: Dot, colour = colours.red, move = 0): void {
     let [bendX, bendY] = [(from.x + to.x) / 2 - middleX, (from.y + to.y) / 2 - middleY];
     const length = Math.hypot(bendX, bendY) || 1;
     const wanted = Math.max(length, reach * 0.62) / length;
-    pen.strokeStyle = colours.red;
+    pen.strokeStyle = colour;
     pen.lineWidth = 2;
     pen.setLineDash([2, 6]);
+    pen.lineDashOffset = isCalm.matches ? 0 : clock * move;
     pen.beginPath();
     pen.moveTo(from.x, from.y);
     pen.quadraticCurveTo(middleX + bendX * wanted, middleY + bendY * wanted, to.x, to.y);
@@ -266,9 +267,12 @@ export function startDisplay(box: HTMLElement): void {
   }
 
   /** The line from the middle to an agent: bright when it needs the person, thin when it only works for the coordinator. */
-  function drawTie({ agent, angle, x, y }: Dot): void {
-    const { standing, onTeam } = agent;
+  function drawTie(dot: Dot): void {
+    const { agent: { standing, onTeam }, angle, x, y } = dot;
     const isUrgent = standing === "needs you" || standing === "stuck";
+    // In a race, a line leads from someone who tests to what they test.
+    const tested = standing === "working" && dots.get(view.desk?.race?.lanes.find(({ tester }) => tester === dot.agent.id)?.racer ?? "");
+    if (tested) return drawBend(dot, tested, colours.hot, -20);
     if (!isUrgent && !(onTeam && standing === "working")) return;
     pen.strokeStyle = standing === "needs you" ? colours.hot : standing === "stuck" ? colours.red : colours.faint;
     pen.lineWidth = isUrgent ? 3 : 1.5;

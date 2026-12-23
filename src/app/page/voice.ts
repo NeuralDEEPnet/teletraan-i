@@ -126,6 +126,7 @@ export function tell(entry: Entry): void {
   const { name: who, coordinates, onTeam, standing } = agent;
   const request = entry.type === "asked" && view.desk!.requests.find(({ number }) => number === entry.number);
   if (request) say(by(who, `I need you. ${wantAloud(request)}`), who, () => view.desk!.requests.some(({ number }) => number === request.number));
+  if (entry.type === "race") say(sayable(entry.text));
   const answer = awaited?.who === who ? awaited : undefined;
   if (answer && entry.type === "working") answer.hasRead = true;
   if (answer?.hasRead && entry.type === "text") {

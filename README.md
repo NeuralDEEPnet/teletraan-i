@@ -76,6 +76,7 @@ Each project gets a window of its own.
 - **The lamps under the agents** show the builds of your branch on GitHub, with a column each for Windows, macOS and Linux. A ring around a lamp fills up while a build runs. Click them to read why one failed.
 - **The desk** below says what to do first, with a button for it. Everything has a key on your keyboard too: `1` to `9` do one of the next steps, `A` approves, `R` refuses, `P` turns on autopilot and `Shift S` stops everyone. Press `?` to see them all.
 - **Talk** to it: hold `Space`, say what you want, and let go. [More about that below](#talk).
+- **Launch** starts an agent of your own, or [a race](#race): two agents do the same task, and you get the better result.
 - **Voice** says out loud when an agent needs you, is stuck or is finished, so that you can look away. It is off until you press it. It uses your computer's own voice, or the ones that come with Talk.
 - **Merge into my branch**, or **Put into my folder** if you don't use Git there, brings you the result. Nothing of yours changes before that, and **Take it back** undoes it.
 
@@ -95,12 +96,26 @@ Hold `Space` or the **Talk** key, say what you want done, and let go. Or tap it,
 | "How is the build?", "Fix the build." and "Push it." | The same as on the screen for your builds |
 | "Stop Heron." or "Stop everyone." | Stops them, and keeps the files |
 | "Tell Heron to use the new colours." | Goes to that agent |
+| "Start a race to fix the login page." and later "Who won?" | Has [two agents do it](#race), and tells you how that goes |
 | Anything else, such as "The invoice total is wrong when a discount is over 100. Fix it, and add a test." | Goes to Teletraan, or to the agent that is open, word for word |
 
 - **What you say never leaves your computer.** A program there turns it into text. Nothing is recorded or kept, and the microphone is only open while you talk.
 - **It understands English and 24 more languages of Europe**, from Bulgarian to Ukrainian. The short orders above work in English, and it speaks English.
 - **A yes is as careful as with a key.** You must have the whole request on the screen, and it only counts for the one that you saw when you began to talk. What can't be undone takes two separate yeses.
 - **The first time, it gets a program and its voices**, 0.8 GB from npm and Hugging Face, once you say so. While you talk, it needs about 1 GB of memory. Ten minutes later it lets go of that.
+
+## Race
+
+For something that has to be right, let two agents do it and take the better one. Press `L` and pick **A race**, type `/race <what you want done>`, or say "Start a race to ...".
+
+1. **Both do the same task**, each in a copy of its own: one with Claude Code, one with Codex. If only one of them is ready, it races against itself.
+2. **Someone else tries to break each result**, with the other tool if there is one, because another model sees other faults. A fault only counts if it can be shown.
+3. **Whoever made it mends that**, and runs the tests again.
+4. **Teletraan reads both and takes the better one**, plus what only the other one has, such as a test. It runs the tests once more, and tells you what decided it. Nobody tells it which tool made which result.
+
+You see how far each of them is while they run. **Compare** puts the results next to each other: what changed, what was tried, and every fault with its proof. If you like the other one better, **Take** gets you that one. Over time you also see which tool wins in your project.
+
+A race uses several times as much of your plans as one agent. So it only starts when you ask for one.
 
 ## A job from start to finish
 
@@ -166,6 +181,7 @@ Anything that starts with a slash is a command. The app has them too, under **Co
 | `/approve <number>` | Allows one request, once. If it looks hard to undo, it asks again. With `--always`, the same command needs no more asking until the job is done. |
 | `/refuse <number> [why]` | Says no. The agent is told why. |
 | `/forget` | Has agents ask again about the commands that you allowed every time. |
+| `/race <task>` | Has two agents do the same task, and takes the better result. Without a task, it shows [how the race goes](#race). |
 | `/status` | Every agent, and what needs you |
 | `/changes [name] [file]` | What Teletraan I changed, or another agent |
 | `/merge [name]` | Puts those changes into your folder. With Git, that merges them into the branch you are on. |

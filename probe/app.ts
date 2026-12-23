@@ -23,7 +23,7 @@ const env = {
 };
 function putWave(sound: Buffer): void {
   const rate = 16_000;
-  const data = Buffer.concat([Buffer.alloc(rate * 0.8), sound, Buffer.alloc(rate * 2 * 6)]);
+  const data = Buffer.concat([Buffer.alloc(rate * 2), sound, Buffer.alloc(rate * 2 * 6)]);
   const head = Buffer.alloc(44);
   head.write("RIFF", 0); head.writeUInt32LE(data.length + 36, 4); head.write("WAVEfmt ", 8);
   [16, 1 | (1 << 16), rate, rate * 2, 2 | (16 << 16)].forEach((number, index) => head.writeUInt32LE(number, 16 + index * 4));
@@ -34,6 +34,7 @@ putWave(Buffer.alloc(32_000));
 const app = await _electron.launch({ args: [...(process.platform === "darwin" ? ["--no-sandbox"] : []), "--use-fake-device-for-media-stream", `--use-file-for-fake-audio-capture=${wav}%noloop`, `--user-data-dir=${join(home, "app")}`, ".", repo], env: JSON.parse(JSON.stringify(env)) });
 const late = setTimeout(() => (log("rror: too late"), process.exit(3)), 420_000);
 try {
+  await app.evaluate(({ dialog }) => void (dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false })));
   const page = await app.firstWindow();
   page.on("console", (message) => log("page:", message.text().slice(0, 300)));
   page.on("pageerror", (error) => log("page error:", error.message.slice(0, 300)));
@@ -68,6 +69,45 @@ try {
     return Math.round(performance.now() - start);
   }), "ms for 1100");
 
+  /** What it hears through the real microphone path, with the tone at the start as in a real talk. */
+  const hearWith = (constraints: object, seconds: number) => page.evaluate(async ([constraints, seconds]) => {
+    const own = window as any;
+    const { call } = own.teletraan;
+    const { tone } = await import("/sound.ts" as string);
+    if (!own.input) {
+      own.input = new AudioContext({ sampleRate: 16_000 });
+      await own.input.audioWorklet.addModule("/recorder.ts");
+    }
+    const [stream] = await Promise.all([navigator.mediaDevices.getUserMedia({ audio: constraints as any }), call("listen")]);
+    const microphone = new MediaStreamAudioSourceNode(own.input, { mediaStream: stream });
+    const recorder = new AudioWorkletNode(own.input, "recorder", { numberOfOutputs: 0, channelCount: 1, channelCountMode: "explicit" });
+    let [loudest, count] = [0, 0];
+    recorder.port.onmessage = ({ data }) => (void call("hear", data), count++, (loudest = Math.max(loudest, ...data)));
+    microphone.connect(recorder);
+    await own.input.resume();
+    tone(true);
+    await new Promise((resolve) => setTimeout(resolve, (seconds as number) * 1000));
+    recorder.port.onmessage = null;
+    microphone.disconnect();
+    stream.getTracks().forEach((track) => track.stop());
+    void own.input.suspend();
+    return `${JSON.stringify((await call("understand")).value)} (loudest ${loudest}, ${count} pieces)`;
+  }, [constraints, seconds] as const);
+  const all = { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+  const none = { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+  const ways = { all, none, gain: { ...none, autoGainControl: true } };
+  const lines = ["What is going on?", "What does it want?", "Renew the page, and tell me when you are done.", "Stop Heron.", "Merge it.", "Tell Heron to use the new colours, and then run all tests."];
+  if (process.env.EARS) for (const [index, text] of lines.entries()) {
+    const { sound, seconds } = await make(text, [3, 0, 7, 1, 8, 4][index]!, "plain");
+    for (const kind of ["clear", "quiet in noise"]) {
+      const bytes = Buffer.from(sound, "base64");
+      const samples = new Int16Array(bytes.buffer, bytes.byteOffset, bytes.length >> 1);
+      if (kind !== "clear") for (let at = 0; at < samples.length; at++) samples[at] = samples[at]! * 0.12 + (Math.random() - 0.5) * 500;
+      putWave(Buffer.from(samples.buffer, samples.byteOffset, samples.byteLength));
+      for (const [name, constraints] of Object.entries(ways)) log(`${kind}, ${name}: ${text} -> ${await hearWith(constraints, seconds + 1.5)}`);
+    }
+  }
+
   await page.evaluate(() => {
     let last = "";
     new MutationObserver(() => {
@@ -82,7 +122,7 @@ try {
     putWave(Buffer.from(sound, "base64"));
     log(`--- ${text} (${seconds.toFixed(1)} s)`);
     await page.keyboard.down(" ");
-    if (!isTap) await page.waitForTimeout(700 + seconds * 1000);
+    if (!isTap) await page.waitForTimeout(1400 + seconds * 1000);
     await page.keyboard.up(" ");
     if (isTap) await page.locator(".key.talk.down").waitFor({ timeout: 20_000 });
     await page.locator(".key.talk:not(.down)").waitFor({ timeout: 20_000 });

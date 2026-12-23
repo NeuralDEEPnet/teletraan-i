@@ -24,7 +24,11 @@ export const ui = {
   selected: undefined as string | undefined,
   tab: "activity" as "activity" | "changes" | "limits",
   drawer: undefined as "log" | "command" | undefined,
-  dialog: undefined as "launch" | "tools" | "help" | "push" | "talk" | undefined,
+  dialog: undefined as "launch" | "race" | "tools" | "help" | "push" | "talk" | undefined,
+  /** Whether the person is about to launch a race, and not one agent. */
+  isRace: false,
+  /** The first agent of a race that the person doesn't need to see any more. */
+  closedRace: undefined as string | undefined,
   /** Whether something goes into the person's files right now, or out of them again. */
   isMerging: false,
   /** The last answer from the app that the person should read. */

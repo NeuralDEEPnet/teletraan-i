@@ -22,6 +22,7 @@ This is what makes several agents at once useful: they don't stop for every smal
 | Master coordinator | Works |
 | Any folder: a repo, a folder without Git, a whole drive | Works |
 | Taking back a merge | Works |
+| A race of two tools on the same task | Works |
 | Command line | Works |
 | Desktop app | Works |
 | Talking with it, and hearing its answers | Works, in the app |
@@ -85,7 +86,7 @@ TypeScript on Node, because the official ways to run both tools work well from i
 
 ## How the coordinator works
 
-It is an agent like the others, on Claude Code or Codex, with its own copy of the project and the same limits. It gets four tools more: start an agent, send one a message, stop one, and suggest what to do next.
+It is an agent like the others, on Claude Code or Codex, with its own copy of the project and the same limits. It gets six tools more: start an agent, send one a message, stop one, suggest what to do next, start a race, and name its winner.
 
 - **It never waits.** After handing out work it ends its turn, which costs nothing. The core wakes it with a report when an agent is finished or stuck, and when the person writes.
 - **An agent starts from the coordinator's copy** as it is at that moment, so later work builds on earlier work.
@@ -94,6 +95,19 @@ It is an agent like the others, on Claude Code or Codex, with its own copy of th
 - **It can't run away.** It has a limit on how much work it hands out before the person writes again. When the person stops it, its agents stop too, and nothing wakes it but the person.
 - **It has no say over approvals.** It can't answer requests, and it reaches only the agents it started.
 - **It survives a crash.** Every agent has a record next to its copy, so that a later run can carry on with the same session.
+
+## How a race works
+
+Two agents do the same task, so that the person gets the better result. The core runs all of it, so no model can leave out a part.
+
+- **Everybody starts from the same place**: the coordinator's copy as it was. Those who race are told that another one does the same task, but not who, and they can't see each other's work.
+- **A test by somebody else.** Once both are done, a new agent gets a copy of each result, and tries to break it. It runs on the tool that did not write it, because a model misses the kind of fault that it makes itself. It can also run the tests that the other one wrote.
+- **A fault needs proof**: the steps, what came out, and what should have come out. A test only counts if whoever did it came to an end. If the tool for it has nothing left, another one does it.
+- **One round of mending.** Whoever wrote the result looks into each fault, mends it and adds a test. It may also say why something is no fault.
+- **The coordinator chooses last**, and by what it sees itself: it reads both changes, takes over the winner, adds what only the other one has, and runs the tests. It isn't told which tools ran, and chance decides who comes first in the list, because models prefer what a model of their own kind wrote, and what they read first.
+- **The person has the last word.** They see both next to each other, and can take the other one, also later.
+- **It only starts when the person asks for it,** because it uses several times as much of their plans. It counts as four pieces of work against the coordinator's limit.
+- **The log keeps who won,** so that the person sees over time which tool is better at their project. A tool that raced against itself doesn't count.
 
 ## How it goes on
 

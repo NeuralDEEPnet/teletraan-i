@@ -10,6 +10,8 @@ export type Order =
   | { does: "push"; isSure: boolean }
   | { does: "autopilot" | "voice"; isOn: boolean }
   | { does: "log"; words: string }
+  /** Without a task, this is about the race that is on. */
+  | { does: "race"; task: string }
   | { does: "tell"; name?: string; text: string };
 
 /** What is on the screen, because the same words can mean something else then. */
@@ -108,11 +110,16 @@ const sentences: [means: (part: string | undefined, situation: Situation) => Ord
   [() => ({ does: "voice", isOn: true }), "unmute", "speak( up| to me| again)?", "talk to me", `(turn|switch) on ${the}voice`, `(turn |switch )?${the}voice on`],
 
   [() => ({ does: "log", words: "" }), `${show} the log`],
+  [() => ({ does: "race", task: "" }), `((${show}|how (is|goes)|what about) )?the race( going| doing| go| looking)?`, "who (won|wins|is winning|is ahead)( the race)?", "is the race (over|done|finished)( yet)?"],
   [() => ({ does: "help" }), "help( me)?", "what can (i say|you do|i tell you)", "how does this work", `${show} ${the}(keys|help|orders)`],
   [() => ({ does: "close" }), "close( it| that| this| the log| the window)?", "never ?mind", "forget (it|that)", "cancel( it| that)?", "nothing", "dismiss"],
   [(name) => ({ does: "open", name }), `(${show} )?(the )?(agent )?NAME( please)?`],
   [() => ({ does: "open", name: lead }), "(go )?(back|home)"],
 ];
+
+/** What somebody can say before "race" who wants one, and what can join it to what is to be done. */
+const beforeRace = /^((can|could|would|will) you |please |now |then |lets |i want |i would like )*((start|begin|run|make|do|have|hold) )?((a|an|another|one)( more)? )?$/;
+const afterRace = /^(to|on|for|about|with|where|this)$/;
 
 const fillers = /^(um+|uh+|so|well|ok|okay|hey|hi|hello|please|now|and|then|just|lets|(can|could|would|will) you( please)?) (?=.)/;
 const endings = / (please|now|thanks|thank you|then|for me|right now)$/;
@@ -141,13 +148,21 @@ export function understand(text: string, situation: Situation): Order {
   // An order that follows a name is for that one, if it doesn't name another.
   if (order) return isCall && called !== lead && "name" in order && !order.name ? { ...order, name: called } : order;
 
+  const begin = isCall ? next : first;
+  const race = words.findIndex(({ word }, index) => index >= begin && word === "race");
+  const isJoined = afterRace.test(words[race + 1]?.word ?? "");
+  const task = race + (isJoined ? 2 : 1);
+  // A race condition is something else.
+  const isRace = race >= 0 && (isJoined || isCalled(race)) && words.length > task && beforeRace.test(words.slice(begin, race).map(({ word }) => `${word} `).join(""));
+  if (isRace && (!isCall || called === lead)) return { does: "race", task: from(task) };
+
   const body = isCall && called !== lead ? next : first;
   const why = situation.isAsked && /^(no|refuse|deny|reject)$/.test(words[body]?.word ?? "") && words.length > body + 1;
   if (why) return { does: "refuse", why: from(body + 1) };
   if (isCall) return { does: "tell", name: called, text: called === lead ? mended : from(next) };
   const told = /^(tell|ask|have|message)$/.test(words[first]?.word ?? "") ? nameAt(first + 1) : undefined;
-  const start = first + (/^(to|that)$/.test(words[first + 2]?.word ?? "") ? 3 : 2);
-  if (told && words.length > start) return { does: "tell", name: told, text: from(start) };
+  const message = first + (/^(to|that)$/.test(words[first + 2]?.word ?? "") ? 3 : 2);
+  if (told && words.length > message) return { does: "tell", name: told, text: from(message) };
   return { does: "tell", text: mended };
 }
 
