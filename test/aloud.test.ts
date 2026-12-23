@@ -4,7 +4,7 @@ import { agentAloud, allAloud, beginningOf, requestAloud, sayable, stepsAloud } 
 import type { AgentView, DeskView, RequestView } from "../src/app/view.ts";
 
 const agent = (part: Partial<AgentView>): AgentView => ({
-  id: "heron-1", name: "Heron", provider: "claude", task: "Fix the total", coordinates: false, onTeam: false, standing: "working", changes: "none", canUndo: false, files: 0, seesNames: false, ...part,
+  id: "heron-1", name: "Heron", provider: "claude", task: "Fix the total", coordinates: false, onTeam: false, standing: "working", changes: "none", canUndo: false, files: 0, seesNames: false, pictures: [], ...part,
 });
 const request = (part: Partial<RequestView>): RequestView => ({ number: 1, agent: "heron-1", action: "command", detail: "npm test", cwd: "/x", risks: [], ...part });
 

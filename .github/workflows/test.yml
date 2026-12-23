@@ -3,11 +3,10 @@ on: push
 permissions:
   contents: read
 jobs:
-  talk:
-    strategy: { fail-fast: false, matrix: { include: [{ os: ubuntu-latest, node: 22 }, { os: macos-latest, node: 24 }, { os: windows-latest, node: 26 }, { os: windows-11-arm, node: 24 }] } }
+  proof:
+    strategy: { fail-fast: false, matrix: { include: [{ os: ubuntu-latest, node: 22 }, { os: macos-latest, node: 24 }, { os: windows-latest, node: 24 }, { os: windows-11-arm, node: 24 }] } }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 12
-    env: { EARS: "" }
+    timeout-minutes: 14
     defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v4
@@ -19,5 +18,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: sh linux-sandbox.sh > /dev/null
       - run: npx install-electron
-      - run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}node probe/app.ts > said.txt 2>&1 || echo "::ended with $?" >> said.txt; grep "^::\|rror" said.txt | sed 's/^:://' | cut -c1-400
-      - run: if [ "$RUNNER_OS" = Windows ]; then tasklist //FI "IMAGENAME eq node.exe"; tasklist //FI "IMAGENAME eq electron.exe"; else ps -eo pid,ppid,rss,etime,args | grep -i "electron\|listener\|codex\|claude\|/bin/sh" | grep -v grep | cut -c1-200; fi
+      - run: node --test --test-reporter=spec test/camera.test.ts || true
+      - run: node --test --test-reporter=spec --test-name-pattern="sees the picture" test/providers.test.ts || true
+      - run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}node --test --test-reporter=spec --test-name-pattern="pictures of what|a race, from" test/app.test.ts || true
+      - run: if [ "$RUNNER_OS" = Windows ]; then tasklist //FI "IMAGENAME eq electron.exe"; else ps -eo pid,ppid,rss,etime,args | grep -i "electron" | grep -v grep | cut -c1-200; fi

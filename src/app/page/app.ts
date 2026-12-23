@@ -5,6 +5,7 @@ import { canStop, open, showNext, stop, stopAll } from "./acts.ts";
 import { board, push, pushForm, showBuilds, summary } from "./builds.ts";
 import { spark, startDisplay } from "./display.ts";
 import { drawer, search, toggleDrawer } from "./drawer.ts";
+import { picturePage, turn } from "./gallery.ts";
 import { metalTile } from "./metal.ts";
 import { firstStep, planned, pressNumber, toggleAutopilot } from "./next.ts";
 import { approve, panel, refuse, shownRequests } from "./panel.ts";
@@ -78,8 +79,8 @@ function headline(): { text: string; about?: string; agent?: AgentView } {
   const broken = builds?.isBeingFixed ? undefined : builds?.list.find(({ state }) => state === "failed");
   if (broken) return { text: "The build failed", about: `${broken.name}${broken.about ? `, ${broken.about}` : ""}` };
   const { race } = view.desk ?? {};
-  const runs = race && race.phase !== "over" ? race.lanes.map(sentence).join(". ") : "";
-  if (runs) return { text: "The race is on", about: race!.phase === "choosing" ? "Teletraan compares the results now." : `${runs}.` };
+  const runs = race && race.phase !== "over" ? race.lanes.map(sentence).join(" ") : "";
+  if (runs) return { text: "The race is on", about: race!.phase === "choosing" ? "Teletraan compares the results now." : runs };
   const working = agents().filter(({ standing }) => standing === "working");
   const left = view.desk?.autopilot?.left;
   const then = left === undefined ? "Nobody needs you." : `Autopilot takes ${plural(left, "more step")} after this.`;
@@ -159,7 +160,7 @@ function desk(): ComponentChild {
 
 // ---------- Dialogs ----------
 
-const shut = () => change({ dialog: undefined });
+const shut = () => change({ dialog: ui.dialog === "picture" ? ui.picture?.from : undefined });
 
 function launch(event: Event): void {
   event.preventDefault();
@@ -217,7 +218,7 @@ const toolsPage = () => [h("h2", null, "Your tools"), h("p", { class: "quiet" },
 function showDialog(dialog: HTMLDialogElement | null): void {
   if (dialog && !dialog.open) dialog.showModal();
 }
-const dialog = () => h("dialog", { class: "screen", key: ui.dialog, ref: (dialog: HTMLDialogElement | null) => showDialog(dialog), onClose: shut }, { launch: launchForm, race: racePage, tools: toolsPage, help, push: pushForm, talk: talkPage }[ui.dialog!](), captions());
+const dialog = () => h("dialog", { class: "screen", key: ui.dialog, ref: (dialog: HTMLDialogElement | null) => showDialog(dialog), onClose: shut }, { launch: launchForm, race: racePage, tools: toolsPage, help, push: pushForm, picture: () => picturePage(shut), talk: talkPage }[ui.dialog!](), captions());
 
 // ---------- Everything together ----------
 
@@ -306,6 +307,8 @@ document.addEventListener("keydown", (event) => {
   if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
   // Enter says no here, because somebody can press that before a slow computer shows the question.
   if (ui.dialog === "push" && event.key === "y") return void push();
+  if (ui.dialog === "picture" && event.key === "ArrowRight") return turn(1);
+  if (ui.dialog === "picture" && event.key === "ArrowLeft") return turn(-1);
   if (isTyping || ui.dialog || !view.desk) return;
   const act = /^[1-9]$/.test(event.key) ? () => pressNumber(event.key) : Object.hasOwn(keys, event.key) ? keys[event.key] : undefined;
   if (!act) return;

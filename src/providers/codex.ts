@@ -189,6 +189,9 @@ function open(executable: string, cwd: string, env: NodeJS.ProcessEnv, handlers?
 }
 
 /** Drives the user's own Codex through `codex app-server`. Sign-in stays inside Codex. */
+/** Its models write code that calls the tools, and there the picture comes as one very long line of text. */
+export const howToSee = 'From code, the answer is a text with the picture as its last line. To see it, write: const lines = answer.split("\\n"); image(lines.pop()); text(lines.join("\\n"));';
+
 export const codex: Provider = {
   id: "codex",
   name: "Codex",
@@ -257,18 +260,19 @@ export const codex: Provider = {
       settle(result);
     };
 
-    const runHostTool = async ({ tool: name, arguments: given }: any): Promise<{ success: boolean; text: string }> => {
+    const runHostTool = async ({ tool: name, arguments: given }: any): Promise<{ success: boolean; text: string; picture?: Buffer }> => {
       const tool = options.tools?.find((tool) => tool.name === name);
       if (!tool) return { success: false, text: `There is no tool called ${name}` };
       const input = z.object(tool.input).safeParse(given);
       if (!input.success) return { success: false, text: z.prettifyError(input.error) };
-      return tool.run(input.data).then((text) => ({ success: true, text }), (error: Error) => ({ success: false, text: error.message }));
+      return tool.run(input.data).then((answer) => ({ success: true, ...(typeof answer === "string" ? { text: answer } : answer) }), (error: Error) => ({ success: false, text: error.message }));
     };
 
     const onRequest = async ({ method, params }: Request) => {
       if (method === "item/tool/call") {
-        const { success, text } = await runHostTool(params);
-        return { success, contentItems: [{ type: "inputText", text }] };
+        const { success, text, picture } = await runHostTool(params);
+        const image = picture && [{ type: "inputImage", imageUrl: `data:image/jpeg;base64,${picture.toString("base64")}` }];
+        return { success, contentItems: [{ type: "inputText", text }, ...(image ?? [])] };
       }
       if (method !== "item/commandExecution/requestApproval" && method !== "item/fileChange/requestApproval") {
         // Anything we do not understand is refused, never waved through.
@@ -337,7 +341,9 @@ export const codex: Provider = {
         permissions: "teletraan",
         approvalPolicy: "on-request",
         approvalsReviewer: "user",
-        dynamicTools: options.tools?.map(({ name, description, input }) => ({ type: "function", name, description, inputSchema: z.toJSONSchema(z.object(input)) })),
+        dynamicTools: options.tools?.map(({ name, description, input, isVisual }) => ({
+          type: "function", name, description: isVisual ? `${description} ${howToSee}` : description, inputSchema: z.toJSONSchema(z.object(input)),
+        })),
         config: limits(options, env, programFolders(server.pid), config, hasGate, await hasContainers(executable, env)),
       });
       // An older Codex ignores what it does not know, and would run with the user's own settings instead.

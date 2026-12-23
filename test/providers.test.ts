@@ -11,7 +11,7 @@ import { openGate, type Gate } from "../src/gate.ts";
 import { askWhatIsLeft } from "../src/plan.ts";
 import { claude } from "../src/providers/claude.ts";
 import { codex, withoutShell } from "../src/providers/codex.ts";
-import type { AgentEvent, Answer, ApprovalRequest, Approver } from "../src/types.ts";
+import type { AgentEvent, Answer, ApprovalRequest, Approver, HostTool } from "../src/types.ts";
 import { findExecutable } from "../src/which.ts";
 import { createWorkspace, placeForPackages } from "../src/workspace.ts";
 import { fakeAnthropic, fakeOpenAI, fullAgainAt, type Action } from "./fake-models.ts";
@@ -145,6 +145,7 @@ for (const { provider, fake, executable, configure, looseHome } of cases) {
     loose?: boolean;
     env?: NodeJS.ProcessEnv;
     gate?: Promise<Gate>;
+    tools?: HostTool[];
   }
 
   const begin = async (t: TestContext, plan: Action | ((place: { home: string; copy: string }) => Action), setting: Setting = {}) => {
@@ -170,6 +171,7 @@ for (const { provider, fake, executable, configure, looseHome } of cases) {
         packages,
         executable: executable(),
         env,
+        tools: setting.tools,
         approve: (request, signal) => {
           asked.push(request);
           return setting.approve ? setting.approve(request, signal) : Promise.resolve(setting.answer ?? no);
@@ -337,6 +339,19 @@ for (const { provider, fake, executable, configure, looseHome } of cases) {
       await run.done;
       assert.ok(!existsSync(join(home, "outside.txt")), story());
       for (const { detail } of asked) assert.ok(detail.includes(`leads to: ${join(home, "outside.txt")}`), detail);
+    });
+
+    check("it sees the picture that one of our tools answers with", async (t) => {
+      // A grey square.
+      const picture = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAFA3PEY8MlBGQUZaVVBfeMiCeG5uePWvuZHI////////////////////////////////////////////////////wAALCAAIAAgBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAAA//EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8Ad//Z";
+      const tool: HostTool = { name: "look", description: "Looks.", input: {}, isVisual: true, run: async () => ({ text: "A square.", picture: Buffer.from(picture, "base64") }) };
+      const { run, model, story } = await begin(t, { use: "look", with: {}, isVisual: true }, { tools: [tool] });
+      assert.equal(await run.done, "completed", story());
+      const { input, messages } = JSON.parse(model.requests.at(-1)!);
+      const parts = (input ?? messages).flatMap(({ output, content }: any) => [output, content].flat()).flatMap((part: any) => [part, part?.content].flat()).filter(Boolean);
+      const seen = parts.filter(({ type }: any) => type === "image" || type === "input_image").map((part: any) => part.image_url ?? part.source.data);
+      assert.deepEqual(seen.map((data: string) => data.replace("data:image/jpeg;base64,", "")), [picture], story());
+      assert.ok(parts.some(({ text }: any) => text?.trim() === "A square."), story());
     });
 
     check("the reason for a no reaches the agent", async (t) => {

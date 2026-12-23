@@ -3,6 +3,7 @@ import { open, showNext, stop, stopAll, canStop, bring } from "./acts.ts";
 import { agentAloud, allAloud, buildsAloud, requestAloud, sayable, stepsAloud } from "./aloud.ts";
 import { askToPush, fix, push, showBuilds } from "./builds.ts";
 import { search, toggleDrawer } from "./drawer.ts";
+import { showNewest } from "./gallery.ts";
 import { takeStep, toggleAutopilot } from "./next.ts";
 import { lead, understand, type Order } from "./orders.ts";
 import { approve, refuse, shownRequests } from "./panel.ts";
@@ -147,6 +148,7 @@ async function follow(order: Exclude<Order, { does: "tell" }>, seen: Seen): Prom
       open(agent);
       return order.name === lead ? "I am here." : agentAloud(agent);
     case "changes": return changes(agent);
+    case "pictures": return showNewest(order.name ? agent : [selected(), ...agents()].find((one) => one !== undefined && one.pictures.length > 0));
     case "merge":
     case "undo": return merge(order.does, agent);
     case "push":
