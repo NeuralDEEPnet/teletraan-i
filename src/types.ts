@@ -20,9 +20,9 @@ export type Outcome = "completed" | "stopped" | "failed";
 
 /**
  * The agent is told the reason for a no. A yes can count every time that the same command comes up. A command that
- * Teletraan I itself wrote needs no person.
+ * Teletraan I itself wrote needs no person. With `isAbsent`, nobody was there to say no, so another job can ask again.
  */
-export type Answer = { allow: true; as?: "every time" | "our own" } | { allow: false; reason?: string };
+export type Answer = { allow: true; as?: "every time" | "our own" } | { allow: false; reason?: string; isAbsent?: true };
 
 export interface ApprovalRequest {
   /** "command", "file change", "copy of your files", or the name of another tool. */

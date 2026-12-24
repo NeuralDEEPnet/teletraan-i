@@ -12,6 +12,7 @@ import { isHome, problemWith, projectAt } from "./folder.ts";
 import type { Step } from "./next.ts";
 import { openApp } from "./open-app.ts";
 import { homeOf, isInside } from "./reach.ts";
+import { isServiceName } from "./pool/keys.ts";
 import { beforeYouConnect } from "./pool/words.ts";
 import { canMakeSandbox, folder, openRoom, pool, providers, sandboxStep } from "./room.ts";
 import { allDone } from "./store.ts";
@@ -214,12 +215,15 @@ const { room, console: desk, autopilot, builds } = openRoom({
 /** Has the terminal call the person, who can be in another window. */
 const ring = () => terminal && process.stdout.write("\x07");
 
+/** Ends what has the terminal for itself, when the person presses Ctrl+C. */
+let giveUp = new AbortController();
 /** Gives the terminal to one thing alone, such as a sign-in. Whatever agents say meanwhile comes after it. */
-async function alone<T>(work: () => Promise<T>): Promise<T> {
+async function alone<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T> {
   if (held) throw new Error("Something else needs the terminal for itself just now. When that is done, type this again.");
   held = [];
+  giveUp = new AbortController();
   try {
-    return await work();
+    return await work(giveUp.signal);
   } finally {
     const missed = held.filter(Boolean);
     held = undefined;
@@ -282,9 +286,12 @@ async function install(given: string | undefined): Promise<string> {
   const { program, installer } = tool.provider;
   const name = providers.find(({ id }) => id === program)?.name ?? tool.provider.name;
   const { line, command } = installWith(installer!);
-  return alone(async () => {
+  return alone(async (signal) => {
     console.log(`This is the installer that the makers of ${name} give out:\n  ${line}`);
-    const sure = await new Promise<string>((done) => terminal!.question("Run it? [y/N] ", done));
+    const sure = await new Promise<string>((done) => {
+      signal.addEventListener("abort", () => (console.log(), done("")), { once: true });
+      terminal!.question("Run it? [y/N] ", { signal }, done);
+    });
     if (!/^\s*y/i.test(sure)) return "Nothing was installed.";
     await runHere([{ about: `Installing ${name}.`, command }]);
     return desk.run(["tools"]);
@@ -296,6 +303,11 @@ async function install(given: string | undefined): Promise<string> {
  * Undefined if the person thinks better of it.
  */
 function readAlone(question: string, isHidden = false): Promise<string | undefined> {
+  // What was pasted too early may not wait there for the next Enter.
+  terminal!.write(null, { ctrl: true, name: "e" });
+  terminal!.write(null, { ctrl: true, name: "u" });
+  cursorTo(process.stdout, 0);
+  clearLine(process.stdout, 0);
   process.stdout.write(question);
   let typed: string | undefined = "";
   let isOver = false;
@@ -333,13 +345,15 @@ function readAlone(question: string, isHidden = false): Promise<string | undefin
 }
 
 /** Connects a service to the free pool. The person reads what it does with their files first, and then gives it their own key. */
-async function connect(id: string | undefined, more: string | undefined): Promise<string> {
+async function connect([id, more, ...rest]: string[]): Promise<string> {
   if (!id) return desk.run(["pool"]);
   const url = more && /^https?:/i.test(more) ? more : undefined;
-  const source = url ? undefined : await pool.about(id).catch((error: Error) => error);
-  if (source instanceof Error) return source.message;
-  if (more && source && !source.needs?.looks.test(more)) return `Only type: /pool add ${source.id}\nA key has no place in that line, because the line stays on the screen. If you just typed one, delete it in your account there, and make a new one.`;
-  return alone(async () => {
+  const noKeyHere = (line: string) => `Only type: ${line}\nA key has no place in that line, because the line stays on the screen. If you just typed one, delete it in your account there, and make a new one.`;
+  // This takes the terminal before anything else, because the next line can be here already, and it can be a key.
+  return alone(async (signal) => {
+    if (!isServiceName(id)) return noKeyHere("/pool add, and then a name from the list that /pool shows");
+    const source = url ? undefined : await pool.about(id);
+    if (rest.length > 0 || (more && source && !source.needs?.looks.test(more))) return noKeyHere(`/pool add ${id}${url ? ` ${url}` : ""}`);
     const name = source?.name ?? id;
     if (source) console.log(["", styleText("bold", name), ...beforeYouConnect(source)].join("\n"));
     let [account, key]: (string | undefined)[] = [url ? undefined : more, ""];
@@ -355,16 +369,16 @@ async function connect(id: string | undefined, more: string | undefined): Promis
     }
     if (key === undefined || (source?.keyPage && !key)) return "Nothing was connected.";
     console.log("One moment. This asks whether the key works.");
-    await pool.add(id, { ...(key && { key }), account, url });
+    await pool.add(id, { ...(key && { key }), account, url, signal });
     return `${name} is connected.\n\n${await desk.run(["pool"])}`;
-  }).catch(({ message }: Error) => clean(message));
+  }).catch(({ name, message }: Error) => (name === "AbortError" ? "Nothing was connected." : clean(message)));
 }
 
 /** These need the terminal for themselves. */
 const inTerminal: Record<string, (words: string[]) => Promise<string>> = {
   login: ([name]) => login(name),
   install: ([name]) => install(name),
-  pool: ([what, ...words]) => (what === "add" ? connect(words[0], words[1]) : desk.run(["pool", ...(what ? [what, ...words] : [])])),
+  pool: ([what, ...words]) => (what === "add" ? connect(words) : desk.run(["pool", ...(what ? [what, ...words] : [])])),
 };
 const act = ([command = "", ...words]: string[]) => (terminal && Object.hasOwn(inTerminal, command) ? inTerminal[command]!(words) : desk.run([command, ...words]));
 
@@ -394,7 +408,8 @@ async function leave(sure: boolean): Promise<void> {
   const busy = room.agents.filter(isBusy).length;
   if (busy > 0 && !sure) {
     warned = true;
-    return print(`${busy === 1 ? "An agent is" : `${busy} agents are`} still busy. To stop and leave, press Ctrl+C again or type: /quit --yes`);
+    const say = held ? console.log : print;
+    return say(`${busy === 1 ? "An agent is" : `${busy} agents are`} still busy. To stop and leave, press Ctrl+C again or type: /quit --yes`);
   }
   await room.close();
   // A merge writes the files itself, and must not stop halfway.
@@ -409,8 +424,10 @@ for (const stream of [process.stdin, process.stdout, process.stderr, terminal]) 
 for (const signal of ["SIGTERM", "SIGHUP"] as const) process.on(signal, () => void leave(true));
 // While the person signs in, Ctrl+C is meant for the provider's program.
 process.on("SIGINT", () => held ?? void leave(true));
-terminal?.on("SIGINT", () => void leave(warned));
+terminal?.on("SIGINT", () => (held && !giveUp.signal.aborted ? giveUp.abort() : void leave(warned)));
 terminal?.on("close", () => void leave(true));
+// A key that was pasted too early doesn't come back with the arrow keys either.
+terminal?.on("history", (lines: string[]) => void (held && lines.shift()));
 terminal?.on("line", (line) => {
   warned = false;
   // It can be the rest of something that was pasted, such as a key.

@@ -175,6 +175,10 @@ export function toPatch(name: string, given: string, read: ReadFile, { isCut, wr
   return `${begin}\n${update}${path}\n@@\n${marked("-", lines.old)}${plus}${end}`;
 }
 
+/** A step in which nothing happens, for a moment when Codex has to sum up. No AI ever hears of it. */
+const pauseName = "teletraan_pause";
+export const pause = () => ({ type: "function_call", id: `fc_${crypto.randomUUID()}`, call_id: `call_${crypto.randomUUID()}`, name: pauseName, arguments: "{}" });
+
 /** Finds out which call such a patch came from. */
 export function fromPatch(patch: string): { name: string; given: string; problem?: string } {
   if (!patch.startsWith(begin)) {
@@ -301,6 +305,7 @@ export function messagesFor(input: any[], { route, sees, asked }: Listener): Mes
   /** What our own tools found wrong, by the id of the call. */
   const problems = new Map<string, string>();
   const calls = new Set<string>();
+  const pauses = new Set<string>();
 
   // Thoughts only matter until the person says something new. An AI leaves out older ones by itself, and they cost.
   const turn = input.findLastIndex((item) => item.type === "message" && item.role === "user");
@@ -323,6 +328,10 @@ export function messagesFor(input: any[], { route, sees, asked }: Listener): Mes
         if (first) first.content = `${first.content as string}\n\n${text(item.content)}`;
         else messages.push({ role: "system", content: text(item.content) });
       } else say(text(item.content), pictures(item.content));
+    } else if (item.type === "function_call" && item.name === pauseName) {
+      pauses.add(item.call_id);
+    } else if (item.type === "function_call_output" && pauses.has(item.call_id)) {
+      continue;
     } else if (item.type === "function_call") {
       calls.add(item.call_id);
       call(item.call_id, item.name, item.arguments || "{}");

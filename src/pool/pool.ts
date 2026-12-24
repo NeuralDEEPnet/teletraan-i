@@ -5,11 +5,12 @@ import timers from "node:timers/promises";
 import { z } from "zod";
 import { withStore, writeWhole } from "../store.ts";
 import { askChat, askOllama, NoAnswer } from "./ask.ts";
-import { isKey, openKeys, type Keys } from "./keys.ts";
+import { givenIn, leastOf, shorten, sizeOf } from "./fit.ts";
+import { isKey, isServiceName, openKeys, type Keys } from "./keys.ts";
 import { rescued } from "./rescue.ts";
 import { judge } from "./rest.ts";
 import { isHere, isNear, knownSources, ownSource, ranked, type Model, type Setup, type Source } from "./sources.ts";
-import { itemsFor, messagesFor, shortId, toolsFor, type Answer, type Asked, type Files, type Message, type Part } from "./translate.ts";
+import { itemsFor, messagesFor, pause, toolsFor, type Answer, type Asked, type Files, type Message } from "./translate.ts";
 
 // The free pool: every AI that the person can use for nothing, in one place. A job goes to the first one that can take
 // it, and on to the next when that one is used up. Each service gets one account, which is the person's own.
@@ -67,8 +68,8 @@ export interface Job extends Omit<Files, "asked"> {
   project: string;
   /** What the person asked for: a service, or one of its models such as openrouter/z-ai/glm-5.3:free. */
   wish?: string;
-  /** Asks the person whether AIs of this service may learn from the project. */
-  agree(source: Source): Promise<boolean>;
+  /** Asks the person whether AIs of this service may learn from the project. Undefined if nobody was there to answer. */
+  agree(source: Source): Promise<boolean | undefined>;
   tell(text: string): void;
   signal: AbortSignal;
   /** How much the agent believes that it can remember, in tokens. */
@@ -101,6 +102,7 @@ const modelsPerSource = 4;
 /** Only a hostile service has names that could change a screen or fill it. */
 const isUsual = ({ id }: Model) => id.length < 200 && !/[\p{Cc}\p{Cf}]/u.test(id);
 const noKey = "Its key is not on this computer.";
+const tooTight = "Your task and what you wrote since fill almost all that it can hold. A new job with less in it works better.";
 const addressOf = ({ url }: Source, setup: Setup | undefined) => url.replace("{account}", setup?.account ?? "");
 const minutes = 60_000;
 /** Cheap to ask, and the person can start one at any time. A list in the cloud hardly ever changes. */
@@ -110,10 +112,14 @@ const time = (at: number) => {
   return new Date(at).toLocaleString([], { hour: "2-digit", minute: "2-digit", ...(!isToday && { weekday: "long" }) });
 };
 export const whereOf = ({ kind, name, url }: Source) => (kind !== "here" ? `at ${name}` : isHere(url) ? `on this computer, in ${name}` : `in your own network, at ${name}`);
+/** What a yes to learning counts for. A service that the person added is another one when it has another address. */
+const yesFor = ({ id, url, isOwn }: Source) => (isOwn ? `${id} ${url}` : id);
+/** What the lists and rests of a service depend on. */
+const markOf = (setup: Setup | undefined) => JSON.stringify([setup?.isOn, setup?.url, setup?.account, setup?.keyAt, setup?.model]);
 const nameOf = ({ source, model }: Route) => `${model.id} ${whereOf(source)}`;
 
 /** Waits until a moment, and a little longer, because no two clocks are the same. */
-const sleep = (until: number, signal: AbortSignal) => timers.setTimeout(Math.max(0, until - Date.now()) + 200, undefined, { signal });
+const sleep = (until: number, signal: AbortSignal) => timers.setTimeout(Math.min(Math.max(0, until - Date.now()) + 200, 2 ** 31 - 1), undefined, { signal });
 
 /** Waits for something that somebody else may still need, but not longer than this agent works. */
 const unlessStopped = <T>(work: Promise<T>, signal: AbortSignal): Promise<T> =>
@@ -141,11 +147,13 @@ export class Pool {
   readonly #silent = new Map<string, number>();
   /** Why one gave no list, for the person. */
   readonly #why = new Map<string, string>();
-  /** Which key of each one this window knows, by the time when the person gave it. */
-  readonly #keysSeen = new Map<string, string | undefined>();
+  /** How each one was set up when this window last looked. */
+  readonly #marks = new Map<string, string>();
+  /** Those whose key can be another one since then. */
+  readonly #newKeys = new Set<string>();
   readonly #rests = new Map<string, Rest>();
   /** Questions about AIs that learn: open ones, and those with a no, which counts while this program runs. A yes is in the settings. */
-  readonly #answers = new Map<string, Promise<boolean | undefined>>();
+  readonly #answers = new Map<string, Promise<boolean | "nobody" | "stopped">>();
 
   constructor({ folder = join(homedir(), ".teletraan"), keys = openKeys(folder), sources = knownSources }: PoolOptions = {}) {
     this.#file = join(folder, "pool.json");
@@ -157,11 +165,22 @@ export class Pool {
 
   async #settings(): Promise<Settings> {
     const text = await readFile(this.#file, "utf8").catch(({ code }: NodeJS.ErrnoException) => (code === "ENOENT" ? "{}" : ""));
+    let settings: Settings;
     try {
-      return settingsShape.parse(JSON.parse(text));
+      settings = settingsShape.parse(JSON.parse(text));
     } catch {
       throw new Error(`Teletraan I can't read the settings of the free pool in ${this.#file}. Mend that file, or delete it.`);
     }
+    // The person can have changed something in any window.
+    for (const id of new Set([...this.#marks.keys(), ...Object.keys(settings.sources)])) {
+      const mark = markOf(settings.sources[id]);
+      if (this.#marks.get(id) === mark) continue;
+      this.#marks.set(id, mark);
+      this.#newKeys.add(id);
+      for (const known of [this.#lists, this.#last, this.#silent, this.#why]) known.delete(id);
+      for (const route of this.#rests.keys()) if (route === id || route.startsWith(`${id}/`)) this.#rests.delete(route);
+    }
+    return settings;
   }
   /** Changes the settings while no other window can. */
   #change(act: (settings: Settings) => void): Promise<void> {
@@ -190,9 +209,7 @@ export class Pool {
   /** The key that is kept for it, if any. */
   async #keyOf({ id, keyPage }: Source, setup: Setup | undefined): Promise<string | undefined> {
     if (!keyPage && !setup?.keyAt) return undefined;
-    const isNew = this.#keysSeen.has(id) && this.#keysSeen.get(id) !== setup?.keyAt;
-    this.#keysSeen.set(id, setup?.keyAt);
-    return this.#keys.get(id, isNew);
+    return this.#keys.get(id, this.#newKeys.delete(id));
   }
   async #askFor(source: Source, setup: Setup | undefined) {
     const key = await this.#keyOf(source, setup).catch(({ message }: Error) => {
@@ -289,10 +306,10 @@ export class Pool {
   }
 
   /** Connects a service, once its key was tried. One with an address is a service that isn't on our list. */
-  async add(id: string, { key, account, url, name }: { key?: string; account?: string; url?: string; name?: string } = {}): Promise<Source> {
+  async add(id: string, { key, account, url, name, signal }: { key?: string; account?: string; url?: string; name?: string; signal?: AbortSignal } = {}): Promise<Source> {
     const settings = await this.#settings();
     if (url !== undefined) {
-      if (!/^[a-z][a-z0-9-]{0,40}$/.test(id)) throw new Error("Give it a short name of small letters, such as my-server.");
+      if (!isServiceName(id)) throw new Error("Give it a short name of small letters, such as my-server.");
       if (this.#known.some((source) => source.id === id)) throw new Error(`${id} is already the name of a service that Teletraan I knows.`);
       if (!URL.canParse(url) || !/^https?:$/.test(new URL(url).protocol) || new URL(url).username || new URL(url).search) throw new Error("That is not an address. One looks like https://api.example.com/v1");
       // Anybody on the way could read the key, and everything that agents send.
@@ -303,38 +320,41 @@ export class Pool {
     const source = setup.url && url ? ownSource(id, setup) : this.#find(id, settings);
     if (source.needs && !source.needs.looks.test(setup.account ?? "")) throw new Error(`${source.name} also needs your ${source.needs.name}. ${source.needs.where}`);
     if (key !== undefined) {
-      if (!isKey(key)) throw new Error("That doesn't look like a key. Copy it again, without anything before or after it.");
+      // People choose short ones for a server of their own.
+      if (!isKey(key) || (source.keyPage && key.length < 8)) throw new Error("That doesn't look like a key. Copy it again, without anything before or after it.");
       if (source.refuses?.looks.test(key)) throw new Error(source.refuses.why);
     }
     // A key belongs to one address. The next one never gets it, also if it has the same name.
     const isMoved = url !== undefined && setup.url !== before?.url;
-    const ask = { url: addressOf(source, setup), key: key ?? (isMoved ? undefined : await this.#keyOf(source, before)), patience: 20_000 };
+    const ask = { url: addressOf(source, setup), key: key ?? (isMoved ? undefined : await this.#keyOf(source, before)), patience: 20_000, signal };
     if (source.keyPage && !ask.key) throw new Error(`${source.name} needs a key. Get one from ${source.keyPage}`);
+    const unlessGivenUp = <T>(work: Promise<T>) => (signal ? unlessStopped(work, signal) : work);
     try {
-      const models = await source.models(ask);
+      const models = await unlessGivenUp(source.models(ask));
       if (models.length === 0) throw new Error(`${source.name} has no model that can work as an agent.`);
-      await source.test?.(ask);
+      if (source.test) await unlessGivenUp(source.test(ask));
     } catch (error) {
+      signal?.throwIfAborted();
       if (!(error instanceof NoAnswer)) throw error;
       if (error.status === 401 || error.status === 403 || (error.status === 400 && key)) throw new Error(`${source.name} doesn't take this key: ${error.message}`);
       throw new Error(`${source.name} doesn't answer: ${error.message}`);
     }
+    signal?.throwIfAborted();
     if (key !== undefined) {
       await this.#keys.set(id, key);
-      this.#keysSeen.set(id, (setup.keyAt = new Date().toISOString()));
+      setup.keyAt = new Date().toISOString();
     } else if (isMoved && before?.keyAt) {
       await this.#keys.remove(id);
       delete setup.keyAt;
     }
     await this.#change(({ sources }) => (sources[id] = setup));
-    this.#forget(id);
+    this.#askAgain(id);
     return source;
   }
 
-  #forget(id: string): void {
-    for (const known of [this.#lists, this.#last, this.#silent, this.#why, this.#keysSeen]) known.delete(id);
+  /** A no to learning only counts for a service as it was. */
+  #askAgain(id: string): void {
     for (const question of this.#answers.keys()) if (question.startsWith(`${id} `)) this.#answers.delete(question);
-    for (const route of this.#rests.keys()) if (route === id || route.startsWith(`${id}/`)) this.#rests.delete(route);
   }
 
   /** Takes a service out, and its key off this computer. */
@@ -348,9 +368,9 @@ export class Pool {
       if (source.kind === "here" && !source.isOwn) settings.sources[id] = { ...settings.sources[id], isOn: false };
       else delete settings.sources[id];
       if (settings.first === id) delete settings.first;
-      for (const allowed of Object.values(settings.mayLearn)) if (allowed.includes(id)) allowed.splice(allowed.indexOf(id), 1);
+      for (const [project, allowed] of Object.entries(settings.mayLearn)) settings.mayLearn[project] = allowed.filter((one) => one !== id && !one.startsWith(`${id} `));
     });
-    this.#forget(id);
+    this.#askAgain(id);
     return source;
   }
 
@@ -372,8 +392,6 @@ export class Pool {
     const models = await this.#models(source, settings.sources[id]);
     if (!models.some((one) => one.id === model)) throw new Error(`${source.name} has no ${model}. It has: ${models.slice(0, 12).map((one) => one.id).join(", ")}`);
     await this.#change(({ sources }) => void (sources[id] = { ...sources[id], isOn: true, model }));
-    this.#lists.delete(id);
-    this.#last.delete(id);
     return source;
   }
 
@@ -383,19 +401,21 @@ export class Pool {
   async routes(wish?: string, hasBegun = false): Promise<Route[]> {
     const settings = await this.#settings();
     const sources = this.#sources(settings);
-    const [, wanted = "", model] = /^([^/]*)\/?(.*)$/s.exec(wish?.trim() ?? "") ?? [];
-    const named = sources.find(({ id }) => id === wanted.toLowerCase());
-    const isPossible = (source: Source) => this.#isOn(source, settings) && (named ? source === named : source.kind !== "named");
-    if (named && !this.#isOn(named, settings)) throw new PoolEmpty(`${named.name} is not connected. To connect it, type: /pool add ${named.id}`);
+    const whole = wish?.trim() ?? "";
+    const [, first = "", model] = /^([^/]*)\/?(.*)$/s.exec(whole) ?? [];
+    const named = sources.find(({ id }) => id === first.toLowerCase());
+    // The name of a model can begin like a service: OpenRouter has one that is called nvidia/nemotron.
+    const isPossible = (source: Source) => this.#isOn(source, settings) && (source === named || (source.kind !== "named" && (!named || model !== "")));
     const lists = await Promise.all(sources.filter(isPossible).map(async (source): Promise<Route[]> => {
       const models = await this.#modelsFor(source, settings.sources[source.id], hasBegun);
-      // The person can name a model that is not on the list, and also one alone.
-      const chosen = wish && (!named || model) ? models.filter(({ id }) => id === (named ? model : wish.trim())) : models.slice(0, source.kind === "here" ? 1 : modelsPerSource);
+      const usual = models.slice(0, source.kind === "here" ? 1 : modelsPerSource);
+      const chosen = !whole || (source === named && !model) ? usual : models.filter(({ id }) => id === whole || (source === named && id === model));
       return chosen.map((model) => ({ id: `${source.id}/${model.id}`, source, model }));
     }));
     const all = lists.flat();
-    if (all.length > 0 || !wish) return all;
-    throw new PoolEmpty(named ? `${named.name} has no ${model || "model that can work as an agent"} now.` : `There is no ${wish} in the free pool. To see what there is, type: /pool`);
+    if (all.length > 0 || !whole) return all;
+    if (named && !this.#isOn(named, settings)) throw new PoolEmpty(`${named.name} is not connected. To connect it, type: /pool add ${named.id}`);
+    throw new PoolEmpty(named ? this.#why.get(named.id) ?? `${named.name} has no ${model || "model that can work as an agent"} now.` : `There is no ${whole} in the free pool. To see what there is, type: /pool`);
   }
 
   /** How much of a conversation an agent should keep. What a smaller model can't hold is left out when it gets there. */
@@ -432,25 +452,27 @@ export class Pool {
   }
 
   /** Whether the person lets AIs of this service learn from this project. They are asked once, also if several agents get here together. */
-  async #mayLearn(source: Source, job: Job): Promise<boolean> {
-    const question = `${source.id} ${job.project}`;
+  async #mayLearn(source: Source, job: Job): Promise<boolean | "nobody"> {
+    const yes = yesFor(source);
+    const question = `${yes} ${job.project}`;
     for (;;) {
       job.signal.throwIfAborted();
-      if ((await this.#settings()).mayLearn[job.project]?.includes(source.id)) return true;
-      const answer = this.#answers.get(question) ?? (async () => {
-        const allow = await job.agree(source);
-        // Nobody answered, if the agent was stopped before that. Then the next one asks.
-        if (job.signal.aborted) return void this.#answers.delete(question);
-        if (allow) {
-          await this.#change(({ mayLearn }) => void (mayLearn[job.project] = [...new Set([...(mayLearn[job.project] ?? []), source.id])]));
-          // Only the settings hold a yes, so that the person can take it back in any window.
-          this.#answers.delete(question);
-        }
-        return allow;
-      })();
-      this.#answers.set(question, answer);
+      if ((await this.#settings()).mayLearn[job.project]?.includes(yes)) return true;
+      let answer = this.#answers.get(question);
+      if (!answer) {
+        answer = job.agree(source).then(async (allow) => {
+          if (job.signal.aborted) return "stopped";
+          if (allow) await this.#change(({ mayLearn }) => void (mayLearn[job.project] = [...new Set([...(mayLearn[job.project] ?? []), yes])]));
+          return allow ?? "nobody";
+        });
+        this.#answers.set(question, answer);
+        // Only a no of the person stays here. A yes is in the settings, so that they can take it back in any window.
+        const forget = () => void (this.#answers.get(question) === answer && this.#answers.delete(question));
+        answer.then((said) => said === false || forget(), forget);
+      }
       const said = await unlessStopped(answer, job.signal);
-      if (said !== undefined) return said;
+      // The one who asked was stopped before anybody answered. Then the next one asks.
+      if (said !== "stopped") return said;
     }
   }
 
@@ -462,17 +484,23 @@ export class Pool {
     const told = new Set<string>();
     /** Why it left the last one. */
     let reason = "";
-    /** What was left out for a model that can't hold it. It stays out, because an AI is slow when the beginning changes each time. */
-    const leftOut = new Set<string>();
+    /** What was left out for each one that can't hold it. It stays out, because an AI is slow when the beginning changes each time. */
+    const leftOut = new Map<string, Set<string>>();
     /** Those that take nothing but the plainest question. */
     const plain = new Set<string>();
     /** Those that don't take this conversation at all, why, and until when nobody asks them again. */
     const refused = new Map<string, { said: string; until: number }>();
     /** How much one took at most, in our tokens, if that was less than it says itself. */
     const most = new Map<string, number>();
+    /** Services for which nobody was there to say yes or no. */
+    const absent = new Set<string>();
     let length = 0;
-    /** How many steps came since the last time that the conversation was summed up, and how often that were too few. */
+    /** Whether anybody was asked yet. */
+    let hasBegun = false;
+    /** How many steps were done since the last time that the conversation was summed up, and how often that were too few. */
     let [steps, inVain] = [Infinity, 0];
+    /** Whether Codex should sum up next. */
+    let isPaused = false;
 
     const choose = (routes: Route[], skipped: Map<string, string>): Route | undefined => {
       const usable = routes.filter((route) => !skipped.has(route.id) && !this.#restOf(route.source, route.id));
@@ -488,46 +516,60 @@ export class Pool {
       const offered = toolsFor(tools, model.sees === true);
       const spoken = messagesFor(input, { route: plain.has(id) ? "" : id, sees: model.sees === true, asked });
       const messages = source.adapt?.(spoken) ?? spoken;
-      /** What goes there, and how much of the room for its work is full. */
+      // This only counts once it answered. Otherwise, one with little room would make all others forget.
+      const out = new Set(leftOut.get(id));
       const fit = () => {
         const room = Math.min(model.room, source.most ?? Infinity, most.get(id) ?? Infinity);
         const fits = room - sizeOf(offered) - Math.min(4096, room / 6);
-        const forWork = fits - sizeOf(messages.filter(isGiven).map(withoutPictures));
-        const hasRoom = forWork >= Math.max(2000, fits / 5);
-        if (!hasRoom && !isTight) throw new NoAnswer(413, {}, tooTight);
-        const sent = shorten(messages, fits, leftOut);
-        if (!sent) throw new NoAnswer(413, {}, "This is too long for it.");
-        return { sent, fullness: hasRoom ? 1 - (fits - leastOf(messages, forWork / 5)) / forWork : 0 };
+        const forWork = fits - givenIn(messages);
+        const isCramped = forWork < Math.max(2000, fits / 5);
+        if (isCramped && !isTight) throw new NoAnswer(413, {}, tooTight);
+        const sent = shorten(messages, fits, out);
+        if (!sent) throw new NoAnswer(413, {}, isCramped ? tooTight : "This is too long for it.");
+        return { sent, fits, forWork, isCramped };
       };
-      let { sent, fullness } = fit();
+      let { sent, fits, forWork, isCramped } = fit();
 
       const setup = (await this.#settings()).sources[source.id];
       // It can take minutes to load a model, or to read a long conversation without a graphics card.
       const ask = { ...(await this.#askFor(source, setup)), signal, patience: source.kind === "here" ? 30 * minutes : 5 * minutes };
       if (source.prepare) await unlessStopped(source.prepare(ask, model), signal);
-      const hear = (more: Message[] = []) => (source.isOllama ? askOllama(ask, model.id, [...sent, ...more], offered, model.room) : askChat(ask, model.id, [...sent, ...more], offered, source.extra?.(model)));
+      const hear = (messages: Message[]) => (source.isOllama ? askOllama(ask, model.id, messages, offered, model.room) : askChat(ask, model.id, messages, offered, source.extra?.(model)));
 
       let answer: Answer | undefined;
       while (!answer) {
         try {
-          answer = await hear();
+          answer = await hear(sent);
         } catch (error) {
           const less = Math.min(most.get(id) ?? Infinity, sizeOf(sent) + sizeOf(offered)) * 0.75;
           if (!(error instanceof NoAnswer) || judge(error, source.id).kind !== "too long" || less < 3000) throw error;
           // Our count is a guess, and it counted more. With less, it can work.
           most.set(id, less);
-          ({ sent, fullness } = fit());
+          ({ sent, fits, forWork, isCramped } = fit());
         }
       }
-      for (let parts = 1; answer.isCut && answer.calls.length === 0 && answer.text.trim(); parts++) {
-        if (parts > 3) throw new NoAnswer(502, {}, "Its answer never came to an end.");
-        const more: Answer = await hear([{ role: "assistant", content: answer.text }, { role: "user", content: "Your answer was too long, so its end was cut off. Go on exactly where it stops, and don't repeat anything." }]);
+      for (let parts = 1; parts <= 3 && answer.isCut && answer.calls.length === 0 && answer.text.trim(); parts++) {
+        const goOn: Message[] = [{ role: "assistant", content: answer.text }, { role: "user", content: "Your answer was too long, so its end was cut off. Go on exactly where it stops, and don't repeat anything." }];
+        const again = shorten(messages, fits - sizeOf(goOn), out);
+        const more: Answer | undefined = again && (await hear([...again, ...goOn]).catch((error: Error) => {
+          if (signal.aborted || !(error instanceof NoAnswer)) throw error;
+          return undefined;
+        }));
+        // Nothing more fits, or it can't go on now. What is there is better than nothing.
+        if (!more) break;
         answer = { ...more, text: answer.text + more.text };
       }
       const clear = rescued(answer, offered);
       if (!clear) throw new NoAnswer(502, {}, "It wanted to use a tool, but not in a way that anybody understands.");
       if (!clear.text.trim() && clear.calls.length === 0) throw new NoAnswer(502, {}, answer.isCut ? "It thought for so long that no room was left for an answer." : "It answered nothing.");
-      return { answer: clear, fullness };
+      if (answer.isCut && clear.calls.length === 0) clear.text += "\n\n(This answer got too long, so its end is missing.)";
+      leftOut.set(id, out);
+      // Codex sums up a conversation when it fills nine tenths of what it believes to have. It doesn't know which AI is there
+      // now, and what is left out for that one. So it hears how full that one is with this answer, and sums up in time. The
+      // task itself doesn't count, because it stays: otherwise, a long one would be summed up again after every step.
+      const least = leastOf([...messages, { role: "assistant", content: clear.text, tool_calls: clear.calls }], forWork / 4);
+      const fullness = isCramped ? Number(least + Math.min(2000, fits / 8) > fits) : 1 - (fits - least) / forWork;
+      return { items: itemsFor(clear, id, { ...job, asked }), filled: Math.round(Math.min(1, Math.max(0, fullness * 1.25)) * job.room) };
     };
 
     return async (question) => {
@@ -536,9 +578,7 @@ export class Pool {
       length = question.input.length;
       // Only for that, Codex offers no tools.
       const isSummary = !question.tools?.length;
-      if (isSummary) inVain = steps < 3 ? inVain + 1 : 0;
-      steps = isSummary ? 0 : steps + 1;
-      if (inVain > 3) throw new PoolEmpty("This job is too long for this AI. It only sums up what it did, again and again. A new job with a smaller task works better.");
+      if (isSummary && steps < 3 && inVain >= 3) throw new PoolEmpty("This job is too long for this AI. It only sums up what it did, again and again. A new job with a smaller task works better.");
       const began = Date.now();
       /** Who can't answer this one, and why. */
       const skipped = new Map([...refused].filter(([, { until }]) => until > began).map(([id, { said }]) => [id, said]));
@@ -547,11 +587,17 @@ export class Pool {
       let isTight = false;
       /** How often each one failed now, and how long that took. */
       const failed = new Map<string, { times: number; took: number }>();
-      for (let waits = 0; ; ) {
-        const all = await unlessStopped(this.routes(job.wish, current !== undefined), job.signal);
+      /** How often it waited for one that is back soon. */
+      let waits = 0;
+      const waitUntil = async (soonest: number) => {
+        if (waits++ === 0 && soonest - Date.now() > 10_000) job.tell(`${reason} No other AI in the pool is free now. Goes on in ${Math.ceil((soonest - Date.now()) / 1000)} seconds.`.trim());
+        await sleep(soonest, job.signal);
+      };
+      for (;;) {
+        const all = await unlessStopped(this.routes(job.wish, hasBegun), job.signal);
         // What needs a yes from the person comes last, because they can be away.
         const allowed = (await this.#settings()).mayLearn[job.project] ?? [];
-        const needsYes = ({ source, model }: Route) => (model.learns === true || source.learns === "maybe") && !allowed.includes(source.id);
+        const needsYes = ({ source, model }: Route) => (model.learns === true || source.learns === "maybe") && !allowed.includes(yesFor(source));
         const routes = [...all.filter((route) => !needsYes(route)), ...all.filter(needsYes)];
         const route = choose(routes, skipped);
         if (!route) {
@@ -561,19 +607,33 @@ export class Pool {
           if (resting.length < left.length) continue;
           const soonest = Math.min(...resting.map(({ until }) => until));
           // Many limits only count a minute.
-          if (soonest - Date.now() < 90_000 && waits++ < 6) {
-            if (waits === 1 && soonest - Date.now() > 10_000) job.tell(`${reason} No other AI in the pool is free now. Goes on in ${Math.ceil((soonest - Date.now()) / 1000)} seconds.`.trim());
-            await sleep(soonest, job.signal);
-          } else if (tight.size > 0 && !isTight) {
+          if (soonest - Date.now() < 90_000 && waits < 6) await waitUntil(soonest);
+          else if (tight.size > 0 && !isTight) {
             isTight = true;
             for (const id of tight) for (const list of [skipped, tooLong]) list.delete(id);
           } else if (routes.length === 0) throw new PoolEmpty(this.#whyNobody());
-          else throw nobodyLeft({ routes, resting, skipped, isNamed: job.wish !== undefined, isTooLong: tooLong.size > 0 && tooLong.size === skipped.size });
+          else if (tooLong.size > 0 && !isSummary && !isPaused && steps > 0 && question.input.some(({ type }) => type === "function_call" || type === "custom_tool_call")) {
+            // This happens when a larger one is used up. Codex only sums up between two steps, so it gets one that does nothing.
+            isPaused = true;
+            return { items: [pause()], filled: job.room };
+          } else throw nobodyLeft({ routes, resting, skipped, isNamed: job.wish !== undefined, isTooLong: tooLong.size > 0 });
           continue;
         }
         const { source } = route;
-        if (needsYes(route) && !(await this.#mayLearn(source, job))) {
-          routes.filter((other) => other.source === source && needsYes(other)).forEach(({ id }) => skipped.set(id, `You didn't want AIs from ${source.name} that may learn from this project.`));
+        if (needsYes(route)) {
+          const free = Math.min(...routes.filter((other) => !needsYes(other) && !skipped.has(other.id)).map((other) => this.#restOf(other.source, other.id)?.until ?? 0));
+          if (free - Date.now() < 90_000 && waits < 6) {
+            await waitUntil(free);
+            continue;
+          }
+          // The person can be away for hours. If one that needs no yes is back before that, the job goes on with it.
+          const isOver = new AbortController();
+          const back = free === Infinity ? [] : [sleep(free, isOver.signal).then(() => "back" as const, () => "back" as const)];
+          const said = absent.has(source.id) ? "nobody" : await Promise.race([this.#mayLearn(source, job), ...back]).finally(() => isOver.abort());
+          if (said === "nobody") absent.add(source.id);
+          const why = said === "nobody" ? `Nobody was there to allow AIs from ${source.name} that may learn from this project.` : `You didn't want AIs from ${source.name} that may learn from this project. That counts until Teletraan I starts again.`;
+          if (said === "nobody" || said === false) routes.filter((other) => other.source === source && needsYes(other)).forEach(({ id }) => skipped.set(id, why));
+          // Meanwhile, the person can have changed something, so it looks again who is there.
           continue;
         }
         const isNew = route.id !== current?.id;
@@ -581,16 +641,17 @@ export class Pool {
         const slow = isNew && source.kind === "here" ? setTimeout(() => job.tell(`Waits for ${nameOf(route)}. The first answer can take some minutes, above all without a graphics card.`), 10_000) : undefined;
         const start = Date.now();
         try {
-          const { answer, fullness } = await askOne(route, question, isTight);
+          hasBegun = true;
+          const answered = await askOne(route, question, isTight);
           this.#rests.delete(route.id);
           this.#rests.delete(source.id);
           if (isNew) job.tell(current ? `${reason} Goes on with ${nameOf(route)}.`.trim() : `Works with ${nameOf(route)}.`);
           // Also if it is the same one, but a better one was asked in vain. That one gets its next chance later.
           if (isNew || failed.size > 0) current = { id: route.id, since: Date.now() };
-          // Codex sums up a conversation when it fills nine tenths of what it believes to have. It doesn't know which AI
-          // is there now, and what is left out for that one. So it hears how full that one is, and sums up in time. The
-          // task itself doesn't count, because it stays: otherwise, a long one would be summed up again after every step.
-          return { items: itemsFor(answer, route.id, { ...job, asked }), filled: Math.round(Math.min(1, fullness * 1.25) * job.room) };
+          if (isSummary) [steps, inVain] = [0, steps < 3 ? inVain + 1 : 0];
+          else steps++;
+          isPaused = false;
+          return answered;
         } catch (error) {
           job.signal.throwIfAborted();
           if (!(error instanceof NoAnswer)) throw error;
@@ -609,7 +670,8 @@ export class Pool {
             }
             const until = time(verdict.until);
             reason = verdict.until - now < 5 * minutes ? `${verdict.isAll ? source.name : route.model.id} needs a break.` : verdict.isAll ? `The free allowance at ${source.name} is used up until ${until}.` : `${nameOf(route)} is used up until ${until}.`;
-            this.#letRest(verdict.isAll ? source.id : route.id, { until: verdict.until, why: "used up", said: reason }, tries);
+            // One that says so again and again has to wait longer than it wants, so that others get their turn.
+            this.#letRest(verdict.isAll ? source.id : route.id, { until: Math.max(verdict.until, now + Math.min(1000 * 2 ** tries, minutes)), why: "used up", said: reason }, tries);
           } else if (verdict.kind === "trouble") {
             // The person can start one on this computer again at any time.
             this.#letRest(route.id, { until: now + Math.min(15_000 * 2 ** tries, source.kind === "here" ? minutes : 10 * minutes), why: "trouble", said }, tries);
@@ -651,66 +713,4 @@ function nobodyLeft({ routes, resting, skipped, isNamed, isTooLong }: { routes: 
   }
   const why = [...new Set([...skipped.values(), ...resting.map(({ said }) => said)])];
   return new PoolEmpty(["No AI in the free pool could take this.", ...why, ...(until ? [`The next one can go on at ${time(until)}.`] : [])].join(" "), { until, isTooLong });
-}
-
-// ---------- How much an AI can hold ----------
-
-const tooTight = "Your task and what you wrote since fill almost all that it can hold. A new job with less in it works better.";
-/** A picture takes about this much, however large its file is. */
-const pictureSize = 1500;
-/** About how many tokens something is. Code has more of them for its length than prose, and so do letters that take more than a byte. */
-function sizeOf(value: unknown): number {
-  let pictures = 0;
-  const text = JSON.stringify(value, (name, inner) => (name === "url" && typeof inner === "string" && inner.startsWith("data:") ? (pictures++, "") : inner));
-  return Math.ceil(Buffer.byteLength(text) / 3.4) + pictures * pictureSize;
-}
-
-type Picture = Extract<Part, { type: "image_url" }>;
-const picturesIn = ({ content }: Message): Picture[] => (typeof content === "string" ? [] : content.filter((part) => part.type === "image_url"));
-const textIn = (parts: Part[]): Message["content"] => (parts.every((part) => part.type === "text") ? parts.map((part) => (part as { text: string }).text).join("\n\n") : parts);
-const withoutPictures = (message: Message): Message => (typeof message.content === "string" ? message : { ...message, content: message.content.filter((part) => part.type === "text") });
-/** What Codex keeps when it sums up a conversation: our rules, and what the person said. */
-const isGiven = ({ role }: Message) => role === "system" || role === "user";
-const isLong = ({ role, content }: Message) => role === "tool" && content.length > 600;
-
-/** What can be left out, by names that stay the same in each question. The newest two of each kind stay. */
-const oldOnes = (messages: Message[]): { id: string; size: number }[] => [
-  ...messages.flatMap(picturesIn).slice(0, -2).map(({ image_url: { url } }) => ({ id: shortId(url), size: pictureSize - 30 })),
-  ...messages.filter(isLong).slice(0, -2).map(({ tool_call_id, content }) => ({ id: tool_call_id!, size: sizeOf(content) - 80 })),
-];
-const without = (messages: Message[], leftOut: Set<string>): Message[] => messages.map((message) => {
-  if (isLong(message)) return leftOut.has(message.tool_call_id!) ? { ...message, content: `${(message.content as string).slice(0, 200)}\n(The rest was left out, because it is long ago. Do it again if you need it.)` } : message;
-  if (!picturesIn(message).some(({ image_url: { url } }) => leftOut.has(shortId(url)))) return message;
-  return { ...message, content: textIn((message.content as Part[]).map((part) => (part.type === "image_url" && leftOut.has(shortId(part.image_url.url)) ? { type: "text", text: "(It was left out, because it is long ago. Look again if you need it.)" } : part))) };
-});
-
-/**
- * How much a conversation takes at least, once everything is left out that can be. A new answer of a tool counts up to
- * `most`, because its middle can go too. Otherwise, an AI with little room would sum up after each file that it reads.
- */
-function leastOf(messages: Message[], most: number): number {
-  const old = new Set(oldOnes(messages).map(({ id }) => id));
-  const tooMuch = messages.filter((message) => isLong(message) && !old.has(message.tool_call_id!)).map(({ content }) => Math.max(0, sizeOf(content) - most));
-  return sizeOf(without(messages, old)) - tooMuch.reduce((sum, more) => sum + more, 0);
-}
-
-/** Leaves out old pictures and long old answers of tools until the rest fits, and then the middle of the new ones. Undefined if that is not enough. */
-export function shorten(messages: Message[], room: number, leftOut: Set<string>): Message[] | undefined {
-  let size = sizeOf(without(messages, leftOut));
-  if (size > room) {
-    // More than needed, so that it takes a while until this has to happen again.
-    for (const old of oldOnes(messages).filter(({ id }) => !leftOut.has(id))) {
-      if (size < room * 0.6) break;
-      leftOut.add(old.id);
-      size -= old.size;
-    }
-  }
-  const result = without(messages, leftOut);
-  const missing = sizeOf(result) - room;
-  if (missing <= 0) return result;
-  const long = result.filter(({ role, content }) => role === "tool" && content.length > 2000);
-  const each = Math.floor(((long.reduce((sum, { content }) => sum + sizeOf(content), 0) - missing) / long.length) * 3) - 100;
-  if (!(each > 1000)) return undefined;
-  const cut = result.map((message) => (long.includes(message) && message.content.length > each ? { ...message, content: `${message.content.slice(0, each * 0.6)}\n(The middle was left out, because all of it doesn't fit. Read it in smaller parts.)\n${message.content.slice(-each * 0.4)}` } : message));
-  return sizeOf(cut) <= room ? cut : undefined;
 }

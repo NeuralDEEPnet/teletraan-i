@@ -123,7 +123,8 @@ export function openPool(pool = new Pool(), folder = join(homedir(), ".teletraan
           reason: `Whoever runs them may use what this agent sends to train AI: your task, the files that it reads, and the notes that Teletraan I keeps for this project and for all of your projects. You are asked once for this project.`,
           cwd: options.origin ?? options.cwd,
         };
-        return (await ask(options, request, abort.signal)).allow;
+        const answer = await ask(options, request, abort.signal);
+        return !answer.allow && answer.isAbsent ? undefined : answer.allow;
       };
 
       const work = async (): Promise<Outcome> => {
@@ -140,7 +141,10 @@ export function openPool(pool = new Pool(), folder = join(homedir(), ".teletraan
           const list = await listFor(room, isOpen);
           if (abort.signal.aborted) throw new Error("Stopped");
           run = runCodex({ ...options, model, onEvent, instructions: [options.instructions, whereabouts(options.cwd)].filter(Boolean).join("\n\n") }, { settings: settingsFor(list, board), env: { CODEX_HOME: home, [tokenName]: board.token, ...pastProxy(options.env) } });
-          return await run.done;
+          const outcome = await run.done;
+          // If Codex ended by itself, nobody needs its last answer any more, or a yes for that.
+          abort.abort();
+          return outcome;
         } finally {
           await board.close();
         }

@@ -85,11 +85,16 @@ export async function all(answer: IncomingMessage, most = 20_000_000): Promise<s
   return Buffer.concat(pieces).toString();
 }
 
+/** Why there is no answer. Without its text, which can break off too, the number still says a lot. */
+const problemIn = async (answer: IncomingMessage, { key }: Question) => new NoAnswer(answer.statusCode!, answer.headers, await all(answer, 100_000).catch(() => ""), key);
+
 /** Fetches something and reads it. */
 export async function read(question: Question): Promise<any> {
   const answer = await send(question);
-  const body = await all(answer);
-  if (answer.statusCode !== 200) throw new NoAnswer(answer.statusCode!, answer.headers, body, question.key);
+  if (answer.statusCode !== 200) throw await problemIn(answer, question);
+  const body = await all(answer).catch(({ message }: Error) => {
+    throw new NoAnswer(0, {}, `The answer broke off: ${message}`);
+  });
   try {
     return JSON.parse(body);
   } catch {
@@ -117,7 +122,7 @@ async function* linesOf(answer: IncomingMessage): AsyncGenerator<string> {
 /** Asks, and makes sure that an answer begins. */
 async function begin(question: Question): Promise<IncomingMessage> {
   const answer = await send(question);
-  if (answer.statusCode !== 200) throw new NoAnswer(answer.statusCode!, answer.headers, await all(answer, 100_000), question.key);
+  if (answer.statusCode !== 200) throw await problemIn(answer, question);
   return answer;
 }
 

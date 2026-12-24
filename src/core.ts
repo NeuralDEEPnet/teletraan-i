@@ -822,7 +822,7 @@ export class ControlRoom {
   }
 
   #ask(job: Job, request: ApprovalRequest, signal: AbortSignal): Promise<Answer> {
-    if (!this.#options.attended) return Promise.resolve({ allow: false, reason: "Nobody is here to approve this." });
+    if (!this.#options.attended) return Promise.resolve({ allow: false, reason: "Nobody is here to approve this.", isAbsent: true });
     const { agent } = job;
     const found = risks(request);
     const isCommand = request.action === "command";

@@ -20,13 +20,15 @@ async function type(event: Event): Promise<void> {
   if (!line) return;
   box.value = "";
   // A key has no place in a line that stays on the screen.
-  const [, connecting, more = ""] = line.match(/^(\/?pool\s+add\b\s*\S*)\s*(.*)$/) ?? [];
-  const isKey = more !== "" && !/^https?:/i.test(more);
-  const shown = isKey ? connecting! : line;
+  const isConnecting = /^\/?pool\s+add\b/.test(line);
+  const [name = "", address = "", ...rest] = isConnecting ? line.split(/\s+/).slice(2) : [];
+  const [isName, isAddress] = [/^[a-z][a-z0-9-]{0,40}$/.test(name), /^https?:/i.test(address)];
+  const isKey = (name !== "" && !isName) || (address !== "" && !isAddress) || rest.length > 0;
+  const shown = isKey ? ["/pool add", isName && name, isAddress && address].filter(Boolean).join(" ") : line;
   typedBefore.push(shown);
   back = 0;
   change({ lines: [...ui.lines, { typed: true, text: shown }] });
-  if (connecting !== undefined || /^\/?pool$/.test(line)) {
+  if (isConnecting || /^\/?pool$/.test(line)) {
     showPool();
     if (isKey) change({ note: "A key only belongs in the box for it, which opens with Connect. If you just typed one, delete it in your account there, and make a new one." });
     return;

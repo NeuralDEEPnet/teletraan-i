@@ -78,7 +78,7 @@ export class Autopilot {
     const time = (this.#options.patience ?? 5) * 60_000;
     const timer = setTimeout(() => {
       this.#waiting.delete(number);
-      this.#room.answer(number, { allow: false, reason });
+      this.#room.answer(number, { allow: false, reason, isAbsent: true });
     }, time);
     this.#waiting.set(number, { timer, until: Date.now() + time });
   }

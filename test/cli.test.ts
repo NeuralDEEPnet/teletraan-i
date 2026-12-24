@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer, type AddressInfo } from "node:net";
 import { delimiter, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { text } from "node:stream/consumers";
@@ -168,11 +169,18 @@ const keychain = process.platform === "linux" ? await realKeychain() : undefined
 test("a key that somebody types never shows, and goes to its own service alone", { skip: (!hasWindows || !keychain) && "it needs Linux with a keychain", timeout: 60_000 }, async (t) => {
   const { repo, home } = setup(t, { "page.txt": "old\n" });
   putFiles(home, emptyPool);
-  const secret = "sk-typed-0123456789";
+  const [secret, pasted] = ["sk-typed-0123456789", "gsk_pasted_0123456789"];
   const chat = await fakeChat({ run: "echo hi" });
-  t.after(() => (chat.close(), keychain!.keys.remove("attic")));
+  // It takes a question, and never says a word.
+  const silent = createServer();
+  await new Promise<void>((ready) => silent.listen(0, "127.0.0.1", ready));
+  t.after(() => (chat.close(), silent.close(), keychain!.keys.remove("attic")));
+  const [up, ctrlC] = ["\x1b[A", "\x03"];
   const steps = [
-    ["/help", "/pool add nobody"], ["no AI service called nobody", "/pool add groq gsk_123456789"], ["has no place in that line", `/pool add attic ${chat.url}/v1`],
+    // The command and the key were pasted at once.
+    ["/help", `pool add groq\r${pasted}`], ["Key: ", ctrlC], ["went nowhere", ""], ["Nothing was connected.", up],
+    ["Key: ", ctrlC], ["Nothing was connected.", `/pool add slow http://127.0.0.1:${(silent.address() as AddressInfo).port}/v1`], ["Key: ", ""], ["One moment", ctrlC],
+    ["Nothing was connected.", "/pool add nobody"], ["no AI service called nobody", "/pool add groq gsk_123456789"], ["has no place in that line", `/pool add attic ${chat.url}/v1`],
     // Pasted with an empty line before it, and with more after it.
     ["Key: ", `\r${secret}\rand these words`], ["attic is connected", "/launch --tool pool Look"], ["is finished", "/log Look"], ["Heron", "/login pool"],
     ["Ready with fake-1", "/pool remove attic"], ["attic is out, and so is its key", "/quit"],
@@ -186,5 +194,6 @@ test("a key that somebody types never shows, and goes to its own service alone",
   assert.ok(!out.includes("sk-typed") && !out.includes("these words"), out);
   assert.equal(await keychain!.keys.get("attic", true), undefined);
   assert.ok(chat.keys.length > 0 && chat.keys.every((key) => key === `Bearer ${secret}`), chat.keys.join());
-  for (const name of ["audit.jsonl", "pool.json"]) assert.ok(!readFileSync(join(home, ".teletraan", name), "utf8").includes("sk-typed"), name);
+  for (const name of ["audit.jsonl", "pool.json"]) assert.doesNotMatch(readFileSync(join(home, ".teletraan", name), "utf8"), /sk-typed|gsk_/, name);
+  assert.doesNotMatch(chat.requests.join(), /gsk_/);
 });

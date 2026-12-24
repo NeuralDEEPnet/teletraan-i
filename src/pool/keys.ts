@@ -18,10 +18,10 @@ export interface Keys {
 }
 
 const service = "Teletraan I";
-/** The names of our services, and nothing that a program could take for something else. */
-const isName = (name: string) => /^[a-z][a-z0-9-]{0,40}$/.test(name);
+/** The names of services, and nothing that a program could take for something else. */
+export const isServiceName = (name: string) => /^[a-z][a-z0-9-]{0,40}$/.test(name);
 /** What a key can hold. No key of a service we know has anything else, and none of these means anything to those programs. */
-export const isKey = (key: string): boolean => /^[\w.~+/=:-]{8,1000}$/.test(key);
+export const isKey = (key: string): boolean => /^[\w.~+/=:-]{1,1000}$/.test(key);
 
 /** Runs a program with something to read, and gives back what it wrote. */
 const tell = ([program, ...args]: string[], input: string, env = process.env): Promise<{ code: number; text: string; problem: string }> =>
@@ -133,7 +133,7 @@ export function openKeys(folder = join(homedir(), ".teletraan")): Keys {
   const system = process.platform === "darwin" ? onMac() : process.platform === "win32" ? onWindows(folder) : onLinux();
   const known = new Map<string, Promise<string | undefined>>();
   const checked = (name: string) => {
-    if (!isName(name)) throw new Error(`There is no service called ${name}`);
+    if (!isServiceName(name)) throw new Error(`There is no service called ${name}`);
     return name;
   };
   return {

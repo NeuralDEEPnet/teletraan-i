@@ -586,6 +586,13 @@ describe("app", { concurrency: 2, timeout: 300_000, skip }, () => {
     // Somebody who types a key where it stays on the screen hears what to do, and it goes nowhere.
     await page.keyboard.press("c");
     const command = page.getByRole("textbox", { name: "Command" });
+    for (const [typed, shown] of [["/pool add gsk_typed_0123456789", "/pool add"], ["pool add attic http://127.0.0.1:1/v1 gsk_typed_1", "/pool add attic http://127.0.0.1:1/v1"], ["/pool add groq gsk_typed_0123456789", "/pool add groq"]] as const) {
+      await command.fill(typed);
+      await command.press("Enter");
+      await page.getByText(shown, { exact: true }).first().waitFor();
+      await pool.getByRole("button", { name: "Close" }).click();
+      await pool.waitFor({ state: "detached" });
+    }
     await command.fill("/pool add groq gsk_typed_0123456789");
     await command.press("Enter");
     await page.getByText("A key only belongs in the box for it").waitFor();

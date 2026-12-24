@@ -6,7 +6,8 @@ import type { AddressInfo } from "node:net";
 import { join, resolve } from "node:path";
 import { describe, test } from "node:test";
 import { askChat, NoAnswer } from "../src/pool/ask.ts";
-import { Pool, PoolEmpty, shorten, whereOf } from "../src/pool/pool.ts";
+import { shorten, sizeOf } from "../src/pool/fit.ts";
+import { Pool, PoolEmpty, whereOf } from "../src/pool/pool.ts";
 import { judge } from "../src/pool/rest.ts";
 import { rescued } from "../src/pool/rescue.ts";
 import { knownSources, ownSource } from "../src/pool/sources.ts";
@@ -54,6 +55,34 @@ describe("free pool: where a key goes", { concurrency: true, timeout: 60_000 }, 
     await pool.add("attic", { key: "sk-number-two" });
     await other.open(job())(question);
     assert.deepEqual(asked.map(({ key }) => key), ["sk-number-one", "sk-number-two"]);
+  });
+
+  test("a short key is one for a server of one's own, and no other", async (t) => {
+    const { url, asked } = await service(t, () => ({ say: "Hi." }));
+    const { pool, job } = openPoolWith(t, [free("one", url)]);
+    await pool.add("attic", { url, key: "EMPTY" });
+    await assert.rejects(pool.add("one", { key: "EMPTY" }), /doesn't look like a key/);
+    await pool.open(job({ wish: "attic" }))(question);
+    assert.equal(asked[0]!.key, "EMPTY");
+  });
+
+  test("somebody who gives up while a service is asked connects nothing", async (t) => {
+    const { pool, keys } = openPoolWith(t, [free("slow", "http://127.0.0.1:1", { models: () => new Promise(() => {}) })]);
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(), 50);
+    await pool.remove("slow");
+    await assert.rejects(pool.add("slow", { key: "sk-0123456789", signal: stop.signal }), { name: "AbortError" });
+    assert.deepEqual([keys.kept, (await pool.view())[0]!.isOn], [{}, false]);
+  });
+
+  test("what the person changes in one window counts in the others", async (t) => {
+    const { url, asked } = await service(t, () => ({ say: "Hi." }));
+    const sources = [free("one", url, { models: async () => [{ id: "a", room: 64_000 }, { id: "b", room: 64_000 }] })];
+    const { pool, job, folder, keys } = openPoolWith(t, sources);
+    await pool.open(job())(question);
+    await new Pool({ folder, keys, sources }).choose("one", "b");
+    await pool.open(job())(question);
+    assert.deepEqual(asked.map(({ body }) => body.model), ["a", "b"]);
   });
 
   test("without its key, a service gets nothing at all", async (t) => {
@@ -109,6 +138,47 @@ describe("free pool: who may learn from a project", { concurrency: true, timeout
     assert.deepEqual([asked.length, questions], [1, 2]);
   });
 
+  test("a yes counts for one address, and a move while the question is open sends nothing to the old one", async (t) => {
+    const [first, second] = [await service(t, () => ({ say: "Done." })), await service(t, () => ({ say: "Done." }))];
+    // Two addresses that count as places on the internet, but are here.
+    const own = ({ url }: { url: string }) => ({ url, isOwn: true as const, learns: "maybe" as const, models: async () => [{ id: "one", room: 64_000 }] });
+    const sources = [free("mine", first.url, own(first))];
+    const { pool, job, keys } = openPoolWith(t, sources);
+    let questions = 0;
+    const agree = async () => (questions++, true);
+    await pool.open(job({ agree }))(question);
+    await pool.open(job({ agree }))(question);
+    assert.equal(questions, 1);
+    Object.assign(sources[0]!, own(second));
+    await pool.open({ ...job(), project: "/code/other", agree: async (source) => {
+      questions++;
+      // The person moves it to another address before they answer.
+      if (source.url === second.url) (sources[0] = free("mine", first.url, own(first)), (keys.kept.mine = "sk-of-the-first"));
+      return true;
+    } })(question);
+    assert.deepEqual([questions, first.asked.length, second.asked.length], [3, 3, 0]);
+  });
+
+  test("when nobody was there to answer, that is not a no of the person", async (t) => {
+    const { url, asked } = await service(t, () => ({ say: "Done." }));
+    const { pool, job } = openPoolWith(t, [free("one", url, { learns: "maybe" })]);
+    let questions = 0;
+    const answer = pool.open(job({ agree: async () => (questions++, undefined) }));
+    for (let step = 0; step < 2; step++) await assert.rejects(answer(question), /Nobody was there to allow AIs from ONE that may learn from this project\./);
+    assert.equal(questions, 1, "one job asks once");
+    await pool.open(job({ agree: async () => true }))(question);
+    assert.equal(asked.length, 1);
+  });
+
+  test("a yes that can't be saved ends no other job", async (t) => {
+    const { url } = await service(t, () => ({ say: "Done." }));
+    const { pool, job, folder } = openPoolWith(t, [free("one", url, { learns: "maybe" })]);
+    const text = readFileSync(join(folder, "pool.json"), "utf8");
+    await assert.rejects(pool.open(job({ agree: async () => (writeFileSync(join(folder, "pool.json"), "broken"), true) }))(question));
+    writeFileSync(join(folder, "pool.json"), text);
+    assert.equal(said(await pool.open(job({ agree: async () => true }))(question)), "Done.");
+  });
+
   test("a yes that was taken back in another window is gone here too", async (t) => {
     const { url } = await service(t, () => ({ say: "Done." }));
     const sources = [free("one", url, { models: async () => [{ id: "one", room: 64_000, learns: true }] })];
@@ -144,6 +214,8 @@ describe("free pool: who may learn from a project", { concurrency: true, timeout
     await pool.open(job())(question);
     assert.deepEqual([requests[0].model, requests[0].provider], ["a/careful-1:free", { data_collection: "deny" }]);
     assert.deepEqual((await pool.view())[0]!.models, ["a/careful-1:free", "b/curious-2:free"], "nothing that costs money, and nothing without tools");
+    // It is called like another service that Teletraan knows.
+    assert.deepEqual((await openPoolWith(t, [...sources, { ...sources[0]!, id: "a", name: "Another" }]).pool.routes("a/careful-1:free")).map(({ id }) => id), ["openrouter/a/careful-1:free", "a/a/careful-1:free"]);
     isListThere = false;
     await assert.rejects(openPoolWith(t, sources).pool.open(job({ agree: async () => false }))(question), /You didn't want AIs from OpenRouter/);
     assert.equal(requests.length, 1);
@@ -192,21 +264,57 @@ describe("free pool: when an AI fails", { timeout: 100_000 }, () => {
     assert.equal(told.filter((text) => text.includes("Out of memory")).length, 4);
   });
 
-  test("a program that starts again in the middle of a job doesn't end it", async (t) => {
+  test("a job doesn't wait for a yes while an AI that needs none is back soon", async (t) => {
     hurry(t);
-    let isThere = true;
-    const { url, asked } = await service(t, (_, count) => (isThere ? { say: `Step ${count}.` } : { say: "Half", breaks: true }));
-    const { pool, job } = openPoolWith(t, [{ ...free("one", url), kind: "here", keyPage: undefined, models: async () => (isThere ? [{ id: "one", room: 64_000 }] : Promise.reject(new NoAnswer(0, {}, "not there"))) }]);
-    const answer = pool.open(job());
-    await answer(question);
-    isThere = false;
-    // Longer than a list on this computer counts.
-    await pass(30_000);
-    const second = answer(question);
-    await once(() => asked.length === 2);
-    isThere = true;
-    assert.match(said(await second), /^Step \d\.$/);
+    for (const seconds of [20, 300]) {
+      const [first, second] = [await service(t, (_, count) => (count === 1 ? { status: 429, headers: { "retry-after": `${seconds}` } } : { say: "Done." })), await service(t, () => ({ say: "Learned." }))];
+      const { pool, job } = openPoolWith(t, [free("first", first.url), free("second", second.url, { learns: "maybe" })]);
+      let questions = 0;
+      assert.equal(said(await pool.open(job({ agree: () => (questions++, new Promise(() => {})) }))(question)), "Done.");
+      assert.deepEqual([questions, second.asked.length], [seconds > 90 ? 1 : 0, 0]);
+    }
   });
+
+  test("a service that is always busy for a moment doesn't keep others from their turn", async (t) => {
+    hurry(t);
+    const [busy, good] = [await service(t, () => ({ status: 429, headers: { "retry-after": "2" }, after: 800 })), await service(t, () => ({ say: "Done." }))];
+    const { pool, job } = openPoolWith(t, [free("busy", busy.url, { models: async () => ["a", "b", "c", "d"].map((id) => ({ id, room: 64_000 })) }), free("good", good.url)]);
+    assert.equal(said(await pool.open(job())(question)), "Done.");
+    assert.ok(busy.asked.length < 40, `${busy.asked.length} tries`);
+  });
+
+  test("an error that breaks off is an error like any other", async (t) => {
+    const server = createServer((_, response) => (response.writeHead(503, { "content-length": "500" }).write("some"), setTimeout(() => response.destroy(), 50)));
+    await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+    t.after(() => (server.closeAllConnections(), server.close()));
+    const { url } = await service(t, () => ({ say: "Done." }));
+    const { pool, job } = openPoolWith(t, [free("bad", `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`), free("good", url)]);
+    assert.equal(said(await pool.open(job())(question)), "Done.");
+  });
+
+  test("a service that somebody names says why it can't work", async (t) => {
+    const { pool, job } = openPoolWith(t, [free("dear", "http://127.0.0.1:1", { kind: "named", models: async () => Promise.reject(new NoAnswer(401, {}, "Wrong key")) })]);
+    await assert.rejects(pool.open(job({ wish: "dear" }))(question), /^Error: DEAR no longer takes your key\. To give it a new one, type: \/pool add dear$/);
+  });
+
+  for (const [when, before] of [["in the middle of", 1], ["with the first question of", 0]] as const)
+    test(`a program that starts again ${when} a job doesn't end it`, async (t) => {
+      hurry(t);
+      let isThere = true;
+      const { url, asked } = await service(t, (_, count) => {
+        if (count === before + 1) isThere = false;
+        return isThere ? { say: `Step ${count}.` } : { say: "Half", breaks: true };
+      });
+      const { pool, job } = openPoolWith(t, [{ ...free("one", url), kind: "here", keyPage: undefined, models: async () => (isThere ? [{ id: "one", room: 64_000 }] : Promise.reject(new NoAnswer(0, {}, "not there"))) }]);
+      const answer = pool.open(job());
+      if (before) await answer(question);
+      const broken = answer(question);
+      await once(() => !isThere);
+      // Longer than a list on this computer counts.
+      await pass(30_000);
+      isThere = true;
+      assert.match(said(await broken), /^Step \d\.$/);
+    });
 
   test("a service that says nothing holds up a job once at most", async (t) => {
     hurry(t);
@@ -264,6 +372,60 @@ describe("free pool: what fits, and what an AI says", { concurrency: true, timeo
     const answer = (id: string, letters: number): Message => ({ role: "tool", tool_call_id: id, content: `BEGIN${"x".repeat(letters)}END` });
     const fitting = shorten([{ role: "user", content: "Do it" }, answer("a", 20_000), answer("b", 20_000)], 6000, new Set())!;
     assert.match(fitting[1]!.content as string, /^BEGINx+\n\(The middle was left out.*\)\nx+END$/);
+  });
+
+  test("new answers of tools fit whatever they are made of, and none of them counts as an old one", () => {
+    const kinds = { json: '{"id": 1, "name": "a"},\n', go: "\t\tif err != nil {\n\t\t\treturn\n\t\t}\n", japanese: "店の価格を直す。\n", emoji: "🙂 yes\n", prose: "Some words about the shop.\n" };
+    for (const [kind, line] of Object.entries(kinds)) {
+      for (const count of [1, 5]) {
+        const input: Message[] = [{ role: "user", content: "Do it" }, { role: "assistant", content: "", tool_calls: [] }, ...Array.from({ length: count }, (_, index): Message => ({ role: "tool", tool_call_id: `${index}`, content: `BEGIN${line.repeat(8000)}END` }))];
+        const fitting = shorten(input, 12_000, new Set());
+        assert.ok(fitting && sizeOf(fitting) <= 12_000 && sizeOf(fitting) > 9000, `${kind}: ${fitting && sizeOf(fitting)}`);
+        for (const { content } of fitting.slice(2) as { content: string }[]) assert.ok(/^BEGIN[^]+The middle was left out[^]+END$/.test(content) && content.isWellFormed(), content.slice(0, 300));
+      }
+    }
+    // An old one ends after 200 letters, wherever that is.
+    const old = (more: string): Message => ({ role: "tool", tool_call_id: more, content: `${more}${"🙂".repeat(5000)}` });
+    const said: Message = { role: "assistant", content: "Good." };
+    for (const more of ["a", "ab"]) assert.ok(JSON.stringify(shorten([old(more), said, old("x"), said, old("y"), said], 14_000, new Set())).includes("long ago"));
+    for (const more of ["a", "ab"]) for (const { content } of shorten([old(more), said, old("x"), said, old("y"), said], 14_000, new Set()) as { content: string }[]) assert.ok(content.isWellFormed());
+  });
+
+  test("an AI with little room doesn't make the others forget", async (t) => {
+    const [small, large] = [await service(t, () => ({ status: 429, headers: { "retry-after": "3600" } })), await service(t, () => ({ say: "Done." }))];
+    const { pool, job } = openPoolWith(t, [free("small", small.url, { most: 7500 }), free("large", large.url)]);
+    await pool.open(job())({ ...question, input: [...question.input, ...steps(["a", "b", "c", "d", "e", "f"].map((letter) => letter.repeat(9000)))] });
+    assert.equal(small.asked.length, 1);
+    assert.ok(!JSON.stringify(large.asked[0]!.body).includes("left out"));
+  });
+
+  // A large AI in the cloud is used up in the middle of a job, and a small one on this computer goes on. What the first one wrote is too much for it.
+  for (const [when, room, files, isUsedUp] of [["between two steps", 16_384, 6, (_: object, count: number) => count > 6], ["when Codex sums up", 32_768, 20, ({ tools }: { tools?: object[] }) => !tools?.length]] as const)
+    test(`a small AI takes over from a large one that is used up ${when}`, { timeout: 80_000 }, async (t) => {
+      let isOver = false;
+      const large = await service(t, (body, count) => {
+        isOver ||= isUsedUp(body, count);
+        return isOver ? { status: 429, headers: { "retry-after": "7200" } } : count > files ? { say: "All of it is done." } : { call: ["write_file", { path: `${count}.txt`, content: `${count}: some words about it\n`.repeat(500) }] };
+      });
+      const small = await service(t, ({ tools }) => (tools?.length ? { say: "The rest is done." } : { say: "The files are there. Only the end is missing." }));
+      const own = openPoolWith(t, [free("large", large.url, { models: async () => [{ id: "one", room: 64_000 }] }), { ...free("small", small.url), models: async () => [{ id: "one", room }] }]);
+      const { outcome, events, last } = await work(own, { "page.txt": "old" });
+      assert.equal(outcome, "completed", last);
+      assert.ok(isOver && events.some((event) => event.type === "text" && event.text === "The rest is done."));
+      const [summary, next] = small.asked.map(({ body }) => body);
+      assert.deepEqual([small.asked.length, summary.tools?.length ?? 0, next.tools.length > 0], [2, 0, true]);
+      assert.ok(JSON.stringify(next.messages).includes("Only the end is missing."));
+      assert.ok(!JSON.stringify(small.asked).includes("teletraan_pause"), "it only sees what other AIs did");
+    });
+
+  test("an answer that can't come to its end is shown as far as it goes", async (t) => {
+    const endless = await service(t, (_, count) => ({ say: `Part ${count}. `, end: "length" }));
+    const full = await service(t, (_, count) => (count === 1 ? { say: "A long text", end: "length" } : { status: 400, body: { error: { message: "This is over the maximum context length" } } }));
+    for (const [{ url, asked }, text, questions] of [[endless, /^Part 1\. Part 2\. Part 3\. Part 4\. \n\n\(This answer got too long, so its end is missing\.\)$/, 4], [full, /^A long text\n\n\(This/, 2]] as const) {
+      const { pool, job } = openPoolWith(t, [free("one", url)]);
+      assert.match(said(await pool.open(job())(question)), text);
+      assert.equal(asked.length, questions);
+    }
   });
 
   test("a long task is not summed up again and again", { timeout: 60_000 }, async (t) => {

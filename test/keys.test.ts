@@ -34,7 +34,7 @@ test("a key goes into this system's own keychain, and out of it again", { skip: 
 
 test("nothing but a key and a name gets to the programs that keep them", async () => {
   const keys = openKeys(tmpdir());
-  for (const wrong of ["short", 'a"key$(rm -rf)', "a key with spaces", "two\nlines-of-it"]) await assert.rejects(keys.set("groq", wrong), /doesn't look like a key/);
+  for (const wrong of ["", "k".repeat(2000), 'a"key$(rm -rf)', "a key with spaces", "two\nlines-of-it"]) await assert.rejects(keys.set("groq", wrong), /doesn't look like a key/);
   for (const wrong of ["../groq", "-w", "Groq", ""]) assert.throws(() => keys.get(wrong), /no service/);
 });
 
