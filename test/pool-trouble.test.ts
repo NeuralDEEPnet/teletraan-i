@@ -461,17 +461,18 @@ describe("free pool: what fits, and what an AI says", { concurrency: true, timeo
   test("an answer that only speaks of calls is an answer", () => {
     for (const text of ["It now also finds a call after `<tool_call>` when the end is missing.", "Added support for Mistral's [TOOL_CALLS] mark.", "Write `<tool_call>{\"name\": \"x\"}` there.", "So:\n```\n<tool_call>\n{\"name\": \"get_weather\", \"arguments\": {}}\n</tool_call>\n```", "So:\n```\n<tool_call>{\"name\": \"exec_command\", \"arguments\": {}}</tool_call>\n```\nThat is all."]) assert.equal(rescued({ text, calls: [], own: {} }, [tool])?.text, text);
   });
+});
 
-  test("a hostile answer doesn't keep us busy", async (t) => {
-    const began = performance.now();
-    rescued({ text: `[TOOL_CALLS]a${" ".repeat(1_000_000)}x`, calls: [], own: {} }, [tool]);
-    rescued({ text: `[TOOL_CALLS]exec_command${" ".repeat(1_000_000)}x`, calls: [], own: {} }, [tool]);
-    rescued({ text: "[TOOL_CALLS]{".repeat(100_000), calls: [], own: {} }, [tool]);
-    const { url } = await service(t, () => ({ raw: `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 4_000_000_000, id: "a", function: { name: "exec_command", arguments: "{}" } }, { index: "x", id: "b", function: { name: "exec_command", arguments: "{}" } }] }, finish_reason: "stop" }] })}\n\n` }));
-    const { calls } = await askChat({ url }, "one", [], []);
-    assert.equal(calls.length, 2);
-    assert.ok(performance.now() - began < 5000, `${performance.now() - began} ms`);
-  });
+// Alone, because it looks at the clock.
+test("free pool: a hostile answer doesn't keep us busy", async (t) => {
+  const began = performance.now();
+  rescued({ text: `[TOOL_CALLS]a${" ".repeat(1_000_000)}x`, calls: [], own: {} }, [tool]);
+  rescued({ text: `[TOOL_CALLS]exec_command${" ".repeat(1_000_000)}x`, calls: [], own: {} }, [tool]);
+  rescued({ text: "[TOOL_CALLS]{".repeat(100_000), calls: [], own: {} }, [tool]);
+  const { url } = await service(t, () => ({ raw: `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 4_000_000_000, id: "a", function: { name: "exec_command", arguments: "{}" } }, { index: "x", id: "b", function: { name: "exec_command", arguments: "{}" } }] }, finish_reason: "stop" }] })}\n\n` }));
+  const { calls } = await askChat({ url }, "one", [], []);
+  assert.equal(calls.length, 2);
+  assert.ok(performance.now() - began < 5000, `${performance.now() - began} ms`);
 });
 
 describe("free pool: the files of an agent", { concurrency: true, timeout: 90_000 }, () => {
