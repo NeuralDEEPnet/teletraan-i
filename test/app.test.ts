@@ -120,6 +120,15 @@ describe("app", { concurrency: 2, timeout: 300_000, skip }, () => {
     await page.getByRole("heading", { name: "First, get a tool" }).waitFor();
     await page.getByText("Teletraan I has no account of its own. It runs on Claude Code or Codex, with your own subscription, and one is enough. Gemini and Perplexity can help it then.").waitFor();
     await page.getByRole("heading", { name: "Then, choose a folder" }).waitFor();
+    // All of it can be reached in a small window: the title is not above the top, and the last button is not below the end.
+    const reach = await page.locator(".start").evaluate((start) => {
+      Object.assign((start as HTMLElement).style, { height: "400px", minHeight: "0", alignSelf: "start" });
+      const { top, bottom } = start.getBoundingClientRect();
+      const first = start.querySelector("h2")!.getBoundingClientRect().top - top;
+      start.scrollTop = start.scrollHeight;
+      return { first, last: bottom - [...start.querySelectorAll("section:first-child button")].at(-1)!.getBoundingClientRect().bottom };
+    });
+    assert.ok(reach.first > 0 && reach.last > 0, JSON.stringify(reach));
     await app.close();
 
     const next = await startWith({ ...env, [terminalMark]: "1" });
