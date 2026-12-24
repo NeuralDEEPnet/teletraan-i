@@ -431,6 +431,8 @@ export class Pool {
           continue;
         }
         const isNew = route.id !== current?.id;
+        // Otherwise, nobody could tell this from an agent that is stuck.
+        const slow = isNew && source.kind === "here" ? setTimeout(() => job.tell(`Waits for ${nameOf(route)}. The first answer can take some minutes, above all without a graphics card.`), 10_000) : undefined;
         try {
           const { answer, fullness } = await askOne(route, question, plain.has(route.id));
           this.#rests.delete(route.id);
@@ -474,6 +476,8 @@ export class Pool {
             if (verdict.kind === "too long") tooLong.add(route.id);
             reason = said;
           }
+        } finally {
+          clearTimeout(slow);
         }
       }
     };

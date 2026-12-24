@@ -182,7 +182,7 @@ export function withMarks(messages: Message[]): Message[] {
 const free: Source[] = [
   {
     id: "openrouter", name: "OpenRouter", kind: "free", url: "https://openrouter.ai/api/v1", learns: "asks",
-    gives: "50 requests a day, with models from many makers. 1000 a day after you once bought credit for 10 dollars.",
+    gives: "50 requests a day, with models from many makers. 1,000 a day after you once bought credit for 10 dollars.",
     about: "It passes what you send on to other services. Teletraan only lets it use those that promise to keep nothing. Before it uses one that may learn from your files, it asks you, once for each project.",
     terms: "https://openrouter.ai/docs/guides/privacy/provider-logging", keyPage: "https://openrouter.ai/keys",
     extra: ({ learns }) => (learns ? {} : { provider: { data_collection: "deny" } }),
