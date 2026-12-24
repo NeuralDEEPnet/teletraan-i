@@ -17,6 +17,7 @@ Most of these AIs are slower and make more mistakes than Claude Code or Codex. S
 | [LM Studio](https://lmstudio.ai) | By itself, once its server runs. Teletraan I has it load a model with enough room for an agent. It then stays loaded until you eject it there |
 | [llama.cpp](https://github.com/ggml-org/llama.cpp) | By itself on port 9931 |
 | [Jan](https://jan.ai), [Docker Model Runner](https://docs.docker.com/ai/model-runner/) | By itself, on their usual ports |
+| Ollama on another computer in your home | `/pool add my-server http://192.168.1.20:11434` |
 | Anything else that speaks OpenAI's language, such as vLLM, also on another computer in your home | `/pool add my-server http://192.168.1.20:8000/v1` |
 
 If you have none of them, Ollama is the easiest. `/pool` names a model that fits your computer: `qwen3.5:4b` from 8 GB of memory, `mimo-v2.6:9b` from 16 GB, and `qwen3.8:27b` from 48 GB. Without a graphics card, expect minutes and not seconds for a small job.

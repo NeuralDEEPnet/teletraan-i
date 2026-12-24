@@ -18,8 +18,9 @@ const most = 200;
 
 type Said = { name: string; input: unknown };
 
-/** Cuts a text at each mark that has something like a call after it. */
-function cutAtMarks(text: string, isOffered: (name: string) => boolean): string[] {
+/** Cuts a text at each mark that has something like a call after it. `isUnsure` if one of them could also be an example. */
+function cutAtMarks(text: string, isOffered: (name: string) => boolean): { pieces: string[]; isUnsure: boolean } {
+  let isUnsure = false;
   const places: [before: number, after: number][] = [];
   let seen = 0;
   /** Where blocks of code begin and end, one after the other. */
@@ -37,10 +38,12 @@ function cutAtMarks(text: string, isOffered: (name: string) => boolean): string[
       const end = blocks[passed] ?? -1;
       const name = named.exec(next)?.slice(1).find(Boolean) ?? "";
       if (!isOffered(nameIn(name)) || (end >= 0 && text.slice(text.indexOf("\n", end) >>> 0, end + 100_000).trim())) continue;
+      // An answer can end with an example, too. Only with nothing before it, it can't be one.
+      isUnsure ||= text.slice(0, blocks[passed - 1]).trim() !== "";
     }
     places.push([index, isOwnMark ? index : index + mark.length]);
   }
-  return [text.slice(0, places[0]?.[0]), ...places.map(([, after], at) => text.slice(after, places[at + 1]?.[0]))];
+  return { pieces: [text.slice(0, places[0]?.[0]), ...places.map(([, after], at) => text.slice(after, places[at + 1]?.[0]))], isUnsure };
 }
 
 /** A value between two tags. Without JSON around it, only the tool can tell what a word is. */
@@ -107,11 +110,12 @@ function readPiece(piece: string, tools: Tool[]): Said[] | undefined {
 
 /**
  * Finds calls that ended up in the text. Undefined if there is something like that, but nobody can tell what it wants. Then
- * the AI has to be asked again, because its answer would look like the end of its work.
+ * the AI has to be asked again, because its answer would look like the end of its work. `isUnsure` if they could also be an
+ * example, so that nobody may just do what they say.
  */
-export function rescued(answer: Answer, tools: Tool[]): Answer | undefined {
+export function rescued(answer: Answer, tools: Tool[]): (Answer & { isUnsure?: true }) | undefined {
   const isOffered = (name: string) => tools.some((tool) => tool.function.name === name);
-  const [before = "", ...pieces] = cutAtMarks(answer.text, isOffered);
+  const { pieces: [before = "", ...pieces], isUnsure } = cutAtMarks(answer.text, isOffered);
   if (pieces.length === 0 || answer.calls.length > 0) return answer;
   const calls: Call[] = [];
   for (const piece of pieces.filter((piece) => piece.trim())) {
@@ -119,5 +123,5 @@ export function rescued(answer: Answer, tools: Tool[]): Answer | undefined {
     if (!said?.every(({ name }) => isOffered(nameIn(name)))) return undefined;
     calls.push(...said.map(({ name, input }): Call => ({ id: "", type: "function", function: { name: nameIn(name), arguments: typeof input === "string" ? input : JSON.stringify(input) } })));
   }
-  return calls.length > 0 ? { ...answer, text: before.replace(/(?:```\w*|<\|tool_calls_begin\|>)\s*$/, "").trim(), calls } : undefined;
+  return calls.length > 0 ? { ...answer, text: before.replace(/(?:```\w*|<\|tool_calls_begin\|>)\s*$/, "").trim(), calls, ...(isUnsure && { isUnsure }) } : undefined;
 }

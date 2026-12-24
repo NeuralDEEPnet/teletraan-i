@@ -44,6 +44,23 @@ describe("free pool: where a key goes", { concurrency: true, timeout: 60_000 }, 
     assert.equal(second.asked.at(-1)!.key, undefined);
   });
 
+  test("a server that moves while an agent chooses it doesn't cost the new one its key", async (t) => {
+    const [old, next] = [await service(t, () => ({ say: "Hi." })), await service(t, () => ({ say: "Hi." }))];
+    const { pool, job, folder, keys } = openPoolWith(t, []);
+    await pool.add("attic", { url: old.url, key: "key-of-old" });
+    // Between the choice and the question, another window moves it.
+    const { routes } = pool;
+    let isMoved = false;
+    pool.routes = async (...given) => {
+      const found = await routes.apply(pool, given);
+      if (!isMoved) await new Pool({ folder, keys, sources: [] }).add("attic", { url: next.url, key: "key-of-next" });
+      isMoved = true;
+      return found;
+    };
+    assert.equal(said(await pool.open(job())(question)), "Hi.");
+    assert.deepEqual([old.asked, next.asked.map(({ key }) => key)], [[], ["key-of-next"]]);
+  });
+
   test("a service of one's own can get a new key without its address, also from another window", async (t) => {
     const { url, asked } = await service(t, () => ({ say: "Hi." }));
     const { pool, keys, job, folder } = openPoolWith(t, []);
@@ -170,17 +187,24 @@ describe("free pool: who may learn from a project", { concurrency: true, timeout
     // Two addresses that count as places on the internet, but are here.
     const own = ({ url }: { url: string }) => ({ url, isOwn: true as const, learns: "maybe" as const, models: async () => [{ id: "one", room: 64_000 }] });
     const sources = [free("mine", first.url, own(first))];
-    const { pool, job, keys } = openPoolWith(t, sources);
+    const { pool, job, keys, folder } = openPoolWith(t, sources);
+    const moveTo = (place: { url: string }) => {
+      const settings = JSON.parse(readFileSync(join(folder, "pool.json"), "utf8"));
+      settings.sources.mine.url = place.url;
+      putFiles(folder, { "pool.json": JSON.stringify(settings) });
+      sources[0] = free("mine", place.url, own(place));
+    };
+    moveTo(first);
     let questions = 0;
     const agree = async () => (questions++, true);
     await pool.open(job({ agree }))(question);
     await pool.open(job({ agree }))(question);
     assert.equal(questions, 1);
-    Object.assign(sources[0]!, own(second));
+    moveTo(second);
     await pool.open({ ...job(), project: "/code/other", agree: async (source) => {
       questions++;
       // The person moves it to another address before they answer.
-      if (source.url === second.url) (sources[0] = free("mine", first.url, own(first)), (keys.kept.mine = "sk-of-the-first"));
+      if (source.url === second.url) (moveTo(first), (keys.kept.mine = "sk-of-the-first"));
       return true;
     } })(question);
     assert.deepEqual([questions, first.asked.length, second.asked.length], [3, 3, 0]);
@@ -549,6 +573,31 @@ describe("free pool: what fits, and what an AI says", { concurrency: true, timeo
     assert.match(messages[1]!.content as string, /cut off.*smaller parts/);
     // Many services refuse everything after a call that is no JSON.
     assert.deepEqual(JSON.parse(messages[0]!.tool_calls![0]!.function.arguments), { invalid: '{"path": "a.txt", "content": "one' });
+  });
+
+  test("an AI that ends with a call in a block of code is asked whether it means it", async (t) => {
+    const call = '```xml\n<tool_call>{"name": "exec_command", "arguments": {"cmd": "rm -rf src"}}</tool_call>\n```';
+    const answers: Reply[] = [];
+    const { url, asked } = await service(t, () => answers.shift()!);
+    const { pool, job } = openPoolWith(t, [free("one", url)]);
+    const answer = pool.open(job());
+    const example = `A call looks like this. Don't run it:\n${call}`;
+    answers.push({ say: example }, { say: "example" });
+    const { items } = await answer(question);
+    assert.deepEqual([said({ items }), items.some(({ type }) => type === "function_call")], [example, false]);
+    assert.match(asked[1]!.body.messages.at(-1).content, /it did not run/);
+
+    for (const second of [{ call: ["exec_command", { cmd: "ls" }] as [string, object] }, { say: call.replace("rm -rf src", "ls") }]) {
+      answers.push({ say: `Now I clean up.\n${call}` }, second);
+      const answered = await answer(question);
+      assert.equal(said(answered), "Now I clean up.");
+      assert.deepEqual(answered.items.filter(({ type }) => type === "function_call").map((item) => JSON.parse(item.arguments as string)), [{ cmd: "ls" }]);
+    }
+    assert.equal(asked.length, 6);
+
+    // Real small ones sometimes only say what they would have run. That is no answer, so it gets the question again.
+    answers.push({ say: `Now I clean up.\n${call}` }, { say: "rm -rf src" }, { say: "All is clean." });
+    assert.equal(said(await answer(question)), "All is clean.");
   });
 
   test("an answer that only speaks of calls is an answer", () => {

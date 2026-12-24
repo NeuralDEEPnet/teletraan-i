@@ -203,6 +203,44 @@ describe("free pool: what the person sets up", { concurrency: true, timeout: 60_
     assert.deepEqual([isNear("http://192.168.1.5:8000/v1"), isNear("http://localhost:1/v1"), isNear("https://10.example.com/v1"), isNear("https://api.example.com/v1"), isNear("http://[fd00::1]:80/v1"), isNear("http://[2a00::1]/v1")], [true, true, false, false, true, false]);
   });
 
+  test("a server at home is found by the beginning of its address, whatever it speaks, also with a key", async (t) => {
+    /** What this server has, by address. */
+    let there: Record<string, object> = {};
+    const server = createServer((request, response) => {
+      request.resume();
+      const isAllowed = request.headers.authorization === "Bearer sk-home";
+      const found = there[request.url!];
+      response.writeHead(!isAllowed ? 401 : found ? 200 : 404).end(JSON.stringify(isAllowed && found ? found : { error: "No" }));
+    });
+    await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+    t.after(() => server.close());
+    const home = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const { pool, folder } = openPoolWith(t, []);
+    const tags = { models: [{ name: "qwen3.5:4b", capabilities: ["tools"] }] };
+    const list = { data: [{ id: "one" }] };
+    for (const [what, given, has, url, isOllama] of [
+      ["Ollama", "", { "/api/tags": tags, "/api/ps": { models: [] }, "/v1/models": list }, "", true],
+      // Under this address, it would cut long questions without a word.
+      ["Ollama by the address for others", "/v1", { "/api/tags": tags, "/api/ps": { models: [] }, "/v1/models": list }, "", true],
+      ["one at its first page", "", { "/models": list }, "", undefined],
+      ["one in a folder", "/engines/x/", { "/engines/x/models": list }, "/engines/x", undefined],
+      ["one without the end of its address", "", { "/v1/models": list }, "/v1", undefined],
+      // It has one list for both, but doesn't speak as Ollama does.
+      ["llama.cpp", "", { "/api/tags": { ...tags, ...list }, "/models": list, "/v1/models": list }, "", undefined],
+    ] as const) {
+      there = has;
+      await pool.add("attic", { url: `${home}${given}`, key: "sk-home" });
+      const { attic } = JSON.parse(readFileSync(join(folder, "pool.json"), "utf8")).sources;
+      assert.deepEqual([attic.url, attic.isOllama], [`${home}${url}`, isOllama], what);
+      assert.equal((await pool.view())[0]!.state, "ready", what);
+    }
+    // It is the same server, so it keeps its key.
+    await pool.add("attic", { url: `${home}/v1` });
+    await assert.rejects(pool.add("attic", { url: home, key: "sk-other" }), /doesn't take this key/);
+    there = {};
+    await assert.rejects(pool.add("attic", { url: home }), /attic doesn't answer/);
+  });
+
   test("the list says for each one what happens to what somebody sends", async (t) => {
     const { pool } = openPoolWith(t, []);
     const { home } = setup(t);
@@ -352,7 +390,8 @@ describe("free pool: between Codex and other AIs", () => {
     for (const text of others) assert.deepEqual(find(text)?.calls.map(({ function: { arguments: given } }) => JSON.parse(given)), [{ cmd: "ls", wait: 5 }], text);
     for (const text of [others[0]!.replace("</arg_value>\n<arg_key>", ""), others[2]!.replace("5}", "")]) assert.equal(find(text), undefined, text);
     const call = '<tool_call>\n{"name": "exec_command", "arguments": {"cmd": "ls"}}\n</tool_call>';
-    for (const text of [`${call}\nThen I will read it.`, `${call}\n<tool_response>\na.txt\n</tool_response>`, `Look.\n\`\`\`\n${call}\n\`\`\``, call.replace("{", "```json\n{").replace("}}", "}}\n```")]) assert.equal(find(text)?.calls.length, 1, text);
+    for (const text of [`${call}\nThen I will read it.`, `${call}\n<tool_response>\na.txt\n</tool_response>`, `\`\`\`xml\n${call}\n\`\`\``, call.replace("{", "```json\n{").replace("}}", "}}\n```")]) assert.deepEqual([find(text)?.calls.length, find(text)?.isUnsure], [1, undefined], text);
+    assert.equal(find(`Look.\n\`\`\`\n${call}\n\`\`\``)?.isUnsure, true, "this can also be an example");
     assert.equal(find(`${call}\nand\n${call}`)?.calls.length, 2);
     assert.equal(find('<tool_call>{"name": "exec_command", "argu'), undefined, "nobody can tell what this wants");
     assert.equal(find('<tool_call>{"name": "format_disk", "arguments": {}}</tool_call>'), undefined);

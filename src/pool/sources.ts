@@ -26,6 +26,8 @@ export interface Setup {
   /** For one that the person added: what it is called, and where it is. */
   name?: string;
   url?: string;
+  /** Whether that is an Ollama, which has a language of its own. */
+  isOllama?: boolean;
   /** When the person gave its key, if it has one. By this, another window knows that there is a new one. */
   keyAt?: string;
   /** When the person last connected it. */
@@ -115,8 +117,9 @@ export const fitting = (memory = totalmem()): { model: string; gigabytes: number
   memory > 40 * gigabyte ? { model: "qwen3.8:27b", gigabytes: 18 } : memory > 14 * gigabyte ? { model: "mimo-v2.6:9b", gigabytes: 7 } : memory > 7 * gigabyte ? { model: "qwen3.5:4b", gigabytes: 3 } : undefined;
 
 /** Ollama says of each model what it can do. Its models in the cloud cost money, so they are left out. */
-async function ollamaModels({ url, patience }: Ask): Promise<Model[]> {
-  const [{ models = [] }, { models: loaded = [] }] = await Promise.all([read({ url: `${url}/api/tags`, patience }), read({ url: `${url}/api/ps`, patience })]);
+async function ollamaModels(ask: Ask): Promise<Model[]> {
+  const [{ models }, { models: loaded = [] }] = await Promise.all(["tags", "ps"].map((list) => read({ ...ask, url: `${ask.url}/api/${list}` })));
+  if (!Array.isArray(models)) throw new NoAnswer(0, {}, "What came back is not a list of models.");
   return models
     .filter(({ name, remote_model, remote_host, capabilities }: any) => !remote_model && !remote_host && !/[:-]cloud$/.test(name) && (capabilities === undefined || capabilities.includes("tools")))
     .map(({ name, details, capabilities }: any) => {
@@ -285,10 +288,22 @@ export function isNear(url: string): boolean {
   return hostname === "localhost" || hostname.endsWith(".local") || /^\[(::1|f[cd][0-9a-f]{2}:.*|fe[89ab][0-9a-f]:.*)\]$/.test(hostname) || isIPv4(hostname) && /^(127|10)\.|^192\.168\.|^172\.(1[6-9]|2\d|3[01])\.|^169\.254\.|^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(hostname);
 }
 
+/** An address without what most of them have at its end. With and without it, it is the same server. */
+export const serverOf = (url: string | undefined): string | undefined => url?.replace(/\/v1$/, "");
+
+/**
+ * What an address in the person's own network can stand for, the best first. It can be an Ollama, also on another computer
+ * in the same home. That one also speaks as the others do, but then it cuts long questions without a word. And people
+ * often leave out the end of an address.
+ */
+export function waysTo(setup: Setup): Setup[] {
+  const { url = "" } = setup;
+  if (!isNear(url)) return [setup];
+  return [{ ...setup, url: serverOf(url), isOllama: true }, setup, ...(url === serverOf(url) ? [{ ...setup, url: `${url}/v1` }] : [])];
+}
+
 /** A service that the person added by its address. */
-export function ownSource(id: string, { name = id, url = "" }: Setup): Source {
+export function ownSource(id: string, { name = id, url = "", isOllama }: Setup): Source {
   const near = isNear(url);
-  // Ollama can be on another computer in the same home.
-  const isOllama = near && !/\/v1$/.test(url);
   return { id, name, isOwn: true, kind: near ? "here" : "named", url, learns: near ? "no" : "maybe", ...(!near && { about: "You added this one yourself, so Teletraan I doesn't know its terms, or what it costs." }), ...(isOllama && { isOllama }), wanted: localWanted, models: isOllama ? ollamaModels : usualModels };
 }

@@ -9,7 +9,7 @@ import { givenIn, leastOf, shorten, sizeOf } from "./fit.ts";
 import { isKey, isServiceName, openKeys, type Keys } from "./keys.ts";
 import { rescued } from "./rescue.ts";
 import { judge } from "./rest.ts";
-import { isHere, isNear, knownSources, ownSource, ranked, type Model, type Setup, type Source } from "./sources.ts";
+import { isHere, isNear, knownSources, ownSource, ranked, serverOf, waysTo, type Model, type Setup, type Source } from "./sources.ts";
 import { itemsFor, messagesFor, pause, toolsFor, type Answer, type Asked, type Files, type Message } from "./translate.ts";
 
 // The free pool: every AI that the person can use for nothing, in one place. A job goes to the first one that can take
@@ -17,7 +17,7 @@ import { itemsFor, messagesFor, pause, toolsFor, type Answer, type Asked, type F
 
 const settingsShape = z.object({
   sources: z.record(z.string(), z.object({
-    isOn: z.boolean(), account: z.string().optional(), name: z.string().optional(), url: z.string().optional(), keyAt: z.string().optional(), model: z.string().optional(),
+    isOn: z.boolean(), account: z.string().optional(), name: z.string().optional(), url: z.string().optional(), isOllama: z.boolean().optional(), keyAt: z.string().optional(), model: z.string().optional(),
     /** When the person last connected it. */
     addedAt: z.string().optional(),
   })).default({}),
@@ -223,9 +223,9 @@ export class Pool {
     // Without it, the service would only say no, but it would get what the agent sends.
     if (!key && source.keyPage) throw new NoAnswer(401, {}, noKey);
     // Just now, the person can have given it another address, and this can be the key for that one.
-    if (key && source.isOwn) {
+    if (source.isOwn) {
       const now = (await this.#settings()).sources[source.id];
-      if (!now?.isOn || now.url !== setup?.url) throw new NoAnswer(0, {}, "It was changed just now.");
+      if (!now?.isOn || now.url !== source.url) throw new NoAnswer(0, {}, "It was changed just now.");
     }
     return { url: addressOf(source, setup), key };
   }
@@ -326,8 +326,8 @@ export class Pool {
       if (new URL(url).protocol === "http:" && !isNear(url)) throw new Error("This address is not safe. Outside of your own network, it must begin with https://");
     }
     const before = settings.sources[id];
-    const setup: Setup = { ...before, isOn: true, ...(account && { account }), ...(url && { url: url.replace(/\/+$/, ""), name }) };
-    const source = setup.url && url ? ownSource(id, setup) : this.#find(id, settings);
+    let setup: Setup = { ...before, isOn: true, ...(account && { account }), ...(url && { url: url.replace(/\/+$/, ""), name, isOllama: undefined }) };
+    let source = setup.url && url ? ownSource(id, setup) : this.#find(id, settings);
     if (source.needs && !source.needs.looks.test(setup.account ?? "")) throw new Error(`${source.name} also needs your ${source.needs.name}. ${source.needs.where}`);
     if (key !== undefined) {
       // People choose short ones for a server of their own.
@@ -335,14 +335,20 @@ export class Pool {
       if (source.refuses?.looks.test(key)) throw new Error(source.refuses.why);
     }
     // A key belongs to one address. The next one never gets it, also if it has the same name.
-    const isMoved = url !== undefined && setup.url !== before?.url;
-    const ask = { url: addressOf(source, setup), key: key ?? (isMoved ? undefined : await this.#keyOf(source, before)), patience: 20_000, signal };
+    const isMoved = url !== undefined && serverOf(setup.url) !== serverOf(before?.url);
+    const ask = { key: key ?? (isMoved ? undefined : await this.#keyOf(source, before)), patience: 20_000, signal };
     if (source.keyPage && !ask.key) throw new Error(`${source.name} needs a key. Get one from ${source.keyPage}`);
     const unlessGivenUp = <T>(work: Promise<T>) => (signal ? unlessStopped(work, signal) : work);
     try {
-      const models = await unlessGivenUp(source.models(ask));
-      if (models.length === 0) throw new Error(`${source.name} has no model that can work as an agent.`);
-      if (source.test) await unlessGivenUp(source.test(ask));
+      const ways = url === undefined ? [{ source, setup }] : waysTo(setup).map((setup) => ({ source: ownSource(id, setup), setup }));
+      const tries = await unlessGivenUp(Promise.allSettled(ways.map(({ source, setup }) => source.models({ ...ask, url: addressOf(source, setup) }))));
+      const at = tries.findIndex(({ status }) => status === "fulfilled");
+      // If it knows no way, a no to the key says more than a page that isn't there.
+      const noes = tries.flatMap((one) => (one.status === "rejected" ? [one.reason] : []));
+      if (at < 0) throw noes.find(({ status }) => status === 401 || status === 403) ?? noes[0];
+      ({ source, setup } = ways[at]!);
+      if ((tries[at] as PromiseFulfilledResult<Model[]>).value.length === 0) throw new Error(`${source.name} has no model that can work as an agent.`);
+      if (source.test) await unlessGivenUp(source.test({ ...ask, url: addressOf(source, setup) }));
     } catch (error) {
       signal?.throwIfAborted();
       if (!(error instanceof NoAnswer)) throw error;
@@ -567,19 +573,31 @@ export class Pool {
           ({ sent, fits, forWork, isCramped } = fit());
         }
       }
-      for (let parts = 1; parts <= 3 && answer.isCut && answer.calls.length === 0 && answer.text.trim(); parts++) {
-        const goOn: Message[] = [{ role: "assistant", content: answer.text }, { role: "user", content: "Your answer was too long, so its end was cut off. Go on exactly where it stops, and don't repeat anything." }];
-        const again = shorten(messages, fits - sizeOf(goOn), out);
-        const more: Answer | undefined = again && (await hear([...again, ...goOn]).catch((error: Error) => {
+      /** Says something to it about its answer. Undefined if nothing more fits. */
+      const reply = async (said: string, words: string): Promise<Answer | undefined> => {
+        const added: Message[] = [{ role: "assistant", content: said }, { role: "user", content: words }];
+        const again = shorten(messages, fits - sizeOf(added), out);
+        return again && hear([...again, ...added]).catch((error: Error) => {
           // After any other trouble, somebody has to answer all of it again: this can be a job in the middle of its work.
           if (signal.aborted || !(error instanceof NoAnswer) || judge(error, source.id).kind !== "too long") throw error;
           return undefined;
-        }));
+        });
+      };
+      for (let parts = 1; parts <= 3 && answer.isCut && answer.calls.length === 0 && answer.text.trim(); parts++) {
+        const more: Answer | undefined = await reply(answer.text, "Your answer was too long, so its end was cut off. Go on exactly where it stops, and don't repeat anything.");
         // Nothing more fits. What is there is better than nothing.
         if (!more) break;
         answer = { ...more, text: answer.text + more.text };
       }
-      const clear = rescued(answer, offered);
+      let clear = rescued(answer, offered);
+      if (clear?.isUnsure) {
+        // Only it can tell. Nothing happens before it said so.
+        const second = await reply(answer.text, "Your answer has a tool call in a block of code, so it did not run. Did you mean to run it? Then make that tool call again now, as a real one. If it was only an example, say only: example");
+        const meant = second && rescued(second, offered);
+        const isExample = meant?.calls.length === 0 && /example/i.test(meant.text);
+        // Without a clear word, it has to answer all of it again. Otherwise, a job could end before its work is done.
+        clear = isExample ? { ...answer, calls: [] } : meant?.calls.length && !meant.isUnsure ? { ...meant, text: clear.text } : undefined;
+      }
       if (!clear) throw new NoAnswer(502, {}, "It wanted to use a tool, but not in a way that anybody understands.");
       if (!clear.text.trim() && clear.calls.length === 0) throw new NoAnswer(502, {}, answer.isCut ? "It thought for so long that no room was left for an answer." : "It answered nothing.");
       if (answer.isCut && clear.calls.length === 0) clear.text += "\n\n(This answer got too long, so its end is missing.)";
