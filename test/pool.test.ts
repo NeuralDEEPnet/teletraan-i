@@ -77,13 +77,13 @@ describe("free pool: who takes a job", { concurrency: true, timeout: 60_000 }, (
   });
 
   test("one that takes nothing but the plainest question gets that", async (t) => {
-    const { url, asked } = await service(t, ({ messages }, count) => (count === 1 ? { call: ["exec_command", { cmd: "ls" }], more: { reasoning_content: "Hm" } } : JSON.stringify(messages).includes("reasoning_content") ? { status: 400, body: { error: { message: "Unknown field reasoning_content" } } } : { say: "Done." }));
+    const { url, asked } = await service(t, ({ messages }, count) => (count === 1 ? { call: ["exec_command", { cmd: "ls" }], more: { reasoning_content: "Let me think" } } : JSON.stringify(messages).includes("reasoning_content") ? { status: 400, body: { error: { message: "Unknown field reasoning_content" } } } : { say: "Done." }));
     const { pool, job } = openPoolWith(t, [free("one", url)]);
     const answer = pool.open(job());
     const { items } = await answer(question);
     const next = { ...question, input: [...question.input, ...items, { type: "function_call_output", call_id: items.at(-1)!.call_id, output: "page.txt" }] };
     assert.equal(said(await answer(next)), "Done.");
-    assert.deepEqual(asked.map(({ body }) => JSON.stringify(body).includes("Hm")), [false, true, false]);
+    assert.deepEqual(asked.map(({ body }) => JSON.stringify(body).includes("Let me think")), [false, true, false]);
   });
 
   test("what costs money or is only for a trial never gets a job unless the person names it", async (t) => {
@@ -364,12 +364,12 @@ describe("free pool: between Codex and other AIs", () => {
 
   test("an AI gets its own thoughts back while it works on one thing, and nobody else does", () => {
     const call = { id: "1", type: "function" as const, function: { name: "f", arguments: "{}" }, extra_content: { google: { thought_signature: "S" } } };
-    const items = [...itemsFor({ text: "", calls: [call], own: { reasoning_content: "Hm" } }, "one/a", { read })].flat();
+    const items = [...itemsFor({ text: "", calls: [call], own: { reasoning_content: "Let me think" } }, "one/a", { read })].flat();
     const input = [{ type: "message", role: "user", content: "Go" }, ...items, { type: "function_call_output", call_id: items[1]!.call_id, output: "ok" }];
     const [, own] = messagesFor(input, { route: "one/a", sees: false });
-    assert.deepEqual([own!.reasoning_content, (own!.tool_calls![0]!.extra_content as any).google.thought_signature], ["Hm", "S"]);
-    assert.ok(!/Hm|thought_signature/.test(JSON.stringify(messagesFor(input, { route: "two/b", sees: false }))));
-    assert.ok(!/Hm/.test(JSON.stringify(messagesFor([...input, { type: "message", role: "user", content: "Next" }], { route: "one/a", sees: false }))));
+    assert.deepEqual([own!.reasoning_content, (own!.tool_calls![0]!.extra_content as any).google.thought_signature], ["Let me think", "S"]);
+    assert.ok(!/Let me think|thought_signature/.test(JSON.stringify(messagesFor(input, { route: "two/b", sees: false }))));
+    assert.ok(!/Let me think/.test(JSON.stringify(messagesFor([...input, { type: "message", role: "user", content: "Next" }], { route: "one/a", sees: false }))));
     assert.match(JSON.stringify(withMarks(messagesFor(input, { route: "two/b", sees: false }))), /skip_thought_signature_validator/);
     // Of two calls, the second one never came to its turn, because the person said something. The next answer has nothing of its own.
     const [first] = itemsFor({ text: "", calls: [call, { ...call, extra_content: { google: { thought_signature: "Never" } } }], own: {} }, "one/a", { read });
