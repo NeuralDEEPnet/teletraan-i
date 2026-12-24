@@ -572,6 +572,8 @@ describe("app", { concurrency: 2, timeout: 300_000, skip }, () => {
     await page.getByLabel("What should it do?").fill("Renew the page");
     await page.getByLabel("Which tool?").selectOption("pool");
     await page.locator("dialog").getByRole("button", { name: "Launch" }).click();
+    const log = () => readFileSync(join(home, ".teletraan", "audit.jsonl"), "utf8");
+    await until(() => /"type":"finished"/.test(log()), "the end of the job").catch((error: Error) => assert.fail(`${error.message}\n${log()}`));
     await page.getByRole("button", { name: /Heron.*Finished/s }).first().click();
     await page.getByText("Works with small-2 on this computer, in attic.").waitFor();
     assert.equal(JSON.parse(chat.requests[0]!).model, "small-2");

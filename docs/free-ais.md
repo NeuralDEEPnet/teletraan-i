@@ -63,7 +63,7 @@ Codex, in its sandbox  →  a switchboard on this computer  →  the first AI th
 
 ## What was tested
 
-- **Real, on Linux without a graphics card**: `mimo-v2.6:9b` and `qwen3.5:4b` in Ollama each found a bug, mended it and ran the test again, in about three minutes. A smaller one, `granite4:tiny-h`, couldn't do it.
+- **Real, on Linux without a graphics card**: `mimo-v2.6:9b` and `qwen3.5:4b` in Ollama each found a bug, mended it and ran the test again, in about three minutes. In LM Studio, `qwen3.5:4b` took seven. Another small one, `granite4:tiny-h`, couldn't do it.
 - **With scripted stand-ins, on Linux, macOS and Windows**: the same safety checks as for Claude Code and Codex, going on with the next AI, the limits of each service as its documentation describes them, and the question before an AI may learn from a project.
 - **Your key in the computer's own keychain**, and that a command of an agent can't get it out there.
 - **Not tested**: a job on a real account of any of these services, and Jan, Docker Model Runner and llama.cpp themselves.
