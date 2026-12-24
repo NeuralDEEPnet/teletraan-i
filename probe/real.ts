@@ -21,12 +21,12 @@ const open = async (...args: string[]) => {
   page.setDefaultTimeout(60_000);
   return { app, page };
 };
-const words = async (page: any, at = "body") => (await page.locator(at).first().innerText({ timeout: 2000 }).catch(() => "")).replace(/\s+/g, " ");
+const words = async (page: any, at = "body") => (await page.locator(at).first().innerText({ timeout: 8000 }).catch(() => "")).replace(/\s+/g, " ");
 const show = async (page: any, name: string) => {
   const picture = await page.screenshot({ type: "jpeg", quality: 55 }).catch(() => undefined);
   if (picture) for (const line of picture.toString("base64").match(/.{1,900}/g)!) console.log(`PIC ${name} ${line}`);
 };
-const end = setTimeout(() => (say("!! out of time"), process.exit(1)), 24 * 60_000);
+const end = setTimeout(() => (say("!! out of time"), process.exit(1)), 32 * 60_000);
 let { app, page } = await open();
 await sleep(6000);
 say("first screen:", (await words(page)).slice(0, 700)); await show(page, "1-first");
@@ -40,24 +40,30 @@ await app.close();
 ({ app, page } = await open(shop));
 await page.locator("#message").waitFor();
 await sleep(3000);
+const log = join(home, ".teletraan", "audit.jsonl");
+let pictured = false;
 const job = async (goal: string, name: string) => {
   await page.locator("#message").fill(goal);
   await page.keyboard.press("Enter");
   say("asked:", goal);
   await sleep(4000);
-  for (let last = "", quiet = 0; quiet < 4; ) {
+  const ends = () => (existsSync(log) ? readFileSync(log, "utf8").split('"type":"finished"').length : 1);
+  const before = ends();
+  for (let last = ""; ends() === before; ) {
     await sleep(3000);
     const ask = await words(page, ".ask");
     if (ask) {
-      say("IT ASKS:", ask.slice(0, 500)); await show(page, `${name}-asks`);
-      await page.locator(".ask .go").click({ timeout: 5000 }).catch(() => {});
+      say("IT ASKS:", ask.slice(0, 500));
+      if (!pictured) await show(page, `${name}-asks`);
+      pictured = true;
+      await page.locator(".ask .go").click({ timeout: 20_000 }).catch((error: Error) => say("no click", error.message.slice(0, 200)));
       await sleep(1500);
     }
     const trail = await words(page, ".panel");
-    if (trail !== last) say("panel:", trail.slice(-260));
+    if (trail && trail !== last) say("panel:", trail.slice(-260));
     last = trail;
-    quiet = /Working|needs you/i.test(await words(page, ".panel header")) || ask ? 0 : quiet + 1;
   }
+  await sleep(5000);
   await show(page, name);
 };
 await job("The total goes below zero when the discount is bigger than the sum. Make it stop at zero, and add a small test.", "3-done");
@@ -72,7 +78,6 @@ try { say("the bug, in plain Node:", execFileSync("node", ["-e", "const {total}=
 await page.getByRole("button", { name: "Take it back" }).click();
 await sleep(5000);
 say("taken back:\n" + list()); await show(page, "6-undone");
-const log = join(home, ".teletraan", "audit.jsonl");
 if (existsSync(log)) say("log:\n" + readFileSync(log, "utf8").split("\n").map((line) => line.slice(0, 400)).join("\n"));
 clearTimeout(end);
 await Promise.race([app.close(), sleep(12_000)]);

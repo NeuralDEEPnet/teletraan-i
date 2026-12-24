@@ -13,5 +13,5 @@ $who = New-Object PSCredential(".\$name", $secret)
 Set-ExecutionPolicy Restricted -Scope LocalMachine -Force -ErrorAction SilentlyContinue
 git config --system --unset-all core.longpaths; git config --system --unset-all safe.directory
 $p = Start-Process powershell -Credential $who -LoadUserProfile -WorkingDirectory C:\work -PassThru -RedirectStandardOutput C:\work\out.txt -RedirectStandardError C:\work\err.txt -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File C:\work\probe\as-person.ps1"
-$p.WaitForExit(28 * 60000) | Out-Null
+$p.WaitForExit(36 * 60000) | Out-Null
 Get-Content C:\work\out.txt -Encoding UTF8; "---- errors"; Get-Content C:\work\err.txt | Select-Object -Last 40

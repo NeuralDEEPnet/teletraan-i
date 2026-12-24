@@ -8,7 +8,7 @@ jobs:
   person:
     strategy: { fail-fast: false, matrix: { include: [{ os: windows-11-arm, kind: arm64 }, { os: windows-latest, kind: amd64 }] } }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
