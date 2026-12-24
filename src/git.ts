@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { gitProgram } from "./which.ts";
@@ -42,6 +43,24 @@ export async function git(args: string[], env?: NodeJS.ProcessEnv, input?: strin
 export async function contentOf(store: string, blob: string): Promise<Buffer> {
   const { stdout } = await promisify(execFile)(gitProgram(), ["--git-dir", store, ...noPrograms, "cat-file", "blob", blob], { encoding: "buffer", maxBuffer: 256 * 1024 * 1024, windowsHide: true });
   return stdout;
+}
+
+/**
+ * Searches in the files of a folder, also in repos inside it. Gives up after a while, or when it finds very much. The folder
+ * can be an agent's, so Git doesn't look for a repo there: its settings could be planted.
+ */
+export async function searchIn(folder: string, options: string[]): Promise<{ text: string; isAll: boolean }> {
+  const noRepo = ["--git-dir", join(folder, ".git", "none")];
+  try {
+    const { stdout } = await promisify(execFile)(gitProgram(), [...longPaths, ...noPrograms, ...noRepo, "grep", "--no-index", ...options], { cwd: folder, maxBuffer: 2_000_000, timeout: 20_000, windowsHide: true });
+    return { text: stdout, isAll: true };
+  } catch (error) {
+    const { code, killed, stdout = "", stderr = "" } = error as { code?: number | string; killed?: boolean; stdout?: string; stderr?: string };
+    // This is how it says that there is nothing.
+    if (code === 1) return { text: "", isAll: true };
+    if (killed || code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return { text: stdout, isAll: false };
+    throw new GitError(stderr.trim() || String(error), stdout);
+  }
 }
 
 /** Whether Git says yes to this. */

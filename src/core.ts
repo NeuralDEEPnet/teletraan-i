@@ -10,6 +10,7 @@ import { askWhatIsLeft } from "./plan.ts";
 import { pictureTool, type Album, type Camera, type Picture } from "./pictures.ts";
 import { commandsOf, Race, type Result, type Rules } from "./race.ts";
 import { isInside, programsAround } from "./reach.ts";
+import { readingTools } from "./reading.ts";
 import { risks, type Risk } from "./risk.ts";
 import { checkParts } from "./store.ts";
 import { ask, type AgentEvent, type AgentRun, type Answer, type ApprovalRequest, type Outcome, type Packages, type Provider, type Readiness, type RunOptions, type UsedUp } from "./types.ts";
@@ -616,7 +617,13 @@ export class ControlRoom {
     const provider = this.#provider(agent.provider);
     // None of our own tools reach one that only helps.
     const camera = provider.helperOnly ? undefined : this.#options.camera;
-    const tools = [...(this.race?.toolsOf(agent) ?? []), ...(camera ? [pictureTool(this.#album(job, camera))] : []), ...(canAsk ? shelfTools(this.#shelf(job)) : [])];
+    const note = (tool: string, detail: string) => this.#record(job, { type: "tool", tool, detail });
+    const tools = [
+      ...(this.race?.toolsOf(agent) ?? []),
+      ...(camera ? [pictureTool(this.#album(job, camera))] : []),
+      ...(canAsk ? shelfTools(this.#shelf(job)) : []),
+      ...(asksFirst && provider.looksWithCommands ? readingTools(agent.workspace!.path, note) : []),
+    ];
     // One that works elsewhere gets its task and nothing else, because the person only sees that before it goes out.
     const memory = provider.commands === "elsewhere" ? undefined : this.#options.memory?.(agent.repo);
     // The work can go on without them.
