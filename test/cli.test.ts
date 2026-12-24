@@ -173,7 +173,9 @@ test("a key that somebody types never shows, and goes to its own service alone",
   t.after(() => (chat.close(), keychain!.keys.remove("attic")));
   const steps = [
     ["/help", "/pool add nobody"], ["no AI service called nobody", "/pool add groq gsk_123456789"], ["has no place in that line", `/pool add attic ${chat.url}/v1`],
-    ["Key: ", secret], ["attic is connected", "/launch --tool pool Look"], ["is finished", "/log Look"], ["Heron", "/quit"],
+    // Pasted with an empty line before it, and with more after it.
+    ["Key: ", `\r${secret}\rand these words`], ["attic is connected", "/launch --tool pool Look"], ["is finished", "/log Look"], ["Heron", "/login pool"],
+    ["Ready with fake-1", "/pool remove attic"], ["attic is out, and so is its key", "/quit"],
   ];
   const child = spawn("python3", ["-c", typeInto, JSON.stringify(steps), process.execPath, "--no-warnings", resolve("src/cli.ts"), "--repo", repo], {
     env: { ...cleanEnv(home), PATH: [resolve("node_modules/.bin"), process.env.PATH].join(delimiter), TERM: "xterm", DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS }, stdio: ["ignore", "pipe", "pipe"],
@@ -181,8 +183,8 @@ test("a key that somebody types never shows, and goes to its own service alone",
   const [out, err] = await Promise.all([text(child.stdout), text(child.stderr)]);
   assert.equal(err, "", out);
   assert.match(out, /1 {2}attic +Ready with fake-1/);
-  assert.ok(!out.includes("sk-typed"), out);
-  assert.equal(await keychain!.keys.get("attic", true), secret);
+  assert.ok(!out.includes("sk-typed") && !out.includes("these words"), out);
+  assert.equal(await keychain!.keys.get("attic", true), undefined);
   assert.ok(chat.keys.length > 0 && chat.keys.every((key) => key === `Bearer ${secret}`), chat.keys.join());
   for (const name of ["audit.jsonl", "pool.json"]) assert.ok(!readFileSync(join(home, ".teletraan", name), "utf8").includes("sk-typed"), name);
 });

@@ -40,9 +40,9 @@ export function openToolbox(onChange: () => void, pool: Pool = ownPool): Toolbox
   const toolOf = (id: string) => tools.find((tool) => tool.id === id);
 
   async function look(): Promise<void> {
-    tools = (await lookAt(providers)).map(({ provider: { id, name, commands, helperOnly, isLast, setUp, installer, canDownload }, readiness: { state, detail }, asksFirst }) => {
+    tools = (await lookAt(providers)).map(({ provider: { id, name, commands, helperOnly, isLast, setUp, installer, canDownload }, readiness: { state, detail, byName }, asksFirst }) => {
       const installLine = state === "not installed" && installer ? installWith(installer).line : undefined;
-      return { id, name, commands, helperOnly, isLast, setUp, state, asksFirst, canDownload, installLine, detail: detail && clean(detail), left: state === "ready" ? toolOf(id)?.left : undefined };
+      return { id, name, commands, helperOnly, isLast, setUp, state, byName, asksFirst, canDownload, installLine, detail: detail && clean(detail), left: state === "ready" ? toolOf(id)?.left : undefined };
     });
     missingStep = (await canMakeSandbox()) ? undefined : sandboxStep;
     onChange();
@@ -66,10 +66,10 @@ export function openToolbox(onChange: () => void, pool: Pool = ownPool): Toolbox
     views.forEach(({ id, keyPage, terms }) => pages.set(id, { key: keyPage, terms }));
     poolAdvice = adviceOn(views);
     inPool = views.map((view) => {
-      const { id, name, kind, state, isOn, model, models, needs } = view;
+      const { id, name, kind, state, isOn, isOwn, model, models, needs } = view;
       const { terms, ...others } = view;
       const row: PoolRow = {
-        id, name, kind, state, isOn, needs, model: model && clean(model), models: models.map(clean),
+        id, name, kind, state, isOn, isOwn, needs, model: model && clean(model), models: models.map(clean),
         place: placeOf(view), standing: clean(standingOf(view)), privacy: privacyOf(view), hasKey: view.keyPage !== undefined, hasTerms: terms !== undefined, gives: view.gives, about: beforeYouConnect(others),
       };
       return row;
@@ -82,7 +82,8 @@ export function openToolbox(onChange: () => void, pool: Pool = ownPool): Toolbox
   /** Starts the provider's own program, which opens the person's browser. The sign-in stays between those two. */
   function signIn(id: string): void {
     const provider = providers.find((provider) => provider.id === id);
-    const own = id === github.id ? github : provider && { program: provider.program ?? id, signIn: provider.signIn };
+    // What has no sign-in would only start its program, and nobody could see that.
+    const own = id === github.id ? github : provider && !provider.setUp && { program: provider.program ?? id, signIn: provider.signIn };
     if (!own || signIns.has(id)) return;
     const [program, ...args] = commandFor(own.program);
     const child = spawn(program, [...args, ...own.signIn], { cwd: homedir(), stdio: ["ignore", "pipe", "pipe"], windowsHide: true });

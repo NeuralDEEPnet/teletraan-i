@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { normalize } from "node:path";
+import { isElsewhere } from "../reach.ts";
 
 // Codex speaks OpenAI's Responses API. Almost every other AI speaks the older Chat Completions. This turns one into the
 // other. Codex keeps the whole conversation and sends it each time, so nothing has to be remembered here.
@@ -29,6 +31,8 @@ export interface Answer {
   calls: Call[];
   /** Its thoughts, in the fields that it uses for them. Some fail if they don't get these back while they work on one thing. */
   own: Record<string, unknown>;
+  /** Whether it reached the length at which the service ends every answer. */
+  isCut?: boolean;
 }
 
 /** Who answers. What an AI adds of its own goes back only to the same one. */
@@ -75,6 +79,8 @@ const fileTools: Tool[] = [
 
 const [begin, end] = ["*** Begin Patch", "*** End Patch"];
 const [add, update] = ["*** Add File: ", "*** Update File: "];
+/** Codex then looks for the lines at the end of the file. Here it only comes with all lines of one, and so it tells the way back. */
+const toTheEnd = "*** End of File\n";
 const marked = (sign: string, lines: string) => lines.split("\n").map((line) => `${sign}${line}\n`).join("");
 const withoutLast = (lines: string) => lines.replace(/\n$/, "");
 
@@ -100,22 +106,35 @@ function wholeLines(file: string, old: string, fresh: string): { old: string; fr
   return { old: withoutLast(before + old + after), fresh: withoutLast(before + fresh + after) };
 }
 
+interface Making {
+  /** Whether the end of the answer is missing. */
+  isCut?: boolean;
+  /** Hears what will be in the file. */
+  wrote?: (path: string, content: string) => void;
+}
+
 /** Turns a call of our two tools into a patch. */
-export function toPatch(name: string, given: string, read: ReadFile): string {
+export function toPatch(name: string, given: string, read: ReadFile, { isCut, wrote }: Making = {}): string {
   const failed = (problem: string) => JSON.stringify({ name, given, problem } satisfies Failed);
   let input: Record<string, unknown>;
   try {
     input = JSON.parse(given);
   } catch {
-    return failed("The arguments are not valid JSON.");
+    return failed(isCut ? "Your answer was too long, so its end was cut off, and nothing was written. Write the file in smaller parts: the beginning with write_file, and then add to it with edit_file." : "The arguments are not valid JSON.");
   }
   const { path, content, old_text: old, new_text: fresh } = input ?? {};
   if (typeof path !== "string" || !path.trim() || path.includes("\n")) return failed("path is missing.");
-  const file = read(path)?.replaceAll("\r\n", "\n");
+  if (isElsewhere(path)) return failed("Give the path from your own folder on, such as src/page.txt.");
+  const there = read(path);
+  const file = there?.replaceAll("\r\n", "\n");
   if (name === "write_file") {
     if (typeof content !== "string") return failed("content is missing.");
-    // It also takes the place of a file that is there already.
-    return `${begin}\n${add}${path}\n${marked("+", withoutLast(content.replaceAll("\r\n", "\n")))}${end}`;
+    const wanted = content.replaceAll("\r\n", "\n");
+    wrote?.(path, wanted);
+    // Codex only keeps the line ends of Windows in a file that it changes, and not in one that it writes anew.
+    if (file && there!.includes("\r\n")) return `${begin}\n${update}${path}\n@@\n${marked("-", withoutLast(file))}${marked("+", withoutLast(wanted))}${toTheEnd}${end}`;
+    // This also takes the place of a file that is there already.
+    return `${begin}\n${add}${path}\n${marked("+", withoutLast(wanted))}${end}`;
   }
   if (typeof old !== "string" || typeof fresh !== "string") return failed("old_text or new_text is missing.");
   if (file === undefined) return failed(`There is no file ${path}. To create it, use write_file.`);
@@ -125,6 +144,7 @@ export function toPatch(name: string, given: string, read: ReadFile): string {
   if (times === 0) return failed(`old_text is not in ${path}. Read the file again, and copy the text exactly, with its spaces.`);
   if (times > 1) return failed(`old_text is in ${path} ${times} times. Add more of the lines around it, so that it is there once.`);
   const lines = wholeLines(file, wanted, better)!;
+  wrote?.(path, file.replace(wanted, () => better));
   return `${begin}\n${update}${path}\n@@\n${marked("-", lines.old)}${lines.fresh || better ? marked("+", lines.fresh) : ""}${end}`;
 }
 
@@ -143,6 +163,7 @@ export function fromPatch(patch: string): { name: string; given: string; problem
   const added = lines.find((line) => line.startsWith(add));
   if (added) return { name: "write_file", given: JSON.stringify({ path: added.slice(add.length), content: `${linesWith("+")}\n` }) };
   const path = lines.find((line) => line.startsWith(update))?.slice(update.length) ?? "";
+  if (patch.endsWith(`${toTheEnd}${end}`)) return { name: "write_file", given: JSON.stringify({ path, content: `${linesWith("+")}\n` }) };
   return { name: "edit_file", given: JSON.stringify({ path, old_text: linesWith("-"), new_text: linesWith("+") }) };
 }
 
@@ -201,6 +222,17 @@ function unpack(packed: unknown): { route?: string; own?: { message?: Record<str
   }
 }
 
+/** What an AI wanted, but at least an object in JSON. Many services refuse everything after a call that isn't one. */
+function asObject(given: string): string {
+  try {
+    const wanted = JSON.parse(given);
+    if (typeof wanted === "object" && wanted !== null && !Array.isArray(wanted)) return given;
+  } catch {
+    // It was cut off, or a weaker AI wrote it. The answer to the call already says what was wrong.
+  }
+  return JSON.stringify({ invalid: given });
+}
+
 /** Turns the conversation that Codex sends into messages. */
 export function messagesFor(input: any[], { route, sees }: Listener): Message[] {
   const messages: Message[] = [];
@@ -232,7 +264,7 @@ export function messagesFor(input: any[], { route, sees }: Listener): Message[] 
   /** What the AI added to its calls, in the same order. */
   let pendingCalls: Record<string, unknown>[] = [];
   const call = (id: string, name: string, given: string) => {
-    (spoken().tool_calls ??= []).push({ id: shortId(id), type: "function", function: { name, arguments: given }, ...pendingCalls.shift() });
+    (spoken().tool_calls ??= []).push({ id: shortId(id), type: "function", function: { name, arguments: asObject(given) }, ...pendingCalls.shift() });
     own = undefined;
   };
   /** What our own tools found wrong, by the id of the call. */
@@ -291,16 +323,28 @@ export function messagesFor(input: any[], { route, sees }: Listener): Message[] 
 /** Some put more than the name there, such as "functions.exec_command" or a mark of their own format. */
 const nameIn = (name: string) => name.replace(/<\|.*$/s, "").replace(/^functions?[.:]/, "").trim();
 
-const marks = /\[TOOL_CALLS\]|<\|?tool_calls?(?:_begin|_start)?\|?>/;
+const marks = /\[TOOL_CALLS\]|<\|?tool_calls?(?:_begin|_start)?\|?>/g;
+/** Cuts a text at each such mark that has something like a call after it. An answer can also just speak of these marks. */
+function cutAtMarks(text: string, tools: Tool[]): string[] {
+  const places: [before: number, after: number][] = [];
+  let seen = 0;
+  for (const { 0: mark, index } of text.matchAll(marks)) {
+    // No AI needs so many, and a hostile one could keep us busy.
+    if (++seen > 200) break;
+    const next = nameIn(text.slice(index + mark.length, index + mark.length + 200));
+    if (text[index - 1] !== "`" && (/^[{[]/.test(next) || tools.some((tool) => next.startsWith(tool.function.name)))) places.push([index, index + mark.length]);
+  }
+  return [text.slice(0, places[0]?.[0]), ...places.map(([, after], at) => text.slice(after, places[at + 1]?.[0]))];
+}
 /**
  * Finds calls that ended up in the text, because the program that runs an AI didn't recognize them. Weaker ones do that a lot.
  * Undefined if there is something like that, but nobody can tell what it wants.
  */
 export function rescued(answer: Answer, tools: Tool[]): Answer | undefined {
-  const [before = "", ...pieces] = answer.text.split(marks);
+  const [before = "", ...pieces] = cutAtMarks(answer.text, tools);
   if (pieces.length === 0 || answer.calls.length > 0) return answer;
   const calls = pieces.map((piece) => piece.replace(/<\/?\|?\/?tool_calls?(?:_end)?\|?>\s*$/, "").trim()).filter(Boolean).flatMap((piece): (Call | undefined)[] => {
-    const [, named, given = piece] = /^([\w.-]+)\s*(?:\[ARGS\])?\s*(\{[^]*\})$/.exec(piece) ?? [];
+    const [, named, given = piece] = /^([\w.-]+)\s*(?:\[ARGS\]\s*)?(\{[^]*\})$/.exec(piece) ?? [];
     try {
       const said = JSON.parse(given);
       return (named ? [{ name: named, arguments: said }] : [said].flat()).map((call) => {
@@ -326,7 +370,11 @@ function withReason(name: string, given: string): string {
 }
 
 /** Turns an answer into what Codex expects. */
-export function itemsFor({ text: words, calls, own }: Answer, route: string, read: ReadFile): Record<string, unknown>[] {
+export function itemsFor({ text: words, calls, own, isCut }: Answer, route: string, read: ReadFile): Record<string, unknown>[] {
+  // Codex carries out all calls one after the other, so each has to count with what those before it change.
+  const changed = new Map<string, string>();
+  const readNow: ReadFile = (path) => changed.get(normalize(path)) ?? read(path);
+  const making = (isLast: boolean): Making => ({ isCut: isCut === true && isLast, wrote: (path, content) => void changed.set(normalize(path), content) });
   const additions = calls.map(({ id, type, function: called, ...extra }) => extra);
   const hasOwn = Object.keys(own).length > 0 || additions.some((extra) => Object.keys(extra).length > 0);
   const made = (kind: string) => `${kind}_${crypto.randomUUID().replaceAll("-", "")}`;
@@ -334,12 +382,12 @@ export function itemsFor({ text: words, calls, own }: Answer, route: string, rea
     // Only for an answer that goes on, because it is over after any other.
     ...(hasOwn && calls.length > 0 ? [{ type: "reasoning", id: made("rs"), summary: [], encrypted_content: pack(route, { message: own, calls: additions }) }] : []),
     ...(words.trim() ? [{ type: "message", id: made("msg"), role: "assistant", content: [{ type: "output_text", text: words, annotations: [] }] }] : []),
-    ...calls.map((call) => {
+    ...calls.map((call, index) => {
       const name = nameIn(call.function.name);
       // Two calls must not have the same id, and some AIs count from zero each time.
       const ids = { id: made("fc"), call_id: made("call") };
       return name === "write_file" || name === "edit_file"
-        ? { type: "custom_tool_call", ...ids, name: "apply_patch", input: toPatch(name, call.function.arguments, read) }
+        ? { type: "custom_tool_call", ...ids, name: "apply_patch", input: toPatch(name, call.function.arguments, readNow, making(index === calls.length - 1)) }
         : { type: "function_call", ...ids, name, arguments: withReason(name, call.function.arguments || "{}") };
     }),
   ];

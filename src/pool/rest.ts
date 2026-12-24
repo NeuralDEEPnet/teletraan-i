@@ -53,7 +53,7 @@ export function judge({ status, headers, body, message }: NoAnswer, source: stri
   if (status === 401 || (status === 400 && /api[ _]key not valid|API_KEY_INVALID/i.test(body))) return { kind: "key" };
   if (status === 402) return usedUp(midnight("UTC", now), true);
   if (status === 403) return /VERIFICATION_REQUIRED|invalid.{0,20}(key|token)|unauthori[sz]ed/i.test(body) ? { kind: "key" } : { kind: "gone" };
-  if (status === 413 || ([400, 422, 500].includes(status) && speaksOfLength.test(message + body))) return { kind: "too long" };
+  if (status === 413 || ([400, 422, 500, 502].includes(status) && speaksOfLength.test(message + body))) return { kind: "too long" };
   if (status === 404 || status === 410) return { kind: "gone" };
   if (status === 429) {
     // Cloudflare: 3036 is the end of the day's allowance, and 3040 only means that it is busy.

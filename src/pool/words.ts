@@ -19,14 +19,14 @@ export function adviceOn(views: SourceView[], memory?: number): string | undefin
 const honestly = "Most are slower and make more mistakes than Claude Code or Codex, so give them small, clear jobs.";
 
 /** How one of them is doing. */
-export function standingOf({ id, kind, state, name, model, models, until, left, isOwn }: SourceView): string {
+export function standingOf({ id, kind, state, name, model, models, until, trouble, left, isOwn }: SourceView): string {
   const more = models.length > 1 ? `, and ${models.length - 1} more` : "";
   const isHere = kind === "here" && !isOwn;
   return {
     ready: `Ready with ${model}${more}.${left ? ` ${left.of - left.used} of ${left.of} requests left today.` : ""}`,
-    resting: `Used up until ${until && timeOf(until)}.`,
+    resting: trouble ? `Takes a break until ${until && timeOf(until)}. ${trouble}` : `Used up until ${until && timeOf(until)}.`,
     off: isHere ? "Switched off." : "Not connected.",
-    silent: isHere ? "Not found." : `${name} doesn't answer.`,
+    silent: isHere ? "Not found." : `${name} doesn't answer${trouble ? `: ${trouble}` : "."}`,
     "key refused": "It no longer takes your key.",
     empty: kind === "here" ? `It has no model that can work as an agent.${id === "ollama" && howToPull() ? ` To get one, type in a terminal: ${howToPull()}` : ""}` : "It has no model for you now.",
   }[state];
@@ -74,6 +74,7 @@ export async function changePool(pool: Pool, [what, id, more]: string[], clean: 
   if (!id || !["remove", "first", "model"].includes(what)) return "Type /pool to see every AI in the free pool, and what you can do.";
   if (what === "model") return more ? `${(await pool.choose(id, more)).name} begins with ${clean(more)} from now on.` : `Name a model, such as: /pool model ${clean(id)} <model>`;
   if (what === "first") return `Every job in the free pool begins with ${(await pool.putFirst(id)).name} now.`;
-  const { name, kind } = await pool.remove(id);
+  const { name, kind, url, isOwn } = await pool.remove(id);
+  if (isOwn) return `${name} is out, and so is its key, if it had one. To have it back, type: /pool add ${id} ${url}`;
   return kind === "here" ? `${name} gets no more jobs. To change that, type: /pool add ${id}` : `${name} is out, and its key is off this computer. To end the key itself, delete it in your account there.`;
 }

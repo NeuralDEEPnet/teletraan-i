@@ -1,10 +1,11 @@
-import { readFileSync, readlinkSync } from "node:fs";
+import { readFileSync, readlinkSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { sources } from "../gate.ts";
 import { outputOf } from "../process.ts";
-import { homeOf, isAlwaysOpen, isInside, packagesAbove, pathOf, programsAround, realTarget, secretNames, showPath, storesIn, agentEnv } from "../reach.ts";
+import { homeOf, isAlwaysOpen, isElsewhere, isInside, packagesAbove, pathOf, programsAround, realTarget, secretNames, showPath, storesIn, agentEnv } from "../reach.ts";
+import { allGone } from "../risk.ts";
 import { connect, type Handlers, type Request } from "../rpc.ts";
 import { ask, type AgentRun, type ApprovalRequest, type Limit, type Outcome, type Provider, type Readiness, type RunOptions, type UsedUp } from "../types.ts";
 import { commandFor, findExecutable } from "../which.ts";
@@ -148,8 +149,21 @@ interface FileChange {
 }
 
 function isOwn(copy: string, path: string): boolean {
+  if (isElsewhere(path) && !isInside(copy, path)) return false;
   const [top, place] = [realTarget(copy), realTarget(resolve(copy, path))];
   return isInside(top, place) && !/(^|[\\/])\.(git|codex|agents)([\\/]|$)/i.test(relative(top, place));
+}
+
+/** Codex calls it "add" also when a file is there already. All of that file would be gone. */
+function goesAway(path: string): string | undefined {
+  if (isElsewhere(path)) return undefined;
+  try {
+    const old = statSync(path);
+    return old.isFile() && old.size > 0 ? `${allGone} (${old.size.toLocaleString("en")} bytes).` : undefined;
+  } catch {
+    // Nothing is there, or nobody can see it.
+    return undefined;
+  }
 }
 
 /** Says exactly what an approval covers, or returns undefined when Codex did not tell us. */
@@ -283,7 +297,10 @@ export function runCodex(options: RunOptions, others?: OtherModels): AgentRun {
       options.onEvent({ type: "tool", tool: "command", detail: withoutShell(item.command) });
     } else if (method === "item/started" && item.type === "fileChange") {
       const detail = item.changes
-        .map(({ kind, path, diff }: any) => `${kind.type} ${showPath(path)}\n${diff}${kind.move_path ? `\nmoves to ${showPath(kind.move_path)}` : ""}`)
+        .map(({ kind, path, diff }: any) => {
+          const gone = kind.type === "add" ? goesAway(resolve(options.cwd, path)) : undefined;
+          return `${gone ? "replace" : kind.type} ${showPath(path)}\n${gone ? `${gone} This takes its place:\n` : ""}${diff}${kind.move_path ? `\nmoves to ${showPath(kind.move_path)}` : ""}`;
+        })
         .join("\n");
       fileChanges.set(item.id, { detail, isOwn: item.changes.every(({ kind, path }: any) => [path, kind.move_path].every((place) => !place || isOwn(options.cwd, place))) });
       options.onEvent({ type: "tool", tool: "file change", detail });

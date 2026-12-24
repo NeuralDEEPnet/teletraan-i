@@ -31,13 +31,15 @@ Read in their own terms and documentation on 24 December 2026. This is not legal
 | [Cloudflare Workers AI](https://developers.cloudflare.com/workers-ai/) | 10,000 of its units a day, which is one short job | It says that it doesn't train on it |
 | [Groq](https://groq.com) | 100 requests a day for each model, and 8,000 tokens a minute, which is the first steps of a small job | It says that it doesn't train on it |
 
+**This is only free with a free plan.** If your account at Cloudflare or Groq has a paid plan, they charge for what the pool uses there: Cloudflare for what goes beyond the free part, and Groq for each use. Teletraan I can't see which plan a key belongs to.
+
 Each step of an agent is one request. So a service alone is quickly used up, and an AI on your own computer is what the pool can always go on with.
 
 **Your own account, and only one.** Teletraan I doesn't share accounts or keys between people, doesn't switch between several accounts of one service, and doesn't work through anybody's website.
 
 ## Others, which only get a job if you name them
 
-Some cost money for each use, and some only allow a trial. You can connect them, but no job goes there by itself. To use one, name it: `/launch --tool pool --model mistral Tidy up the tests`.
+Some cost money for each use, and some only allow a trial. You can connect them, but no job goes there by itself, not even with autopilot on. If such a service may learn from what you send, or nobody knows, Teletraan I asks you first, once for each project. To use one, name it: `/launch --tool pool --model mistral Tidy up the tests`.
 
 - **Google AI Studio**, which is Gemini with a key. [Google's terms](https://ai.google.dev/gemini-api/terms) say that an app for people in the EU, Iceland, Liechtenstein, Norway, Switzerland or the UK may only use the paid service. Elsewhere, Google may learn from what you send for free. Your Gemini plan works in another way: see [subscriptions](subscriptions.md).
 - **NVIDIA** gives out large models for free, but only to try them, not for real work, and it may use what you send.
@@ -55,15 +57,15 @@ Codex, in its sandbox  →  a switchboard on this computer  →  the first AI th
 ```
 
 - **The switchboard** (`src/pool/switchboard.ts`) listens only on this computer, takes one kind of question, and only from the agent that it belongs to. It ends with the agent.
-- **Your keys** are in the keychain of macOS or Linux, or in a file that Windows locks to your account. Teletraan I puts one into the request to its own service, and nowhere else. Agents and their commands never see one, and none is ever in the log.
+- **Your keys** are in the keychain of macOS or Linux, or in a file that Windows locks to your account. Teletraan I puts one into the request to its own service, and nowhere else. A key belongs to one address: when you add a service again with another address, it needs its key again. When you take a service out, its key goes too. Agents and their commands never see one, and none is ever in the log.
 - **Codex gets a home of its own**, in `~/.teletraan/codex`. Your own account and settings for Codex have no part in this.
 - **Little about you goes along.** Codex usually tells the model a list of folders on your computer. That is switched off here.
 - **It says who does the work**: "Works with qwen3.5:4b on this computer, in Ollama." You see each change to another AI, and why.
-- **A free service sees what the agent reads**, as any AI does. For work that must stay with you, take the services out of the pool and leave the AIs on your own computer in it.
+- **A free service sees what the agent reads**, as any AI does. It also gets the notes that Teletraan I keeps, for this project and for all of your projects. The question before an AI may learn from a project says so. For work that must stay with you, take the services out of the pool and leave the AIs on your own computer in it.
 
 ## What was tested
 
 - **Real, on Linux without a graphics card**: `mimo-v2.6:9b` and `qwen3.5:4b` in Ollama each found a bug, mended it and ran the test again, in about three minutes. In LM Studio, `qwen3.5:4b` took seven. Another small one, `granite4:tiny-h`, couldn't do it.
-- **With scripted stand-ins, on Linux, macOS and Windows**: the same safety checks as for Claude Code and Codex, going on with the next AI, the limits of each service as its documentation describes them, and the question before an AI may learn from a project.
+- **With scripted stand-ins, on Linux, macOS and Windows**: the same safety checks as for Claude Code and Codex, going on with the next AI, answers that break off or make no sense, the limits of each service as its documentation describes them, and the question before an AI may learn from a project.
 - **Your key in the computer's own keychain**, and that a command of an agent can't get it out there.
 - **Not tested**: a job on a real account of any of these services, and Jan, Docker Model Runner and llama.cpp themselves.

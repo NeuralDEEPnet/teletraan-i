@@ -26,6 +26,8 @@ export interface Setup {
   /** For one that the person added: what it is called, and where it is. */
   name?: string;
   url?: string;
+  /** When the person gave its key, if it has one. By this, another window knows that there is a new one. */
+  keyAt?: string;
   /** The model that the person wants from it. */
   model?: string;
 }
@@ -41,11 +43,13 @@ export interface Source {
    */
   kind: "here" | "free" | "named";
   url: string;
+  /** Whether the person added it by its address. It can need a key, but doesn't have to. */
+  isOwn?: true;
   /** Whether it speaks Ollama's own language, and not the one that most speak. */
   isOllama?: true;
   /** What is free, in a few words. */
   gives?: string;
-  /** Whether it may use what an agent sends to train AI. "asks" if only some of its models do, and the person is asked before one of those. */
+  /** Whether it may use what an agent sends to train AI. "asks" if only some of its models do. The person is asked before anything goes to one that may. */
   learns: "no" | "maybe" | "asks";
   /** The same for people, as a sentence, and what else they should know before they use it. */
   about?: string;
@@ -207,7 +211,7 @@ const free: Source[] = [
   {
     id: "cloudflare", name: "Cloudflare Workers AI", kind: "free", url: "https://api.cloudflare.com/client/v4/accounts/{account}/ai/v1", learns: "no",
     gives: "10,000 of its units a day, which is one short job.",
-    about: "It says that it doesn't train on what you send.",
+    about: "This is only free with a free plan. On a paid plan, Cloudflare charges for what goes beyond it, and Teletraan can't tell. It says that it doesn't train on what you send.",
     terms: "https://developers.cloudflare.com/workers-ai/platform/data-usage/", keyPage: "https://dash.cloudflare.com/?to=/:account/ai/workers-ai",
     needs: { name: "account id", looks: /^[0-9a-f]{32}$/, where: "It is on the same page, under Use REST API." },
     refuses: { looks: /^cfk_/, why: "That key can do everything in your Cloudflare account. Make one that is only for Workers AI." },
@@ -221,7 +225,7 @@ const free: Source[] = [
   {
     id: "groq", name: "Groq", kind: "free", url: "https://api.groq.com/openai/v1", learns: "no", most: 7_500,
     gives: "Very fast, but only for the first steps of a small job: 8,000 tokens a minute, and 100 requests a day for each model.",
-    about: "It says that it doesn't train on what you send.",
+    about: "This is only free with a free plan. On a paid plan, Groq charges for each use, and Teletraan can't tell. It says that it doesn't train on what you send.",
     terms: "https://console.groq.com/docs/legal/services-agreement", keyPage: "https://console.groq.com/keys",
     wanted: ["openai/gpt-oss-120b", /qwen/, "openai/gpt-oss-20b"],
     models: async (ask) => (await usualModels(ask)).filter(({ id }) => /gpt-oss|qwen|glm|kimi|deepseek/.test(id)),
@@ -233,7 +237,7 @@ async function greet({ url, ...ask }: Ask, model: string): Promise<void> {
   const answer = await send({ ...ask, url: `${url}/chat/completions`, patience: 60_000, body: { model, messages: [{ role: "user", content: "Say hi." }], max_tokens: 8 } });
   const body = await all(answer, 100_000);
   // Any other trouble says nothing about the key.
-  if (answer.statusCode === 401 || answer.statusCode === 403) throw new NoAnswer(answer.statusCode, answer.headers, body);
+  if (answer.statusCode === 401 || answer.statusCode === 403) throw new NoAnswer(answer.statusCode, answer.headers, body, ask.key);
 }
 
 /** One that costs money for each use, and needs nothing special. */
@@ -269,6 +273,9 @@ const named: Source[] = [
 
 export const knownSources: Source[] = [...free, ...here, ...named];
 
+/** Whether an address is on this computer. */
+export const isHere = (url: string): boolean => /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(new URL(url).hostname);
+
 /** Whether an address is on this computer or in the person's own network. */
 export function isNear(url: string): boolean {
   const { hostname } = new URL(url);
@@ -281,5 +288,5 @@ export function ownSource(id: string, { name = id, url = "" }: Setup): Source {
   const near = isNear(url);
   // Ollama can be on another computer in the same home.
   const isOllama = near && !/\/v1$/.test(url);
-  return { id, name, kind: near ? "here" : "named", url, learns: near ? "no" : "maybe", ...(!near && { about: "You added this one yourself, so Teletraan I doesn't know its terms, or what it costs." }), ...(isOllama && { isOllama }), wanted: localWanted, models: isOllama ? ollamaModels : usualModels };
+  return { id, name, isOwn: true, kind: near ? "here" : "named", url, learns: near ? "no" : "maybe", ...(!near && { about: "You added this one yourself, so Teletraan I doesn't know its terms, or what it costs." }), ...(isOllama && { isOllama }), wanted: localWanted, models: isOllama ? ollamaModels : usualModels };
 }

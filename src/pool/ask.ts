@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { request as plainly, type IncomingHttpHeaders, type IncomingMessage } from "node:http";
+import { Agent as PlainAgent, request as plainly, type IncomingHttpHeaders, type IncomingMessage } from "node:http";
 import { Agent, request as safely, type AgentOptions } from "node:https";
 import { createSecureContext, getCACertificates } from "node:tls";
 import { trustNames } from "../gate.ts";
@@ -13,11 +13,16 @@ export class NoAnswer extends Error {
   readonly status: number;
   readonly headers: IncomingHttpHeaders;
   readonly body: string;
-  constructor(status: number, headers: IncomingHttpHeaders, body: string) {
-    super(sentenceIn(body) || `code ${status}`);
-    [this.status, this.headers, this.body] = [status, headers, body];
+  /** Some repeat the key that they were given. It has no place on a screen or in the log. */
+  constructor(status: number, headers: IncomingHttpHeaders, body: string, key?: string) {
+    const withoutKey = (text: string) => (key ? text.replaceAll(key, "…") : text);
+    super(plain(withoutKey(sentenceIn(body))) || `code ${status}`);
+    [this.status, this.headers, this.body] = [status, headers, withoutKey(body)];
   }
 }
+
+/** Without anything that could change the screen of a terminal, or turn a line around. */
+const plain = (text: string) => text.slice(0, 1000).replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim().slice(0, 400);
 
 /** The sentence for people in an error. Each service puts it somewhere else. */
 function sentenceIn(body: string): string {
@@ -25,10 +30,10 @@ function sentenceIn(body: string): string {
     const all = JSON.parse(body);
     const said = Array.isArray(all) ? all[0] : all;
     const words = said?.error?.message ?? said?.message ?? said?.errors?.[0]?.message ?? said?.error ?? said?.detail ?? said?.title;
-    return typeof words === "string" ? words.slice(0, 400) : "";
+    return typeof words === "string" ? words : "";
   } catch {
     // A whole web page is no sentence.
-    return /^\s*</.test(body) ? "" : body.trim().slice(0, 400);
+    return /^\s*</.test(body) ? "" : body;
   }
 }
 
@@ -39,6 +44,9 @@ function agentHere(): Agent {
   const ca = [...new Set([...getCACertificates("default"), ...getCACertificates("system"), ...own])];
   return (agent ??= new Agent({ keepAlive: true, secureContext: createSecureContext({ ca }), proxyEnv: process.env } as AgentOptions));
 }
+
+/** For this computer and the person's own network, where no proxy has a part in it. */
+const near = new PlainAgent();
 
 export interface Question {
   url: string;
@@ -60,7 +68,7 @@ export const send = ({ url, key, body, signal, patience = 20_000 }: Question): P
       ...(key && { authorization: `Bearer ${key}` }),
       ...(body !== undefined && { "content-type": "application/json" }),
     };
-    const request = (isSafe ? safely : plainly)(url, { method: body === undefined ? "GET" : "POST", headers, signal, ...(isSafe && { agent: agentHere() }) }, resolve);
+    const request = (isSafe ? safely : plainly)(url, { method: body === undefined ? "GET" : "POST", headers, signal, agent: isSafe ? agentHere() : near }, resolve);
     const fail = ({ message, code }: NodeJS.ErrnoException) => reject(new NoAnswer(0, {}, message || String(code)));
     request.on("error", fail).setTimeout(patience, () => request.destroy(new Error(`It said nothing for ${Math.round(patience / 1000)} seconds.`)));
     request.end(body === undefined ? undefined : JSON.stringify(body));
@@ -81,7 +89,7 @@ export async function all(answer: IncomingMessage, most = 20_000_000): Promise<s
 export async function read(question: Question): Promise<any> {
   const answer = await send(question);
   const body = await all(answer);
-  if (answer.statusCode !== 200) throw new NoAnswer(answer.statusCode!, answer.headers, body);
+  if (answer.statusCode !== 200) throw new NoAnswer(answer.statusCode!, answer.headers, body, question.key);
   try {
     return JSON.parse(body);
   } catch {
@@ -90,12 +98,16 @@ export async function read(question: Question): Promise<any> {
   }
 }
 
+/** More than any AI says at once, in letters. */
+const longestAnswer = 30_000_000;
 /** The lines of an answer that comes in piece by piece. */
 async function* linesOf(answer: IncomingMessage): AsyncGenerator<string> {
-  let rest = "";
+  let [rest, size] = ["", 0];
   answer.setEncoding("utf8");
-  for await (const piece of answer) {
-    const lines = (rest + piece).split(/\r?\n/);
+  for await (const piece of answer as AsyncIterable<string>) {
+    if ((size += piece.length) > longestAnswer) throw new Error("it never ended");
+    const lines = piece.split("\n");
+    lines[0] = rest + lines[0];
     rest = lines.pop()!;
     yield* lines;
   }
@@ -105,7 +117,7 @@ async function* linesOf(answer: IncomingMessage): AsyncGenerator<string> {
 /** Asks, and makes sure that an answer begins. */
 async function begin(question: Question): Promise<IncomingMessage> {
   const answer = await send(question);
-  if (answer.statusCode !== 200) throw new NoAnswer(answer.statusCode!, answer.headers, await all(answer, 100_000));
+  if (answer.statusCode !== 200) throw new NoAnswer(answer.statusCode!, answer.headers, await all(answer, 100_000), question.key);
   return answer;
 }
 
@@ -121,22 +133,25 @@ async function whole<T>(headers: IncomingHttpHeaders, listen: () => Promise<T>):
 /** Where AIs put their thoughts. */
 const thoughts = ["reasoning", "reasoning_content", "reasoning_details"];
 
-/** Adds one piece of a call to what came before. */
-function addCall(calls: Call[], piece: any): void {
-  const { index, id, type, function: called = {}, ...own } = piece;
-  // Some give no number, and then each piece is a whole call.
-  let call = index === undefined ? undefined : calls[index];
-  // One of them counts every call as the first one.
-  if (call && id && call.id && id !== call.id && called.name) call = undefined;
-  if (!call) {
-    call = { id: id ?? "", type: "function", function: { name: "", arguments: "" } };
-    if (index === undefined || calls[index]) calls.push(call);
-    else calls[index] = call;
-  }
-  if (id) call.id = id;
-  if (called.name && call.function.name !== called.name) call.function.name += called.name;
-  if (called.arguments) call.function.arguments += typeof called.arguments === "string" ? called.arguments : JSON.stringify(called.arguments);
-  for (const [name, value] of Object.entries(own)) if (value !== null && value !== undefined) call[name] = value;
+/** Puts the calls of an answer together from their pieces. */
+function collect(calls: Call[]) {
+  const byNumber = new Map<unknown, Call>();
+  return (piece: any): void => {
+    const { index, id, type, function: called = {}, ...own } = piece;
+    // Some give no number, and then each piece is a whole call.
+    let call = (index ?? undefined) === undefined ? undefined : byNumber.get(index);
+    // One of them counts every call as the first one.
+    if (call && id && call.id && id !== call.id && called.name) call = undefined;
+    if (!call) {
+      call = { id: id ?? "", type: "function", function: { name: "", arguments: "" } };
+      calls.push(call);
+      byNumber.set(index, call);
+    }
+    if (id) call.id = id;
+    if (called.name && call.function.name !== called.name) call.function.name += called.name;
+    if (called.arguments) call.function.arguments += typeof called.arguments === "string" ? called.arguments : JSON.stringify(called.arguments);
+    for (const [name, value] of Object.entries(own)) if (value !== null && value !== undefined) call[name] = value;
+  };
 }
 
 const statusOf = (error: any) => {
@@ -152,22 +167,24 @@ export async function askChat(question: Omit<Question, "body">, model: string, m
   const { headers } = answer;
   return whole(headers, async () => {
     const result: Answer = { text: "", calls: [], own: {} };
+    const addCall = collect(result.calls);
     let isOver = false;
     const hear = (said: any) => {
-      if (said.error) throw new NoAnswer(statusOf(said.error), headers, JSON.stringify(said));
+      if (said.error) throw new NoAnswer(statusOf(said.error), headers, JSON.stringify(said), question.key);
       const choice = said.choices?.[0];
       if (!choice) return;
       if (choice.finish_reason) isOver = true;
-      if (choice.finish_reason === "error") throw new NoAnswer(502, headers, JSON.stringify(choice.error ?? "It ended with an error."));
+      if (choice.finish_reason === "error") throw new NoAnswer(502, headers, JSON.stringify(choice.error ?? "It ended with an error."), question.key);
+      if (choice.finish_reason === "length") result.isCut = true;
       const piece = choice.delta ?? choice.message ?? {};
       result.text += typeof piece.content === "string" ? piece.content : Array.isArray(piece.content) ? piece.content.map((part: any) => part.text ?? "").join("") : "";
       for (const name of thoughts) {
         const more = piece[name];
         if (typeof more === "string") result.own[name] = `${result.own[name] ?? ""}${more}`;
-        else if (Array.isArray(more)) result.own[name] = [...((result.own[name] as unknown[]) ?? []), ...more];
+        else if (Array.isArray(more)) ((result.own[name] ??= []) as unknown[]).push(...more);
       }
       if (piece.extra_content) result.own.extra_content = piece.extra_content;
-      for (const call of piece.tool_calls ?? []) addCall(result.calls, call);
+      for (const call of piece.tool_calls ?? []) addCall(call);
     };
     if (headers["content-type"]?.includes("json")) {
       hear(JSON.parse(await all(answer)));
@@ -179,9 +196,8 @@ export async function askChat(question: Omit<Question, "body">, model: string, m
         else if (data) hear(JSON.parse(data));
       }
     }
-    result.calls = result.calls.filter((call) => call?.function.name);
     if (!isOver) throw new Error("it ended too soon");
-    return result;
+    return { ...result, calls: result.calls.filter((call) => call.function.name) };
   });
 }
 
@@ -224,16 +240,18 @@ export async function askOllama(question: Omit<Question, "body">, model: string,
   const answer = await begin({ ...question, url: `${question.url}/api/chat`, body });
   return whole(answer.headers, async () => {
     const result: Answer = { text: "", calls: [], own: {} };
+    const addCall = collect(result.calls);
     let isOver = false;
     for await (const line of linesOf(answer)) {
       if (!line.trim()) continue;
       const said = JSON.parse(line);
-      if (said.error) throw new NoAnswer(statusOf(said), answer.headers, line);
+      if (said.error) throw new NoAnswer(statusOf(said), answer.headers, line, question.key);
       const { content = "", thinking = "", tool_calls = [] } = said.message ?? {};
       result.text += content;
       if (thinking) result.own.thinking = `${result.own.thinking ?? ""}${thinking}`;
-      for (const { id, function: called } of tool_calls) addCall(result.calls, { id, function: { name: called.name, arguments: called.arguments ?? {} } });
+      for (const { id, function: called } of tool_calls) addCall({ id, function: { name: called.name, arguments: called.arguments ?? {} } });
       if (said.done) isOver = true;
+      if (said.done_reason === "length") result.isCut = true;
     }
     if (!isOver) throw new Error("it ended too soon");
     return result;

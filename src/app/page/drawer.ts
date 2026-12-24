@@ -19,13 +19,21 @@ async function type(event: Event): Promise<void> {
   const line = box.value.trim();
   if (!line) return;
   box.value = "";
-  typedBefore.push(line);
-  back = 0;
-  change({ lines: [...ui.lines, { typed: true, text: line }] });
   // A key has no place in a line that stays on the screen.
-  if (/^\/?pool(\s+add\b.*)?$/.test(line)) return showPool();
+  const [, connecting, more = ""] = line.match(/^(\/?pool\s+add\b\s*\S*)\s*(.*)$/) ?? [];
+  const isKey = more !== "" && !/^https?:/i.test(more);
+  const shown = isKey ? connecting! : line;
+  typedBefore.push(shown);
+  back = 0;
+  change({ lines: [...ui.lines, { typed: true, text: shown }] });
+  if (connecting !== undefined || /^\/?pool$/.test(line)) {
+    showPool();
+    if (isKey) change({ note: "A key only belongs in the box for it, which opens with Connect. If you just typed one, delete it in your account there, and make a new one." });
+    return;
+  }
   const login = line.match(/^\/?login\b\s*(\S*)/);
   if (login) {
+    if (view.tools.some(({ id, setUp }) => id === login[1] && setUp)) return showPool();
     const isGitHub = login[1] === "github";
     if (isGitHub) void call("signIn", "github");
     else view.tools.filter(({ id, state, setUp }) => (login[1] ? id === login[1] : state === "signed out" && !setUp)).forEach(({ id }) => void call("signIn", id));

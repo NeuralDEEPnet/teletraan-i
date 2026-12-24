@@ -93,10 +93,10 @@ export function aboutAsking(tools: (Pick<Provider, "name" | "commands"> & Pick<T
 }
 
 /** One tool, and what to do when it can't be used yet. */
-export function describeTool({ provider: { id, website, installer, setUp }, readiness: { state, detail } }: Tool): string {
+export function describeTool({ provider: { id, website, installer, setUp }, readiness: { state, detail, byName } }: Tool): string {
   const about = {
     "ready": `ready${detail ? ` (${clean(detail)})` : ""}`,
-    "signed out": setUp ? `nothing connected yet. To see what there is, type: /${setUp}` : `not signed in. To sign in, type: /login ${id}`,
+    "signed out": byName ? `only for a job that names one of these as its model: ${byName.join(", ")}. For the others, type: /${setUp}` : setUp ? `nothing connected yet. To see what there is, type: /${setUp}` : `not signed in. To sign in, type: /login ${id}`,
     "not in this plan": `signed in, but this account can't use it from here. See ${website}`,
     "not installed": `not installed. ${setUp ? "It runs AIs that cost nothing, with the program of Codex, which is free too. " : ""}${installer ? `To install it, type: /install ${id}` : `Get it from ${website}`}`,
   };
@@ -569,7 +569,7 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
     try {
       return await work();
     } catch (error) {
-      return error instanceof Error ? error.message : String(error);
+      return clean(error instanceof Error ? error.message : String(error));
     }
   };
 

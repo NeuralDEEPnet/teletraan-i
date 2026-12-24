@@ -106,6 +106,8 @@ export interface Readiness {
   state: "ready" | "signed out" | "not in this plan" | "not installed";
   /** What kind of account it uses, or what went wrong. */
   detail?: string;
+  /** What it can still use if somebody names one of these as the model, although it is not ready for any other job. */
+  byName?: string[];
 }
 
 /** One of the limits of the person's plan with a tool. */

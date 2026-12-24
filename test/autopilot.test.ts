@@ -170,6 +170,17 @@ describe("autopilot", { concurrency: 4, timeout: 120_000 }, () => {
     assert.deepEqual(notices(), ["Autopilot goes on with Second.", "Autopilot goes on with Free.", "Autopilot is off. Teletraan is stuck."]);
   });
 
+  test("it waits for a tool that is back at a known time, and doesn't give the work to a weaker one", async (t) => {
+    const { autopilot, say, run, runs } = open(t);
+    autopilot.start(5);
+    say("Renew the page");
+    const back = new Date(Date.now() + 3_600_000).toISOString();
+    (await run(1)).finish("failed", "You've hit your limit", { until: back });
+    (await run(2)).finish("failed", "You've hit your limit", {});
+    await until(() => autopilot.plan);
+    assert.deepEqual([autopilot.plan, runs.length], [{ title: "Go on with Puppet", at: Date.parse(back) + 60_000 }, 2]);
+  });
+
   test("when something else goes wrong, it tries again, then tries another tool, and then leaves it to the person", async (t) => {
     const { autopilot, say, run, runs, notices } = open(t);
     autopilot.start(5);

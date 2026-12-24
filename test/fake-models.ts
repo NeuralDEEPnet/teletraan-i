@@ -50,7 +50,12 @@ async function serve(path: RegExp, reply: Reply, models?: object[]): Promise<Fak
   const keys: string[] = [];
   const server = createServer(async (request: IncomingMessage, response) => {
     const chunks: Buffer[] = [];
-    for await (const chunk of request) chunks.push(chunk as Buffer);
+    try {
+      for await (const chunk of request) chunks.push(chunk as Buffer);
+    } catch {
+      // The program broke off its question, for example because it was stopped.
+      return;
+    }
     keys.push(request.headers.authorization ?? "");
     if (models && request.url === "/v1/models") return void response.end(JSON.stringify({ data: models }));
     if (request.method !== "POST" || !path.test(new URL(request.url!, "http://x").pathname)) {

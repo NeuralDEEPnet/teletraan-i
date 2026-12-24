@@ -12,7 +12,7 @@ import { firstStep, planned, pressNumber, toggleAutopilot } from "./next.ts";
 import { poolPage } from "./pool.ts";
 import { approve, panel, refuse, shownRequests } from "./panel.ts";
 import { drawPulses, firstLine, icon, iconFor, kick, mark, styleOf, wordFor } from "./parts.ts";
-import { agents, begin, call, canSignIn, change, coordinator, firstTitle, isAnyReady, isLooking, mainTools, needy, plural, run, selected, toolName, toolNames, ui, view } from "./state.ts";
+import { agents, begin, call, canSignIn, change, coordinator, firstTitle, isAnyReady, isLooking, listed, mainTools, needy, plural, run, selected, toolName, toolNames, ui, view } from "./state.ts";
 import { racePage, raceStrip, sentence } from "./race.ts";
 import { cancel, press, release } from "./talk.ts";
 import { captions, talkKey, talkPage } from "./talk-parts.ts";
@@ -169,10 +169,20 @@ const shut = () => {
   change({ dialog: ui.dialog === "picture" ? ui.picture?.from : undefined, ...((ui.dialog === "memory" || ui.dialog === "pool") && { note: "" }) });
 };
 
+const modelBox = (form: HTMLFormElement) => form.elements.namedItem("model") as HTMLInputElement;
+/** The person can name another model or choose another tool now. */
+const asIfNew = (event: Event) => modelBox((event.currentTarget as HTMLInputElement).form!).setCustomValidity("");
+
 function launch(event: Event): void {
   event.preventDefault();
-  const { task, tool, model } = Object.fromEntries(new FormData(event.currentTarget as HTMLFormElement)) as Record<string, string>;
+  const form = event.currentTarget as HTMLFormElement;
+  const { task, tool, model } = Object.fromEntries(new FormData(form)) as Record<string, string>;
   if (!task?.trim()) return;
+  const names = view.tools.find(({ id }) => id === tool)?.byName;
+  if (!ui.isRace && names && !model?.trim()) {
+    modelBox(form).setCustomValidity(`This only works with one that you name here, such as ${names[0]}.`);
+    return void form.reportValidity();
+  }
   shut();
   if (ui.isRace) {
     change({ selected: undefined, tab: "activity" });
@@ -201,8 +211,8 @@ const launchForm = () =>
     h("label", { for: "task" }, ui.isRace ? "What should they do?" : "What should it do?"), h("textarea", { id: "task", name: "task", rows: 3, autofocus: true }),
     ui.isRace ? h("p", { class: "hint" }, aboutRacers()) : [
       h("label", { for: "tool" }, "Which tool?"),
-      h("select", { id: "tool", name: "tool" }, view.tools.map(({ id, name, state, setUp }) => h("option", { value: id, disabled: state !== "ready", selected: state === "ready" && id === view.desk?.tool }, state === "ready" ? name : `${name} (${setUp && state === "signed out" ? "not set up" : state})`))),
-      h("label", { for: "model" }, "Which model? Leave this empty for the tool’s own choice."), h("input", { id: "model", name: "model", spellcheck: false, autocomplete: "off" }),
+      h("select", { id: "tool", name: "tool", onChange: asIfNew }, view.tools.map(({ id, name, state, setUp, byName }) => h("option", { value: id, disabled: state !== "ready" && !byName, selected: state === "ready" && id === view.desk?.tool }, state === "ready" ? name : `${name} (${byName ? `only ${listed(byName)}` : setUp && state === "signed out" ? "not set up" : state})`))),
+      h("label", { for: "model" }, "Which model? Leave this empty for the tool’s own choice."), h("input", { id: "model", name: "model", spellcheck: false, autocomplete: "off", onInput: asIfNew }),
     ],
     h("div", { class: "actions" }, h("button", { class: "go" }, ui.isRace ? "Start the race" : "Launch"), h("button", { type: "button", onClick: shut }, "Cancel")));
 

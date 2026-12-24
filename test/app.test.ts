@@ -575,11 +575,30 @@ describe("app", { concurrency: 2, timeout: 300_000, skip }, () => {
     const log = () => readFileSync(join(home, ".teletraan", "audit.jsonl"), "utf8");
     await until(() => /"type":"finished"/.test(log()), "the end of the job").catch((error: Error) => assert.fail(`${error.message}\n${log()}`));
     await page.getByRole("button", { name: /Heron.*Finished/s }).first().click();
+    // It opens on its changes, once they are counted.
+    await page.getByRole("tab", { name: "Activity" }).click();
     await page.getByText("Works with small-2 on this computer, in attic.").waitFor();
     assert.equal(JSON.parse(chat.requests[0]!).model, "small-2");
     // This file was there already, and an AI can replace the whole of it.
     assert.match(chat.requests[1]!, /Success/);
     assert.equal(anthropic.requests.length, 0);
+
+    // Somebody who types a key where it stays on the screen hears what to do, and it goes nowhere.
+    await page.keyboard.press("c");
+    const command = page.getByRole("textbox", { name: "Command" });
+    await command.fill("/pool add groq gsk_typed_0123456789");
+    await command.press("Enter");
+    await page.getByText("A key only belongs in the box for it").waitFor();
+    assert.ok(!(await page.content()).includes("gsk_typed"));
+    await pool.getByRole("button", { name: "Close" }).click();
+    await pool.waitFor({ state: "detached" });
+    await command.press("ArrowUp");
+    assert.equal(await command.inputValue(), "/pool add groq");
+    await command.fill("/login pool");
+    await command.press("Enter");
+    await pool.locator("ol li", { hasText: "attic" }).getByRole("button", { name: "Take out" }).click();
+    await pool.getByRole("heading", { name: "Nothing is in the pool yet" }).waitFor();
+    assert.ok(!log().includes("gsk_typed"));
   });
 
   test("after an update, it shows once what is new", async (t) => {

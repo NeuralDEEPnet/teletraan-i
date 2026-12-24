@@ -3,6 +3,9 @@ import type { ApprovalRequest } from "./types.ts";
 
 export type Risk = "goes public" | "deletes data" | "may cost money" | "mixes letters that look alike" | "can hold sign-ins";
 
+/** What we say when a file would be written anew. */
+export const allGone = "All that is in it now goes away";
+
 const signs: Record<Risk, RegExp[]> = {
   "goes public": [
     /\b(push|publish|deploy|release|upload)\b/i,
@@ -15,6 +18,7 @@ const signs: Record<Risk, RegExp[]> = {
     /\b(delete|destroy|drop|purge|prune|wipe|uninstall)\b/i,
     /\bgit\b.*\s(reset\s.*--hard|clean|restore|checkout\s.*--|branch\s.*-D|stash\s+(drop|clear)|push\s.*(--force\S*|-f)\b)/,
     /\bmkfs/i,
+    new RegExp(`^${allGone}`, "m"),
   ],
   // A Cyrillic letter in an English word can make one package or website look like another.
   "mixes letters that look alike": [/(?=\S*\p{Script=Latin})\S*[\p{Script=Cyrillic}\p{Script=Greek}]/u],

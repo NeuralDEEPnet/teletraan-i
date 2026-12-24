@@ -31,7 +31,7 @@ export interface ToolsView {
 }
 
 /** One AI of the free pool, or one that could be in it, in words for a person. */
-export interface PoolRow extends Pick<SourceView, "id" | "name" | "kind" | "state" | "isOn" | "model" | "models" | "needs"> {
+export interface PoolRow extends Pick<SourceView, "id" | "name" | "kind" | "state" | "isOn" | "isOwn" | "model" | "models" | "needs"> {
   place: ReturnType<typeof placeOf>;
   standing: string;
   privacy: string;
@@ -56,6 +56,8 @@ export interface ToolView {
   /** What opens in place of a sign-in. */
   setUp?: string;
   state: Readiness["state"] | "looking";
+  /** What it can use if the person names one of these as the model, although it is not ready for any other job. */
+  byName?: string[];
   /** What kind of account it uses, or what went wrong. */
   detail?: string;
   /** Whether its agents ask before every command here. */

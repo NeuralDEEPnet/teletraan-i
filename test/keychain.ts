@@ -39,13 +39,13 @@ export async function realKeychain(): Promise<RealKeychain | undefined> {
     return {
       keys: openKeys(folder),
       async hide(home, name, key) {
-        // Where the keychain of each person is. This one is open, like theirs while they are signed in.
-        const place = join(home, "Library", "Keychains", "login.keychain-db");
+        // Where the keychain of each person is. A new one is open, like theirs while they are signed in. A Mac takes one
+        // that is called "login" for the person's own, and doesn't open that with another password.
+        const place = join(home, "Library", "Keychains", "test.keychain-db");
         mkdirSync(dirname(place), { recursive: true });
         security("create-keychain", "-p", "test", place);
         after(() => security("delete-keychain", place));
         security("set-keychain-settings", place);
-        security("unlock-keychain", "-p", "test", place);
         security("add-generic-password", "-s", "Teletraan I", "-a", name, "-w", key, place);
         return `/usr/bin/security find-generic-password -s "Teletraan I" -a ${name} -w "${place}"`;
       },

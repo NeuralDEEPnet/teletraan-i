@@ -122,8 +122,9 @@ export class Autopilot {
     if (usedUp) this.#empty.set(provider, usedUp.until ? Date.parse(usedUp.until) : Infinity);
     else if (++this.#failures === 1) return this.#prepare("Try again", Date.now() + (this.#options.pause ?? 10) * 1000, () => this.#room.tell(lead, "Try again.", { by: "Autopilot" }));
 
-    // Weaker ones only take over if nobody knows when a better one is back.
-    const usable = ready.filter(({ id, isLast }) => !isLast || id === provider || usedUp?.until === undefined);
+    // Weaker ones only take over from a used up plan, and only if nobody knows when a better tool is back.
+    const isKnown = ready.some(({ id, isLast }) => !isLast && (this.#empty.get(id) ?? 0) > Date.now() && this.#empty.get(id) !== Infinity);
+    const usable = ready.filter(({ id, isLast }) => !isLast || id === provider || (usedUp && !isKnown));
     const full = usable.find(({ id }) => id !== provider && (this.#empty.get(id) ?? 0) < Date.now());
     const [next] = full ? [full] : usedUp ? usable.toSorted((a, b) => (this.#empty.get(a.id) ?? 0) - (this.#empty.get(b.id) ?? 0)) : [];
     const at = full ? Date.now() : (this.#empty.get(next?.id ?? "") ?? Infinity) + 60_000;

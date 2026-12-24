@@ -120,11 +120,11 @@ function complete(line: string): [string[], string] {
   const [first = "", given, ...more] = line.split(" ");
   if (!first.startsWith("/") || more.length > 0) return [[], line];
   if (given === undefined) return [words.map((word) => `/${word} `).filter((word) => word.startsWith(first)), first];
-  const names = ["/use", "/login", "/install"].includes(first) ? [...providers.map(({ id }) => id), ...(first === "/login" ? [github.id] : [])] : room.agents.map(({ name }) => name.toLowerCase());
+  const names = ["/use", "/login", "/install"].includes(first) ? [...providers.filter(({ setUp }) => !setUp || first !== "/login").map(({ id }) => id), ...(first === "/login" ? [github.id] : [])] : room.agents.map(({ name }) => name.toLowerCase());
   return [names.filter((name) => name.startsWith(given.toLowerCase())).map((name) => `${name} `), given];
 }
 
-/** What agents report while the person signs in somewhere, to show afterwards. */
+/** What agents report while something else has the terminal for itself, to show afterwards. */
 let held: string[] | undefined;
 
 /** Prints above whatever the person is typing. */
@@ -214,9 +214,26 @@ const { room, console: desk, autopilot, builds } = openRoom({
 /** Has the terminal call the person, who can be in another window. */
 const ring = () => terminal && process.stdout.write("\x07");
 
-/** Hands the terminal to other programs, one after the other. Returns whether all of them did what they should. */
-async function handTo(programs: { about: string; command: [program: string, ...args: string[]] }[]): Promise<boolean> {
+/** Gives the terminal to one thing alone, such as a sign-in. Whatever agents say meanwhile comes after it. */
+async function alone<T>(work: () => Promise<T>): Promise<T> {
+  if (held) throw new Error("Something else needs the terminal for itself just now. When that is done, type this again.");
   held = [];
+  try {
+    return await work();
+  } finally {
+    const missed = held.filter(Boolean);
+    held = undefined;
+    missed.forEach(print);
+  }
+}
+
+interface ForTerminal {
+  about: string;
+  command: [program: string, ...args: string[]];
+}
+/** Hands the terminal to other programs, one after the other. Returns whether all of them did what they should. */
+const handTo = (programs: ForTerminal[]): Promise<boolean> => alone(() => runHere(programs));
+async function runHere(programs: ForTerminal[]): Promise<boolean> {
   terminal!.pause();
   process.stdin.setRawMode(false);
   const ends: unknown[] = [];
@@ -231,18 +248,17 @@ async function handTo(programs: { about: string; command: [program: string, ...a
       process.stdin.setRawMode(true);
       terminal!.resume();
     }
-    const missed = held.filter(Boolean);
-    held = undefined;
-    missed.forEach(print);
   }
 }
 
 /** Signs in to one tool, or to each one that needs it. The sign-in stays between the provider's own program and the person. */
 async function login(name: string | undefined): Promise<string> {
   if (name === github.id) return loginToGitHub();
-  const tools = await room.tools();
+  const setUp = providers.find(({ id }) => id === name)?.setUp;
+  if (setUp) return desk.run([setUp]);
+  const tools = (await room.tools()).filter(({ provider }) => !provider.setUp);
   const wanted = tools.filter(({ provider, readiness }) => (name ? provider.id === name : readiness.state === "signed out"));
-  if (name && wanted.length === 0) return `Name a tool: ${providers.map(({ id }) => id).join(" or ")}`;
+  if (name && wanted.length === 0) return `Name a tool: ${tools.map(({ provider }) => provider.id).join(" or ")}`;
   await handTo(wanted.filter(({ readiness }) => readiness.state !== "not installed").map(({ provider: { id, name, program = id, signIn } }) => ({
     about: `Signing in to ${name}. This is its own program. Teletraan I doesn't see what you type here.`,
     command: [...commandFor(program), ...signIn],
@@ -266,34 +282,53 @@ async function install(given: string | undefined): Promise<string> {
   const { program, installer } = tool.provider;
   const name = providers.find(({ id }) => id === program)?.name ?? tool.provider.name;
   const { line, command } = installWith(installer!);
-  print(`This is the installer that the makers of ${name} give out:\n  ${line}`);
-  const sure = await new Promise<string>((done) => terminal!.question("Run it? [y/N] ", done));
-  if (!/^\s*y/i.test(sure)) return "Nothing was installed.";
-  await handTo([{ about: `Installing ${name}.`, command }]);
-  return desk.run(["tools"]);
+  return alone(async () => {
+    console.log(`This is the installer that the makers of ${name} give out:\n  ${line}`);
+    const sure = await new Promise<string>((done) => terminal!.question("Run it? [y/N] ", done));
+    if (!/^\s*y/i.test(sure)) return "Nothing was installed.";
+    await runHere([{ about: `Installing ${name}.`, command }]);
+    return desk.run(["tools"]);
+  });
 }
 
-/** Reads something that nobody may see on the screen, or find in the terminal's history later. Undefined if the person thinks better of it. */
-function readSecret(question: string): Promise<string | undefined> {
+/**
+ * Reads one line away from the one that the person usually types into. A hidden one shows nowhere, and no history has it.
+ * Undefined if the person thinks better of it.
+ */
+function readAlone(question: string, isHidden = false): Promise<string | undefined> {
   process.stdout.write(question);
-  let typed = "";
-  // Takes the keys away from the line that the person usually types into.
+  let typed: string | undefined = "";
+  let isOver = false;
+  let end: NodeJS.Timeout | undefined;
   const usual = process.stdin.listeners("keypress") as ((...args: any[]) => void)[];
   return new Promise((done) => {
-    const end = (text?: string) => {
-      usual.forEach((listener) => process.stdin.on("keypress", listener));
+    const finish = () => {
       process.stdin.off("keypress", hear);
+      usual.forEach((listener) => process.stdin.on("keypress", listener));
       process.stdout.write("\n");
-      done(text?.trim());
+      done(typed?.trim());
     };
-    const hear = (text: string | undefined, key: { name?: string; ctrl?: boolean }) => {
-      if (key.name === "return" || key.name === "enter") end(typed);
-      else if (key.ctrl && (key.name === "c" || key.name === "d")) end();
-      else if (key.name === "backspace") typed = typed.slice(0, -1);
-      else if (!key.ctrl && text) typed += text;
+    const hear = (text: string | undefined, { name, ctrl }: { name?: string; ctrl?: boolean }) => {
+      clearTimeout(end);
+      if (!isOver) {
+        const isEnter = name === "return" || name === "enter";
+        if (ctrl && (name === "c" || name === "d")) typed = undefined;
+        else if (name === "backspace") typed = typed!.slice(0, -1);
+        else if (!ctrl && !isEnter && text) typed += text;
+        isOver = typed === undefined || (isEnter && typed.trim() !== "");
+        if (!isHidden && !isEnter) {
+          cursorTo(process.stdout, 0);
+          clearLine(process.stdout, 0);
+          process.stdout.write(clean(`${question}${typed ?? ""}`));
+        }
+        if (!isOver && !isEnter) return;
+      }
+      // Somebody who pastes a key can have more on the clipboard: an empty line before it, or something else after it. All
+      // of that comes at once, and none of it may end up where the person types to the agents.
+      end = setTimeout(finish, 100);
     };
-    process.stdin.on("keypress", hear);
     usual.forEach((listener) => process.stdin.off("keypress", listener));
+    process.stdin.on("keypress", hear);
   });
 }
 
@@ -303,30 +338,26 @@ async function connect(id: string | undefined, more: string | undefined): Promis
   const url = more && /^https?:/i.test(more) ? more : undefined;
   const source = url ? undefined : await pool.about(id).catch((error: Error) => error);
   if (source instanceof Error) return source.message;
-  if (more && source && !source.needs) return `Only type: /pool add ${source.id}\nA key has no place in that line, because the line stays on the screen. If you just typed one, delete it in your account there, and make a new one.`;
-  held = [];
-  try {
+  if (more && source && !source.needs?.looks.test(more)) return `Only type: /pool add ${source.id}\nA key has no place in that line, because the line stays on the screen. If you just typed one, delete it in your account there, and make a new one.`;
+  return alone(async () => {
     const name = source?.name ?? id;
     if (source) console.log(["", styleText("bold", name), ...beforeYouConnect(source)].join("\n"));
-    const needsKey = url !== undefined || source!.keyPage !== undefined;
-    let account = url ? undefined : more;
-    if (needsKey) {
+    let [account, key]: (string | undefined)[] = [url ? undefined : more, ""];
+    if (!source || source.keyPage || source.isOwn) {
       if (source?.keyPage) console.log(`\nGet a key there, with an account of your own: ${source.keyPage}`);
-      if (source?.needs && !account) account = (await new Promise<string>((done) => terminal!.question(`Your ${source.needs!.name}. ${source.needs!.where}\n> `, done))).trim();
-      console.log(`${source ? "Paste the key" : "If it needs a key, paste it"}. You won't see it, and it goes into this computer's keychain. Then press Enter.`);
+      if (source?.needs && !account) {
+        console.log(`Your ${source.needs.name}. ${source.needs.where}`);
+        account = await readAlone("> ");
+        if (!account) return "Nothing was connected.";
+      }
+      console.log(`${source?.keyPage ? "Paste the key" : "If it needs a key, paste it"}. You won't see it, and it goes into this computer's keychain. Then press Enter.`);
+      key = await readAlone("Key: ", true);
     }
-    const key = needsKey ? await readSecret("Key: ") : "";
     if (key === undefined || (source?.keyPage && !key)) return "Nothing was connected.";
     console.log("One moment. This asks whether the key works.");
     await pool.add(id, { ...(key && { key }), account, url });
     return `${name} is connected.\n\n${await desk.run(["pool"])}`;
-  } catch (error) {
-    return (error as Error).message;
-  } finally {
-    const missed = held.filter(Boolean);
-    held = undefined;
-    missed.forEach(print);
-  }
+  }).catch(({ message }: Error) => clean(message));
 }
 
 /** These need the terminal for themselves. */
@@ -382,7 +413,9 @@ terminal?.on("SIGINT", () => void leave(warned));
 terminal?.on("close", () => void leave(true));
 terminal?.on("line", (line) => {
   warned = false;
-  void answer(line);
+  // It can be the rest of something that was pasted, such as a key.
+  if (held && !line.trim().startsWith("/")) return print("What you typed meanwhile went nowhere. Type it again.");
+  answer(line).catch(({ message }: Error) => print(clean(message)));
 });
 
 if (terminal) {

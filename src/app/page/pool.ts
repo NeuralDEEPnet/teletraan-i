@@ -43,20 +43,20 @@ const problem = () => ui.note && h("p", { class: "advice", role: "alert" }, ui.n
 const ends = (label: string) => h("div", { class: "actions" }, h("button", { class: "go", disabled: isTrying }, isTrying ? "One moment" : label), h("button", { type: "button", onClick: () => open(undefined) }, "Cancel"));
 
 /** What the person reads and fills in before a service gets anything from them. */
-const connecting = ({ id, name, about, hasTerms, needs, hasKey }: PoolRow) =>
+const connecting = ({ id, name, about, hasTerms, needs, hasKey, isOwn }: PoolRow) =>
   h("form", { class: "connect", onSubmit: connect },
     about.map((line) => h("p", null, line)),
     h("div", { class: "links" }, hasKey && button("Get a key", () => void call("openPage", "key", id)), hasTerms && button("Read its terms", () => void call("openPage", "terms", id))),
     needs && [...field("account", `Your ${needs.name}`), h("p", null, needs.where)],
-    field("key", `Your own key for ${name}`, { type: "password", autofocus: true }),
+    field("key", isOwn ? "Your key, if it needs one" : `Your own key for ${name}`, { type: "password", required: !isOwn, autofocus: true }),
     h("p", null, "It goes into this computer’s keychain. No agent can read it there."),
     problem(),
     ends("Connect"));
 
 function row(one: PoolRow, { isFirst = false, isUrgent = false } = {}): ComponentChild {
-  const { id, name, kind, state, standing, privacy, gives, isOn, model, models, hasKey } = one;
+  const { id, name, kind, state, standing, privacy, gives, isOn, isOwn, model, models, hasKey } = one;
   const take = (what: "remove" | "first") => () => void busy(() => call("changePool", what, id));
-  const join = hasKey ? () => open(id) : () => void busy(() => call("connectToPool", id));
+  const join = hasKey || isOwn ? () => open(id) : () => void busy(() => call("connectToPool", id));
   return h("li", { class: `tool ${isOn ? "" : "not-installed"}`, key: id },
     look(one),
     h("div", null, h("b", null, name), h("p", null, state === "off" && gives ? gives : standing), h("p", { class: "privacy" }, privacy)),

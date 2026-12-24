@@ -151,7 +151,7 @@ The pages open in a window that nobody sees, and that has no way to the internet
 
 ## Memory
 
-You should have to say things only once. When you correct Teletraan I or tell it how you want something done, or when it finds out the hard way how your project works, it keeps a short note. Every agent in that project reads the notes before it starts, on Claude Code, Codex and Gemini. Only Perplexity doesn't get them, because it works in its maker's cloud.
+You should have to say things only once. When you correct Teletraan I or tell it how you want something done, or when it finds out the hard way how your project works, it keeps a short note. Every agent in that project reads the notes before it starts, on Claude Code, Codex, Gemini and the free AIs. Only Perplexity doesn't get them, because it works in its maker's cloud.
 
 - **You see each note** the moment it is made, with a button to forget it. **Memory**, or the key `I`, shows them all.
 - **Add your own** there, with `/remember` in a terminal, or out loud: "Remember that prices are in cents."
@@ -203,7 +203,7 @@ With autopilot, Teletraan I goes on by itself with its own best idea each time i
 - Every step gets a commit of its own, on Teletraan I's own branch. Nothing gets into yours before you merge.
 - When a build fails on GitHub, it sees to that first. While one runs, it waits for the result before it ends.
 - It never approves, merges or pushes anything. A request that waits for 5 minutes is refused. Teletraan I then goes on without it, and tells you what it left for you.
-- When the plan of one tool is used up, it goes on with the other tool, or waits until there is something left again. Free AIs only take over if nobody can say when that is.
+- When the plan of one tool is used up, it goes on with the other tool, or waits until there is something left again. Free AIs only take over if nobody can say when that is, and only those that cost nothing.
 
 ### Builds and pushing
 
@@ -273,7 +273,7 @@ Agents on Claude Code and Codex download public packages by themselves. That wor
 - **Only you can approve.** Teletraan I runs under the same limits as its agents, and it can't answer a request for them.
 - **No answer means no.** Without a person at the app or a real terminal, every request is refused.
 - **Your own settings don't loosen this.** Your Claude Code settings, hooks, skills, plugins and MCP servers are not loaded, and neither are the repo's. For Codex, your model and sign-in settings count, but your approval, sandbox, hook and MCP settings don't.
-- **Free AIs have the limits of Codex**, because they work through its program. A service in the free pool sees what its agent reads, but no key and no list of your folders.
+- **Free AIs have the limits of Codex**, because they work through its program. A service in the free pool sees what its agent reads and the [notes](#memory), but no key and no list of your folders.
 - **Gemini and Perplexity have other limits.** Gemini asks before every command, also to download packages. Perplexity asks before each use, and reaches nothing on your computer. More is in [docs/subscriptions.md](docs/subscriptions.md).
 - **Everything is logged** in `~/.teletraan/audit.jsonl`, on your computer only. The log holds commands and answers in full, which can include secrets, so treat it as private. Teletraan I itself has no telemetry.
 

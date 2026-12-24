@@ -1,11 +1,10 @@
 import { mkdir, readFile } from "node:fs/promises";
-import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { Pool, type PoolEmpty } from "../pool/pool.ts";
 import type { Source } from "../pool/sources.ts";
 import { openSwitchboard, type Switchboard } from "../pool/switchboard.ts";
-import { isInside, pathOf, realTarget } from "../reach.ts";
+import { pathOf, readInside } from "../reach.ts";
 import { writeWhole } from "../store.ts";
 import { ask, type AgentEvent, type AgentRun, type Outcome, type Provider, type Readiness, type RunOptions } from "../types.ts";
 import { findExecutable } from "../which.ts";
@@ -60,16 +59,6 @@ const settingsFor = (list: string, { url }: Switchboard): string[] => Object.ent
 const toml = (value: unknown): string =>
   typeof value === "object" ? `{ ${Object.entries(value as object).map(([name, inner]) => `${name} = ${toml(inner)}`).join(", ")} }` : JSON.stringify(value);
 
-/** Reads a file of the agent's copy, and nothing outside of it. */
-const readIn = (copy: string) => (path: string): string | undefined => {
-  try {
-    const place = realTarget(resolve(copy, path));
-    return isInside(realTarget(copy), place) ? readFileSync(place, "utf8") : undefined;
-  } catch {
-    return undefined;
-  }
-};
-
 export interface PoolProvider extends Provider {
   pool: Pool;
 }
@@ -107,7 +96,9 @@ export function openPool(pool = new Pool(), folder = join(homedir(), ".teletraan
       }
       try {
         const names = await pool.names();
-        return names.length > 0 ? { state: "ready", detail: `with ${new Intl.ListFormat("en").format(names)}` } : { state: "signed out" };
+        if (names.length > 0) return { state: "ready", detail: `with ${new Intl.ListFormat("en").format(names)}` };
+        const byName = await pool.onlyByName();
+        return { state: "signed out", ...(byName.length > 0 && { byName }) };
       } catch (error) {
         return { state: "signed out", detail: (error as Error).message };
       }
@@ -127,9 +118,9 @@ export function openPool(pool = new Pool(), folder = join(homedir(), ".teletraan
       };
       const agree = async (source: Source) => {
         const request = {
-          action: "free AI that may learn from this project",
-          detail: `Use free AIs from ${source.name} that may learn from this project.`,
-          reason: `Whoever runs them may use what this agent sends to train AI: your task, and the files that it reads. You are asked once for this project.`,
+          action: "AI that may learn from this project",
+          detail: `Use AIs from ${source.name} that may learn from this project.`,
+          reason: `Whoever runs them may use what this agent sends to train AI: your task, the files that it reads, and the notes that Teletraan I keeps for this project and for all of your projects. You are asked once for this project.`,
           cwd: options.origin ?? options.cwd,
         };
         return (await ask(options, request, abort.signal)).allow;
@@ -137,8 +128,8 @@ export function openPool(pool = new Pool(), folder = join(homedir(), ".teletraan
 
       const work = async (): Promise<Outcome> => {
         const wish = options.model;
-        const room = await pool.room(wish);
-        const answer = pool.open({ room, project: options.origin ?? options.cwd, wish, read: readIn(options.cwd), agree, tell: (text) => options.onEvent({ type: "notice", text }), signal: abort.signal });
+        const room = await pool.room(wish, abort.signal);
+        const answer = pool.open({ room, project: options.origin ?? options.cwd, wish, read: (path) => readInside(options.cwd, path), agree, tell: (text) => options.onEvent({ type: "notice", text }), signal: abort.signal });
         const board = await openSwitchboard((question) => {
           reason = undefined;
           return answer(question);

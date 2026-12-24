@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -46,4 +46,22 @@ test("without a keychain, it says what to install, and there is just no key", { 
   const keys = openKeys(empty);
   assert.equal(await keys.get("groq"), undefined);
   await assert.rejects(keys.set("groq", key), /sudo apt install libsecret-tools/);
+});
+
+test("a keychain that is locked isn't taken for an empty one, and a key that stays is not called gone", { skip: process.platform !== "linux" }, async (t) => {
+  const { PATH } = process.env;
+  const folder = mkdtempSync(join(tmpdir(), "keys-"));
+  t.after(() => (process.env.PATH = PATH, rmSync(folder, { recursive: true })));
+  const answer = (script: string) => writeFileSync(join(folder, "secret-tool"), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+  process.env.PATH = folder;
+  const keys = openKeys(folder);
+  answer('echo "secret-tool: Cannot autolaunch D-Bus without X11" >&2; exit 1');
+  await assert.rejects(keys.get("groq"), /^Error: Your keychain can't be read now: secret-tool: Cannot autolaunch D-Bus without X11\.$/);
+  await assert.rejects(keys.remove("groq"), /^Error: The key is still on this computer\. Your keychain can't be read now/);
+  answer(`[ "$1" = lookup ] && echo ${key}; exit 0`);
+  assert.equal(await keys.get("groq"), key, "it looks again");
+  await assert.rejects(keys.remove("groq"), /^Error: The key is still on this computer\. Your keychain didn't delete it\.$/);
+  answer("exit 1");
+  await keys.remove("groq");
+  assert.equal(await keys.get("groq"), undefined);
 });

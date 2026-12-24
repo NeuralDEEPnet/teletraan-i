@@ -233,7 +233,8 @@ Other kinds of packages, such as Maven or NuGet, still ask. Gemini gets no gate 
 - **Two steps for what can't be undone.** Requests that look like they publish, delete or cost money need a second yes. Spotting them is a hint for the person, never a reason to skip a request.
 - **No answer means no.** A crash, a stop or an unknown request is a refusal.
 - **Sign-ins stay with the provider.** Teletraan I does not ask for, read or store them. The one exception are keys for the free pool, which a person gives it. They go into the system's keychain, and from there only to their own service.
-- **Nothing is learned from a project without a yes.** Before a free AI gets anything that its makers may learn from, the person is asked, once for each project.
+- **Nothing is learned from a project without a yes.** Before an AI of the pool gets anything that its makers may learn from, the person is asked, once for each project. It also asks when nobody knows whether they do.
+- **A key belongs to one address.** When a service in the pool gets another address, its old key never goes there.
 - **The log stays on the user's computer.** There is no telemetry.
 
 ## Decisions

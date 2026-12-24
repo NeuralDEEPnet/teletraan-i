@@ -10,9 +10,10 @@ import { findExecutable } from "../which.ts";
 // because everybody on the computer can read how a program was started.
 
 export interface Keys {
-  /** Undefined if there is none. With `again`, this looks once more, because another window can have a new one. */
+  /** Undefined if there is none. Fails if nobody can tell, such as while the keychain is locked. With `again`, this looks once more, because another window can have a new one. */
   get(name: string, again?: boolean): Promise<string | undefined>;
   set(name: string, key: string): Promise<void>;
+  /** Fails if the key is still there after this. */
   remove(name: string): Promise<void>;
 }
 
@@ -37,14 +38,19 @@ const tell = ([program, ...args]: string[], input: string, env = process.env): P
     child.stdin.end(input);
   });
 
+const because = (problem: string) => (problem ? `: ${problem.split("\n")[0]!.slice(0, 200)}` : "");
 /** What went wrong, in one line, and never with a key in it. */
-const failure = (where: string, problem: string) => new Error(`${where} did not take the key${problem ? `: ${problem.split("\n")[0]!.slice(0, 200)}` : ""}.`);
+const failure = (where: string, problem: string) => new Error(`${where} did not take the key${because(problem)}.`);
+/** It can be locked, or out of reach, such as for somebody who is only connected over SSH. */
+const isShut = (where: string, problem: string) => new Error(`${where} can't be read now${because(problem)}.`);
 
 const onMac = (): Keys => {
   const security = "/usr/bin/security";
   return {
     async get(name) {
-      const { code, text } = await tell([security, "find-generic-password", "-s", service, "-a", name, "-w"], "");
+      const { code, text, problem } = await tell([security, "find-generic-password", "-s", service, "-a", name, "-w"], "");
+      // This one says that there is none.
+      if (code !== 0 && code !== 44) throw isShut("Your Mac's keychain", problem);
       return code === 0 && text ? text : undefined;
     },
     async set(name, key) {
@@ -66,20 +72,28 @@ const onLinux = (): Keys => {
     try {
       return findExecutable("secret-tool");
     } catch {
-      throw new Error(noKeyring);
+      return undefined;
     }
   };
   return {
     async get(name) {
-      const { code, text } = await tell([program(), "lookup", ...place(name)], "");
+      const tool = program();
+      // Without it, no key was ever kept.
+      if (!tool) return undefined;
+      const { code, text, problem } = await tell([tool, "lookup", ...place(name)], "");
+      // If there is none, it fails too, but without a word.
+      if (code !== 0 && problem) throw isShut("Your keychain", problem);
       return code === 0 && text ? text : undefined;
     },
     async set(name, key) {
-      const { code, problem } = await tell([program(), "store", `--label=${service}: ${name}`, ...place(name)], key);
+      const tool = program();
+      if (!tool) throw new Error(noKeyring);
+      const { code, problem } = await tell([tool, "store", `--label=${service}: ${name}`, ...place(name)], key);
       if (code !== 0) throw /D-Bus|org\.freedesktop\.secrets|autolaunch/i.test(problem) ? new Error(noKeyring) : failure("Your keychain", problem.replaceAll(key, ""));
     },
     async remove(name) {
-      await tell([program(), "clear", ...place(name)], "");
+      const tool = program();
+      if (tool) await tell([tool, "clear", ...place(name)], "");
     },
   };
 };
@@ -98,8 +112,9 @@ const onWindows = (folder: string): Keys => {
     async get(name) {
       const locked = await readFile(file(name), "utf8").catch(() => "");
       if (!locked) return undefined;
-      const { code, text } = await run("$s = [Console]::In.ReadLine() | ConvertTo-SecureString; [Console]::Out.Write((New-Object System.Net.NetworkCredential('', $s)).Password)", `${locked.trim()}\n`);
-      return code === 0 && text ? text : undefined;
+      const { code, text, problem } = await run("$s = [Console]::In.ReadLine() | ConvertTo-SecureString; [Console]::Out.Write((New-Object System.Net.NetworkCredential('', $s)).Password)", `${locked.trim()}\n`);
+      if (code !== 0) throw isShut("The key that Windows keeps for you", problem);
+      return text || undefined;
     },
     async set(name, key) {
       const { code, text, problem } = await run("$s = New-Object System.Security.SecureString; foreach ($c in [Console]::In.ReadLine().ToCharArray()) { $s.AppendChar($c) }; [Console]::Out.Write(($s | ConvertFrom-SecureString))", `${key}\n`);
@@ -124,12 +139,11 @@ export function openKeys(folder = join(homedir(), ".teletraan")): Keys {
   return {
     get(name, again) {
       if (again) known.delete(name);
-      const key = known.get(checked(name)) ?? system.get(name).catch(() => undefined).then((key) => {
-        // The person can add one in another window.
-        if (!key) known.delete(name);
-        return key;
-      });
+      const key = known.get(checked(name)) ?? system.get(name);
       known.set(name, key);
+      // The person can add one in another window, or open the keychain.
+      const forget = () => void (known.get(name) === key && known.delete(name));
+      key.then((key) => key || forget(), forget);
       return key;
     },
     async set(name, key) {
@@ -140,6 +154,8 @@ export function openKeys(folder = join(homedir(), ".teletraan")): Keys {
     async remove(name) {
       known.delete(checked(name));
       await system.remove(name);
+      const left = await system.get(name).catch((error: Error) => error);
+      if (left !== undefined) throw new Error(`The key is still on this computer. ${left instanceof Error ? left.message : "Your keychain didn't delete it."}`);
     },
   };
 }

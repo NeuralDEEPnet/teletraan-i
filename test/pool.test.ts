@@ -1,72 +1,19 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { join, resolve } from "node:path";
-import { describe, test, type TestContext } from "node:test";
+import { join } from "node:path";
+import { describe, test } from "node:test";
 import { NoAnswer } from "../src/pool/ask.ts";
-import type { Keys } from "../src/pool/keys.ts";
-import { Pool, PoolEmpty, shorten, type Job } from "../src/pool/pool.ts";
+import { Pool, PoolEmpty, shorten } from "../src/pool/pool.ts";
 import { judge, lengthOf, midnight } from "../src/pool/rest.ts";
 import { fitting, isNear, knownSources, ranked, withMarks, type Source } from "../src/pool/sources.ts";
 import { openSwitchboard } from "../src/pool/switchboard.ts";
 import { fromPatch, itemsFor, messagesFor, rescued, toolsFor, toPatch, type Message, type Tool } from "../src/pool/translate.ts";
 import { adviceOn, describePool } from "../src/pool/words.ts";
-import { openPool } from "../src/providers/pool.ts";
-import type { AgentEvent, ApprovalRequest } from "../src/types.ts";
-import { findExecutable } from "../src/which.ts";
 import { fakeChat } from "./fake-models.ts";
-import { cleanEnv, putFiles, setup } from "./setup.ts";
-
-/** Keeps keys as the system's keychain does, but only for one test. */
-function memoryKeys(kept: Record<string, string> = {}): Keys & { kept: Record<string, string> } {
-  return { kept, get: async (name) => kept[name], set: async (name, key) => void (kept[name] = key), remove: async (name) => void delete kept[name] };
-}
-
-type Reply = { status?: number; headers?: Record<string, string>; body?: object; say?: string; call?: [name: string, given: object]; more?: object; breaks?: true };
-/** A service that answers as the test says, and remembers what it was asked. */
-async function service(t: TestContext, reply: (body: any, count: number) => Reply, models: object[] = [{ id: "one", context_length: 64_000 }]) {
-  const asked: { body: any; key?: string }[] = [];
-  const server = createServer(async (request: IncomingMessage, response: ServerResponse) => {
-    let text = "";
-    for await (const piece of request) text += piece;
-    if (request.method === "GET") return void response.end(JSON.stringify({ data: models }));
-    asked.push({ body: JSON.parse(text), key: request.headers.authorization?.replace("Bearer ", "") });
-    const { status = 200, headers = {}, body, say, call, more, breaks } = reply(asked.at(-1)!.body, asked.length);
-    if (status !== 200) return void response.writeHead(status, { "content-type": "application/json", ...headers }).end(JSON.stringify(body ?? {}));
-    response.writeHead(200, { "content-type": "text/event-stream" });
-    const send = (choice: object) => response.write(`data: ${JSON.stringify({ choices: [choice] })}\n\n`);
-    if (more) send({ delta: more });
-    if (say) send({ delta: { content: say } });
-    if (breaks) return void setTimeout(() => response.destroy(), 20);
-    if (call) send({ delta: { tool_calls: [{ index: 0, id: "x", type: "function", function: { name: call[0], arguments: JSON.stringify(call[1]) } }] } });
-    send({ delta: {}, finish_reason: "stop" });
-    response.end("data: [DONE]\n\n");
-  });
-  await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
-  t.after(() => {
-    server.closeAllConnections();
-    server.close();
-  });
-  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`, asked };
-}
-
-const free = (id: string, url: string, more: Partial<Source> = {}): Source => ({
-  id, name: id.toUpperCase(), kind: "free", url, learns: "no", keyPage: "https://example.com/keys", models: async () => [{ id: "one", room: 64_000 }], ...more,
-});
-const question = { input: [{ type: "message", role: "user", content: [{ type: "input_text", text: "Do it" }] }], tools: [{ type: "function", name: "exec_command", parameters: { type: "object", properties: { cmd: { type: "string" } } } }] };
-const said = (answered: { items: any[] }) => answered.items.flatMap(({ content = [] }) => content.map(({ text }: any) => text)).join("");
-
-function openPoolWith(t: TestContext, sources: Source[], more: Partial<Job> = {}) {
-  const { home } = setup(t);
-  const folder = join(home, ".teletraan");
-  putFiles(folder, { "pool.json": JSON.stringify({ sources: Object.fromEntries(sources.map(({ id }) => [id, { isOn: true }])) }) });
-  const keys = memoryKeys(Object.fromEntries(sources.map(({ id }) => [id, `key-of-${id}`])));
-  const pool = new Pool({ folder, keys, sources });
-  const told: string[] = [];
-  const job = (extra: Partial<Job> = {}): Job => ({ project: "/code/shop", read: () => undefined, agree: async () => assert.fail("asked for a yes"), tell: (text) => told.push(text), signal: new AbortController().signal, room: 64_000, ...more, ...extra });
-  return { pool, told, job, keys, folder, home };
-}
+import { free, memoryKeys, openPoolWith, question, said, service, work, type Reply } from "./fake-services.ts";
+import { putFiles, setup } from "./setup.ts";
 
 describe("free pool: who takes a job", { concurrency: true, timeout: 60_000 }, () => {
   test("it goes to the next AI when one is used up, says so, and leaves the first one alone until then", async (t) => {
@@ -156,7 +103,7 @@ describe("free pool: who takes a job", { concurrency: true, timeout: 60_000 }, (
     const { pool, job, folder } = openPoolWith(t, [learner]);
     for (const _ of [1, 2]) await assert.rejects(pool.open(job(answers(false)))(question), /You didn't want AIs from ONE that may learn/);
     assert.deepEqual([asked.length, questions], [0, 1], "a no counts as well, until Teletraan I is started again");
-    const again = new Pool({ folder, keys: memoryKeys(), sources: [learner] });
+    const again = new Pool({ folder, keys: memoryKeys({ one: "key-of-one" }), sources: [learner] });
     await Promise.all([1, 2].map(() => again.open(job(answers(true)))(question)));
     await again.open(job(answers(false)))(question);
     assert.deepEqual([asked.length, questions], [3, 2], "agents that ask at the same time share one question");
@@ -443,12 +390,9 @@ describe("free pool: between Codex and other AIs", () => {
     let count = 0;
     const { url, asked } = await service(t, ({ tools }) => (!tools ? { say: "SUMMED-UP" } : ++count > 24 ? { say: "All done." } : { call: ["write_file", { path: `${count}.txt`, content: `line ${count} `.repeat(500) }] }));
     const big = await service(t, () => ({ status: 429, headers: { "retry-after": "7200" } }));
-    const { pool, home, folder } = openPoolWith(t, [free("big", big.url, { models: async () => [{ id: "one", room: 100_000 }] }), free("small", url, { models: async () => [{ id: "one", room: 16_384 }] })]);
-    const events: AgentEvent[] = [];
-    putFiles(join(home, "work"), { "page.txt": "old" });
-    const run = openPool(pool, folder).start({ prompt: "TASK-WORD", cwd: join(home, "work"), readOnly: [], executable: findExecutable("codex", resolve("node_modules/.bin")), env: cleanEnv(home), approve: async () => ({ allow: false }), onEvent: (event) => events.push(event) });
-    assert.equal(await run.done, "completed", JSON.stringify(events.at(-1)));
-    assert.ok(existsSync(join(home, "work", "24.txt")));
+    const { outcome, last: end, cwd } = await work(openPoolWith(t, [free("big", big.url, { models: async () => [{ id: "one", room: 100_000 }] }), free("small", url, { models: async () => [{ id: "one", room: 16_384 }] })]), { "page.txt": "old" }, { prompt: "TASK-WORD" });
+    assert.equal(outcome, "completed", end);
+    assert.ok(existsSync(join(cwd, "24.txt")));
     const last = JSON.stringify(asked.at(-1)!.body.messages);
     assert.ok(last.includes("TASK-WORD") && last.includes("SUMMED-UP"), last.slice(0, 2000));
     assert.ok(asked.every(({ body }) => JSON.stringify(body).length < 16_384 * 3.4));
@@ -462,23 +406,20 @@ describe("free pool: between Codex and other AIs", () => {
 test("free pool: an agent asks the person before anything goes to an AI that may learn from it", { timeout: 60_000 }, async (t) => {
   const chat = await fakeChat({ write: "new.txt", content: "hi" });
   t.after(() => chat.close());
-  const { pool, home, folder } = openPoolWith(t, [free("one", `${chat.url}/v1`, { models: async () => [{ id: "one", room: 64_000, learns: true }] })]);
-  const work = async (project: string, allow: boolean) => {
-    const cwd = join(home, project);
-    putFiles(cwd, { "page.txt": "old" });
-    const [events, asked]: [AgentEvent[], ApprovalRequest[]] = [[], []];
-    const run = openPool(pool, folder).start({
-      prompt: "Do it", cwd, readOnly: [], executable: findExecutable("codex", resolve("node_modules/.bin")), env: cleanEnv(home),
-      approve: async (request) => (asked.push(request), { allow }), onEvent: (event) => events.push(event),
-    });
-    return { outcome: await run.done, asked: asked.map(({ action, detail }) => `${action}: ${detail}`), events, hasWorked: existsSync(join(cwd, "new.txt")) };
+  const own = openPoolWith(t, [free("one", `${chat.url}/v1`, { models: async () => [{ id: "one", room: 64_000, learns: true }] })]);
+  putFiles(own.home, { "notes/other-client.txt": "secret" });
+  const agent = async (project: string, allow: boolean) => {
+    const { asked, cwd, ...rest } = await work(own, { "page.txt": "old" }, { project, allow });
+    return { ...rest, asked: asked.map(({ action, detail }) => `${action}: ${detail}`), reasons: asked.map(({ reason }) => reason), hasWorked: existsSync(join(cwd, "new.txt")) };
   };
-  const refused = await work("first", false);
+  const refused = await agent("first", false);
   assert.deepEqual([refused.outcome, refused.hasWorked, chat.requests.length], ["failed", false, 0]);
-  assert.deepEqual(refused.asked, ["free AI that may learn from this project: Use free AIs from ONE that may learn from this project."]);
-  assert.match(JSON.stringify(refused.events.at(-1)), /You didn't want AIs from ONE that may learn from this project\./);
-  const allowed = await work("second", true);
+  assert.deepEqual(refused.asked, ["AI that may learn from this project: Use AIs from ONE that may learn from this project."]);
+  assert.match(refused.reasons[0]!, /your task, the files that it reads, and the notes/);
+  assert.match(refused.last, /You didn't want AIs from ONE that may learn from this project\./);
+  const allowed = await agent("second", true);
   assert.deepEqual([allowed.outcome, allowed.asked.length, allowed.hasWorked], ["completed", 1, true], JSON.stringify(allowed.events));
+  for (const request of chat.requests) assert.ok(!/environment_context|other-client|notes/.test(request), "nobody hears what else is on this computer");
 });
 
 test("free pool: only Codex can ask the switchboard, and only one thing", { timeout: 20_000 }, async () => {
