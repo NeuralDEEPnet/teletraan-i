@@ -18,7 +18,7 @@ jobs:
         shell: bash
         run: |
           curl -fsSL -o ollama.zip https://github.com/ollama/ollama/releases/latest/download/ollama-windows-${{ matrix.kind }}.zip
-          mkdir -p /c/ollama && tar.exe -xf ollama.zip -C 'C:\ollama' && rm ollama.zip
+          mkdir -p /c/ollama && /c/Windows/System32/tar.exe -xf ollama.zip -C 'C:\ollama' && rm ollama.zip
           npm install --no-save playwright-core@1.66.1
           git archive --format=tar.gz --prefix=teletraan-i/ --output=program.tar.gz HEAD
       - shell: powershell
