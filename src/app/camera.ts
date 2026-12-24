@@ -76,11 +76,17 @@ export function openCamera(folder: string, flags: string[] = []): Camera & { clo
     await endTree(mine.child);
   }
 
+  const open = async (): Promise<Viewer> => {
+    const mine = (viewer ??= start());
+    await mine.isReady;
+    return mine;
+  };
+
   return {
     async look(what) {
       clearTimeout(idle);
-      const { child, isReady, waiting } = (viewer ??= start());
-      await isReady;
+      // On a very busy computer, it can give up while it starts. A second try gets there.
+      const { child, waiting } = await open().catch(open);
       const id = ++lastId;
       try {
         return await new Promise<Seen>((resolve, reject) => {

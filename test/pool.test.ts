@@ -8,10 +8,10 @@ import { NoAnswer } from "../src/pool/ask.ts";
 import type { Keys } from "../src/pool/keys.ts";
 import { Pool, PoolEmpty, shorten, type Job } from "../src/pool/pool.ts";
 import { judge, lengthOf, midnight } from "../src/pool/rest.ts";
-import { isNear, knownSources, ranked, withMarks, type Source } from "../src/pool/sources.ts";
+import { fitting, isNear, knownSources, ranked, withMarks, type Source } from "../src/pool/sources.ts";
 import { openSwitchboard } from "../src/pool/switchboard.ts";
 import { fromPatch, itemsFor, messagesFor, rescued, toolsFor, toPatch, type Message, type Tool } from "../src/pool/translate.ts";
-import { describePool } from "../src/pool/words.ts";
+import { adviceOn, describePool } from "../src/pool/words.ts";
 import { openPool } from "../src/providers/pool.ts";
 import type { AgentEvent, ApprovalRequest } from "../src/types.ts";
 import { findExecutable } from "../src/which.ts";
@@ -390,6 +390,49 @@ describe("free pool: between Codex and other AIs", () => {
   test("better models come first, and those that may learn come last", () => {
     const models = ["qwen3.5:4b", "tiny", "qwen3.8:27b", "mimo-v2.6:9b"].map((id) => ({ id, room: 1 }));
     assert.deepEqual(ranked([{ id: "qwen9", room: 1, learns: true }, ...models], [/^qwen3\.8/, /^mimo/, /^qwen/]).map(({ id }) => id), ["qwen3.8:27b", "mimo-v2.6:9b", "qwen3.5:4b", "tiny", "qwen9"]);
+  });
+
+  test("LM Studio loads a model once, with enough room for an agent", async (t) => {
+    const loads: any[] = [];
+    let loaded: object[] = [];
+    const models = () => [{ type: "llm", key: "qwen/qwen3.5-4b", max_context_length: 262_144, loaded_instances: loaded, capabilities: { trained_for_tool_use: true } }, { type: "embedding", key: "nomic" }];
+    const server = createServer(async (request, response) => {
+      let text = "";
+      for await (const piece of request) text += piece;
+      if (request.url === "/api/v1/models") return void response.end(JSON.stringify({ models: models() }));
+      if (request.url === "/api/v1/models/load") {
+        loads.push(JSON.parse(text));
+        await new Promise((done) => setTimeout(done, 100));
+        loaded = [{ id: "qwen/qwen3.5-4b", config: { context_length: loads[0].context_length } }];
+        return void response.end("{}");
+      }
+      response.writeHead(200, { "content-type": "text/event-stream" }).end(`data: ${JSON.stringify({ choices: [{ delta: { content: "Done." }, finish_reason: "stop" }] })}\n\n`);
+    });
+    await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+    t.after(() => (server.closeAllConnections(), server.close()));
+    const lmStudio = { ...knownSources.find(({ id }) => id === "lmstudio")!, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1` };
+    const { pool, job } = openPoolWith(t, [lmStudio]);
+    const answers = await Promise.all([1, 2].map(() => pool.open(job())(question)));
+    assert.deepEqual(answers.map(said), ["Done.", "Done."]);
+    assert.equal(loads.length, 1);
+    assert.equal(loads[0].model, "qwen/qwen3.5-4b");
+    assert.ok(loads[0].context_length >= 16_384);
+    // The person can have loaded it for a short chat.
+    loaded = [{ id: "qwen/qwen3.5-4b", config: { context_length: 4096 } }];
+    await assert.rejects(openPoolWith(t, [lmStudio]).pool.open(job())(question), /can only hold 4,096 tokens now/);
+    assert.equal(loads.length, 1);
+  });
+
+  test("somebody without an AI on their computer hears of one that fits it", async (t) => {
+    const gigabyte = 1024 ** 3;
+    assert.deepEqual([4, 8, 16, 64].map((memory) => fitting(memory * gigabyte)?.model), [undefined, "qwen3.5:4b", "mimo-v2.6:9b", "qwen3.8:27b"]);
+    const nobody: Source = { ...free("ollama", "http://127.0.0.1:9/v1"), kind: "here", models: async () => assert.fail("not there") };
+    const { pool } = openPoolWith(t, [nobody]);
+    const views = await pool.view();
+    assert.match(adviceOn(views, 16 * gigabyte)!, /ollama\.com\/download.*ollama pull mimo-v2\.6:9b\. That downloads 7 GB/);
+    assert.equal(adviceOn(views, 4 * gigabyte), undefined, "nothing fits a very small computer");
+    const { pool: other } = openPoolWith(t, [{ ...nobody, models: async () => [] }]);
+    assert.equal(adviceOn(await other.view(), 16 * gigabyte), undefined);
   });
 
   test("what still doesn't fit is not cut in the middle", () => {

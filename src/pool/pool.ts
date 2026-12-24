@@ -99,6 +99,10 @@ const nameOf = ({ source, model }: Route) => `${model.id} ${whereOf(source)}`;
 /** About how many tokens something is. Code has more of them for its length than prose. */
 const sizeOf = (value: unknown) => Math.ceil(JSON.stringify(value).length / 3.4);
 
+/** Waits for something that somebody else may still need, but not longer than this agent works. */
+const unlessStopped = <T>(work: Promise<T>, signal: AbortSignal): Promise<T> =>
+  Promise.race([work, new Promise<never>((_, reject) => (signal.aborted ? reject(signal.reason) : signal.addEventListener("abort", () => reject(signal.reason), { once: true })))]);
+
 export interface PoolOptions {
   folder?: string;
   keys?: Keys;
@@ -337,20 +341,18 @@ export class Pool {
   async #mayLearn(source: Source, job: Job): Promise<boolean> {
     const question = `${source.id} ${job.project}`;
     for (;;) {
+      job.signal.throwIfAborted();
       if ((await this.#settings()).mayLearn[job.project]?.includes(source.id)) return true;
-      const asked = this.#answers.get(question);
-      const answer = asked ?? (async () => {
+      const answer = this.#answers.get(question) ?? (async () => {
         const allow = await job.agree(source);
-        // Nobody answered, if the agent was stopped before that.
-        if (job.signal.aborted) return undefined;
+        // Nobody answered, if the agent was stopped before that. Then the next one asks.
+        if (job.signal.aborted) return void this.#answers.delete(question);
         if (allow) await this.#change(({ mayLearn }) => void (mayLearn[job.project] = [...new Set([...(mayLearn[job.project] ?? []), source.id])]));
         return allow;
       })();
       this.#answers.set(question, answer);
-      const said = await answer;
+      const said = await unlessStopped(answer, job.signal);
       if (said !== undefined) return said;
-      if (!asked) this.#answers.delete(question);
-      job.signal.throwIfAborted();
     }
   }
 
@@ -376,6 +378,8 @@ export class Pool {
       const setup = (await this.#settings()).sources[source.id];
       // It can take minutes to load a model, or to read a long conversation without a graphics card.
       const ask = { ...(await this.#askFor(source, setup)), signal, patience: source.kind === "here" ? 30 * minutes : 5 * minutes };
+      if (source.kind === "here" && model.room < 8000) throw new NoAnswer(413, {}, `It can only hold ${model.room.toLocaleString("en")} tokens now, which is too little for an agent. Load it again with a larger context, such as ${(32_768).toLocaleString("en")}`);
+      if (source.prepare) await unlessStopped(source.prepare(ask, model), signal);
       const offered = toolsFor(tools, model.sees === true);
       const spoken = messagesFor(input, { route: isPlain ? "" : id, sees: model.sees === true });
       const adapted = source.adapt?.(spoken) ?? spoken;

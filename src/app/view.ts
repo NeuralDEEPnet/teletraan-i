@@ -26,6 +26,8 @@ export interface ToolsView {
   gitHubSignIn?: { code?: string };
   /** Every AI that can be in the free pool. Missing until the person looks at it. */
   pool?: PoolRow[];
+  /** What somebody can do who has no AI on their own computer yet. */
+  poolAdvice?: string;
 }
 
 /** One AI of the free pool, or one that could be in it, in words for a person. */

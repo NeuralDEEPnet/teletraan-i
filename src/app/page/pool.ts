@@ -83,13 +83,13 @@ export function poolPage(close: () => void): ComponentChild[] {
   const [inPool, canJoin, missing, named] = [those("in the pool"), those("can join"), those("missing"), those("named")];
   return [
     h("h2", { tabIndex: -1, autofocus: true }, "Free pool"),
-    h("p", null, "AIs that cost nothing, in one place. A job goes to the first one that can take it, and on to the next when that one is used up."),
+    h("p", null, "AIs that cost nothing, in one place. A job goes to the first one that can take it, and on to the next when that one is used up. Most are slower and make more mistakes than Claude Code or Codex, so give them small, clear jobs."),
     !view.pool && h("p", { class: "quiet" }, "Looking for them."),
     view.pool && [
       h("h3", null, inPool.length > 0 ? "In the pool, in this order" : "Nothing is in the pool yet"),
       inPool.length > 0 && h("ol", null, inPool.map((one, index) => row(one, { isFirst: index === 0 }))),
       canJoin.length > 0 && [h("h3", null, "Can join"), h("ul", null, canJoin.map((one) => row(one, { isUrgent: inPool.length === 0 })))],
-      missing.length > 0 && [h("h3", null, "On your own computer"), h("p", { class: "quiet" }, `Not found: ${new Intl.ListFormat("en").format(missing.map(({ name }) => name))}. Start one of these programs, and it joins by itself.`)],
+      missing.length > 0 && [h("h3", null, "On your own computer"), h("p", { class: "quiet" }, `Not found: ${new Intl.ListFormat("en").format(missing.map(({ name }) => name))}. Start one of these programs, and it joins by itself.`), view.poolAdvice && h("p", { class: "quiet" }, view.poolAdvice)],
       h("details", { open: named.some(({ isOn }) => isOn) || undefined }, h("summary", null, "Others, which cost money or are only for a trial"),
         h("p", { class: "quiet" }, "One of these gets a job only if you name it as the model when you launch an agent."), h("ul", null, named.map((one) => row(one)))),
     ],

@@ -5,7 +5,7 @@ import { aboutAsking, clean } from "../console.ts";
 import { lookAt } from "../core.ts";
 import { askWhatIsLeft } from "../plan.ts";
 import type { Pool } from "../pool/pool.ts";
-import { beforeYouConnect, changePool, placeOf, privacyOf, standingOf } from "../pool/words.ts";
+import { adviceOn, beforeYouConnect, changePool, placeOf, privacyOf, standingOf } from "../pool/words.ts";
 import { canMakeSandbox, pool as ownPool, providers, sandboxStep } from "../room.ts";
 import { commandFor, installWith } from "../which.ts";
 import type { PoolRow, ToolCalls, ToolsView, ToolView } from "./view.ts";
@@ -29,6 +29,7 @@ export interface Toolbox {
 export function openToolbox(onChange: () => void, pool: Pool = ownPool): Toolbox {
   let tools: ToolView[] = providers.map(({ id, name, commands, helperOnly, isLast, setUp }) => ({ id, name, commands, helperOnly, isLast, setUp, state: "looking" }));
   let inPool: PoolRow[] | undefined;
+  let poolAdvice: string | undefined;
   const pages = new Map<string, Record<"key" | "terms", string | undefined>>();
   let missingStep: string | undefined;
   let measuredAt = 0;
@@ -63,6 +64,7 @@ export function openToolbox(onChange: () => void, pool: Pool = ownPool): Toolbox
   async function lookAtPool(): Promise<void> {
     const views = await pool.view();
     views.forEach(({ id, keyPage, terms }) => pages.set(id, { key: keyPage, terms }));
+    poolAdvice = adviceOn(views);
     inPool = views.map((view) => {
       const { id, name, kind, state, isOn, model, models, needs } = view;
       const { terms, ...others } = view;
@@ -135,7 +137,7 @@ export function openToolbox(onChange: () => void, pool: Pool = ownPool): Toolbox
   }
 
   return {
-    view: () => ({ tools: tools.map((tool) => ({ ...tool, signingIn: signIns.has(tool.id), installing: installs.get(tool.id) })), missingStep, aboutAsking: aboutAsking(tools), gitHubSignIn: signIns.has(github.id) ? { code: signIns.get(github.id)!.code } : undefined, pool: inPool }),
+    view: () => ({ tools: tools.map((tool) => ({ ...tool, signingIn: signIns.has(tool.id), installing: installs.get(tool.id) })), missingStep, aboutAsking: aboutAsking(tools), gitHubSignIn: signIns.has(github.id) ? { code: signIns.get(github.id)!.code } : undefined, pool: inPool, poolAdvice }),
     calls: {
       signIn,
       install,

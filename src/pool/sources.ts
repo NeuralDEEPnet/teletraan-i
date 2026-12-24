@@ -64,6 +64,8 @@ export interface Source {
   models(ask: Ask): Promise<Model[]>;
   /** Makes sure that the key works, if a look at the models doesn't tell. */
   test?(ask: Ask): Promise<void>;
+  /** Gets a model ready before it is asked. */
+  prepare?(ask: Ask, model: Model): Promise<void>;
   /** What to send besides the usual. */
   extra?(model: Model): Record<string, unknown>;
   /** Changes what only this service wants in another way. */
@@ -102,6 +104,10 @@ const gigabyte = 1024 ** 3;
 /** How much of a conversation a model on this computer should hold. More takes more memory, and with less an agent forgets too soon. */
 export const roomHere = (memory = totalmem()): number => (memory > 40 * gigabyte ? 65_536 : memory > 11 * gigabyte ? 32_768 : 16_384);
 
+/** A model for this computer, for somebody who has none yet. Each of the two smaller ones found and mended a bug on a computer without a graphics card. */
+export const fitting = (memory = totalmem()): { model: string; gigabytes: number } | undefined =>
+  memory > 40 * gigabyte ? { model: "qwen3.8:27b", gigabytes: 18 } : memory > 14 * gigabyte ? { model: "mimo-v2.6:9b", gigabytes: 7 } : memory > 7 * gigabyte ? { model: "qwen3.5:4b", gigabytes: 3 } : undefined;
+
 /** Ollama says of each model what it can do. Its models in the cloud cost money, so they are left out. */
 async function ollamaModels({ url, patience }: Ask): Promise<Model[]> {
   const [{ models = [] }, { models: loaded = [] }] = await Promise.all([read({ url: `${url}/api/tags`, patience }), read({ url: `${url}/api/ps`, patience })]);
@@ -115,9 +121,9 @@ async function ollamaModels({ url, patience }: Ask): Promise<Model[]> {
     });
 }
 
-/** LM Studio holds little unless it is told to load a model with more. */
+const lmStudioList = (url: string) => url.replace(/\/v1$/, "/api/v1/models");
 async function lmStudioModels(ask: Ask): Promise<Model[]> {
-  const { models = [] } = await read({ ...ask, url: ask.url.replace(/\/v1$/, "/api/v1/models") });
+  const { models = [] } = await read({ ...ask, url: lmStudioList(ask.url) });
   return models.filter(({ type, capabilities }: any) => type === "llm" && capabilities?.trained_for_tool_use !== false).map(({ key, max_context_length, loaded_instances = [], capabilities }: any) => ({
     id: loaded_instances[0]?.id ?? key,
     room: loaded_instances[0]?.config?.context_length ?? Math.min(max_context_length ?? Infinity, roomHere()),
@@ -125,12 +131,27 @@ async function lmStudioModels(ask: Ask): Promise<Model[]> {
   }));
 }
 
+/** What LM Studio loads right now. Without this, it would load a model twice for two agents. */
+const loading = new Map<string, Promise<void>>();
+/** Has LM Studio load a model with enough room for an agent. By itself, it would give it only as much as a short chat needs. */
+function loadThere({ url, patience }: Ask, { id, room }: Model): Promise<void> {
+  const list = lmStudioList(url);
+  const load = async () => {
+    const { models = [] } = await read({ url: list });
+    const isLoaded = models.some(({ key, loaded_instances: loaded = [] }: any) => (key === id && loaded.length > 0) || loaded.some((one: any) => one.id === id));
+    if (!isLoaded) await read({ url: `${list}/load`, body: { model: id, context_length: room }, patience });
+  };
+  const work = loading.get(`${list} ${id}`) ?? load().finally(() => loading.delete(`${list} ${id}`));
+  loading.set(`${list} ${id}`, work);
+  return work;
+}
+
 const localWanted = [/^muse-glimmer/, /^qwen3\.8/, /^qwen4/, /^devstral/, /^gpt-oss/, /^mimo/, /^qwen3\.5/, /^glm/, /^gemma4/, /^granite4/];
 
 /** Programs that run AIs on the person's own computer, by where they answer. */
 const here: Source[] = [
   { id: "ollama", name: "Ollama", kind: "here", url: "http://127.0.0.1:11434", isOllama: true, learns: "no", wanted: localWanted, models: ollamaModels },
-  { id: "lmstudio", name: "LM Studio", kind: "here", url: "http://127.0.0.1:1234/v1", learns: "no", wanted: localWanted.map(({ source }) => new RegExp(source.slice(1))), models: lmStudioModels },
+  { id: "lmstudio", name: "LM Studio", kind: "here", url: "http://127.0.0.1:1234/v1", learns: "no", wanted: localWanted.map(({ source }) => new RegExp(source.slice(1))), models: lmStudioModels, prepare: loadThere },
   {
     id: "llamacpp", name: "llama.cpp", kind: "here", url: "http://127.0.0.1:9931/v1", learns: "no",
     async models(ask) {

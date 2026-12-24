@@ -1,12 +1,25 @@
 import type { Pool, SourceView } from "./pool.ts";
-import { termsRead } from "./sources.ts";
+import { fitting, termsRead } from "./sources.ts";
 
 // What a person reads about the free pool. The app and the command line say the same.
 
 const timeOf = (at: string) => new Date(at).toLocaleString([], { hour: "2-digit", minute: "2-digit", ...(new Date(at).toDateString() !== new Date().toDateString() && { weekday: "long" }) });
 
+/** How to get a model that fits this computer. */
+const howToPull = (memory?: number, fits = fitting(memory)) => fits && `ollama pull ${fits.model}. That downloads ${fits.gigabytes} GB, and it fits this computer.`;
+
+/** What somebody can do who has no AI on their own computer yet. Missing if one is there, or if this computer is too small for that. */
+export function adviceOn(views: SourceView[], memory?: number): string | undefined {
+  const isThere = views.some((view) => view.kind === "here" && placeOf(view) === "in the pool");
+  const pull = howToPull(memory);
+  return isThere || !pull ? undefined : `If you have none of them, Ollama is the easiest. Get it from https://ollama.com/download, and then type in a terminal: ${pull}`;
+}
+
+/** What to expect of them. */
+const honestly = "Most are slower and make more mistakes than Claude Code or Codex, so give them small, clear jobs.";
+
 /** How one of them is doing. */
-export function standingOf({ kind, state, name, model, models, until, left, isOwn }: SourceView): string {
+export function standingOf({ id, kind, state, name, model, models, until, left, isOwn }: SourceView): string {
   const more = models.length > 1 ? `, and ${models.length - 1} more` : "";
   const isHere = kind === "here" && !isOwn;
   return {
@@ -15,7 +28,7 @@ export function standingOf({ kind, state, name, model, models, until, left, isOw
     off: isHere ? "Switched off." : "Not connected.",
     silent: isHere ? "Not found." : `${name} doesn't answer.`,
     "key refused": "It no longer takes your key.",
-    empty: kind === "here" ? "It has no model that can work as an agent." : "It has no model for you now.",
+    empty: kind === "here" ? `It has no model that can work as an agent.${id === "ollama" && howToPull() ? ` To get one, type in a terminal: ${howToPull()}` : ""}` : "It has no model for you now.",
   }[state];
 }
 
@@ -41,9 +54,9 @@ export function describePool(views: SourceView[], clean: (text: string) => strin
   const row = (view: SourceView, mark = "") => `  ${mark}${view.id.padEnd(width)}${clean(standingOf(view))}\n${" ".repeat(2 + mark.length + width)}${view.state === "off" && view.gives ? `${view.gives} ` : ""}${privacyOf(view)}.`;
   const notYet = named.filter(({ isOn }) => !isOn).map(({ id }) => id);
   return [
-    ...(inPool.length > 0 ? ["The free pool. A job goes to the first AI here that can take it, and on to the next when that one is used up.", ...inPool.map((view, index) => row(view, `${index + 1}  `))] : ["There is nothing in the free pool yet."]),
+    ...(inPool.length > 0 ? ["The free pool. A job goes to the first AI here that can take it, and on to the next when that one is used up.", honestly, ...inPool.map((view, index) => row(view, `${index + 1}  `))] : ["There is nothing in the free pool yet."]),
     ...(canJoin.length > 0 ? ["\nCan join. They cost nothing. A service needs an account of your own.", ...canJoin.map((view) => row(view))] : []),
-    ...(missing.length > 0 ? [`\nNot found on this computer: ${missing.map(({ name }) => name).join(", ")}. Start one of these programs, and it joins by itself.`] : []),
+    ...(missing.length > 0 ? [`\nNot found on this computer: ${missing.map(({ name }) => name).join(", ")}. Start one of these programs, and it joins by itself.`, ...[adviceOn(views) ?? []].flat()] : []),
     "\nThese cost money, or are only for a trial. One of them gets a job only if you name it, such as with --model.",
     ...named.filter(({ isOn }) => isOn).map((view) => row(view)),
     ...(notYet.length > 0 ? [`  Not connected: ${notYet.join(", ")}`] : []),
