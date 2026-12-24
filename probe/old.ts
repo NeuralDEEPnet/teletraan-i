@@ -89,7 +89,11 @@ for (const [name, trial] of trials) {
     const body = JSON.parse(requests[0]);
     const texts = body.input.flatMap((item: any) => (item.content ?? []).map((part: any) => part.text ?? ""));
     for (const text of texts.filter((text: string) => /sandbox|approval/i.test(text))) console.log(`   told: ${JSON.stringify(text.slice(0, 1300))}`);
-    console.log(`   tools: ${JSON.stringify((body.tools ?? []).map((tool: any) => tool.name))} ${[...new Set(JSON.stringify(body.tools).match(/### `[\w.]+`|function \w+\(|\b\w+\(args|\btools\.\w+/g) ?? [])].join(" ")}`);
+    const { input, ...rest } = body;
+    console.log(`   request: ${Object.keys(rest).join(" ")}; items: ${input.map(({ type, role }: any) => role ?? type).join(" ")}`);
+    const all = requests[0].replaceAll("\\n", "\n");
+    console.log(`   tools: ${[...new Set(all.match(/(?<="name":")[a-z_]+(?=")|(?<=### `)[\w.]+(?=`)|(?<=\b)[a-z_]+(?=\(args)/g) ?? [])].join(" ")}`);
+    console.log(`   names view_image: ${all.includes("view_image")}, image generation: ${/image_gen|imagegen/.test(all)}`);
   }
   await attempt("change a file with line ends of Windows", () => patch("*** Update File: windows.txt", "@@", " one", "-two", "+TWO"), false, {}, ["windows.txt"]);
   await attempt("add a file", () => ({ write: "new.txt", content: "hi" }), false, {}, ["new.txt"]);
