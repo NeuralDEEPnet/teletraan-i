@@ -133,6 +133,8 @@ export interface Provider {
   commands?: "ask" | "elsewhere";
   /** Set when it can work for the coordinator, but can't be it. */
   helperOnly?: true;
+  /** Set when others go first, wherever Teletraan I chooses a tool by itself. */
+  isLast?: true;
   /** Where the person gets the provider's own program. */
   website: string;
   /** The maker's own installer, as one line for the shell of each system. */

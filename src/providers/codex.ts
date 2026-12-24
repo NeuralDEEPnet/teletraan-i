@@ -70,7 +70,7 @@ const isTemporary = (origin: string | undefined) => isBelow(["/tmp", tmpdir()], 
 const isOpenOnMac = (origin: string | undefined) => process.platform === "darwin" && isBelow(["/tmp", "/var/tmp"], origin);
 
 /** What Codex may do without asking. These win over the user's own Codex settings. */
-const limits = (options: RunOptions, env: NodeJS.ProcessEnv, programs: string[], userConfig: any, hasGate: boolean, isContained: boolean) => ({
+const limits = (options: RunOptions, env: NodeJS.ProcessEnv, programs: string[], userConfig: any, hasGate: boolean, isContained: boolean, hasSearch: boolean) => ({
   features: { [gateFeature]: true },
   ...(isContained && { windows: { sandbox: "mxc" } }),
   default_permissions: "teletraan",
@@ -94,7 +94,7 @@ const limits = (options: RunOptions, env: NodeJS.ProcessEnv, programs: string[],
   // MCP servers reach outside the copy.
   mcp_servers: Object.fromEntries(Object.keys(userConfig.mcp_servers ?? {}).map((name) => [name, { enabled: false }])),
   // Search OpenAI's own index. A live search could carry data out.
-  web_search: "cached",
+  web_search: hasSearch ? "cached" : "disabled",
   // Keep keys out of the commands it runs.
   shell_environment_policy: { ignore_default_excludes: false, exclude: secretNames(env) },
 });
@@ -173,8 +173,8 @@ const switchedOff = ["hooks", "apps", "plugins"].flatMap((feature) => ["--disabl
 const ownEnv = (env = process.env) => agentEnv(env, /^(OPENAI|CODEX)_/);
 
 /** Starts `codex app-server`. The account tells how the person is signed in, and is undefined if they aren't. */
-function open(executable: string, cwd: string, env: NodeJS.ProcessEnv, handlers?: Handlers) {
-  const server = connect([...commandFor(executable), "app-server", ...switchedOff], cwd, env, handlers);
+function open(executable: string, cwd: string, env: NodeJS.ProcessEnv, handlers?: Handlers, more: string[] = []) {
+  const server = connect([...commandFor(executable), "app-server", ...switchedOff, ...more], cwd, env, handlers);
   const signedIn = async (): Promise<string | undefined> => {
     await server.call("initialize", {
       clientInfo: { name: "teletraan_i", title: "Teletraan I", version: "0.0.1" },
@@ -199,10 +199,157 @@ function open(executable: string, cwd: string, env: NodeJS.ProcessEnv, handlers?
   return { ...server, signedIn, isOn };
 }
 
-/** Drives the user's own Codex through `codex app-server`. Sign-in stays inside Codex. */
 /** Its models write code that calls the tools, and there the picture comes as one very long line of text. */
 export const howToSee = 'From code, the answer is a text with the picture as its last line. To see it, write: const lines = answer.split("\\n"); image(lines.pop()); text(lines.join("\\n"));';
 
+/** What is different when Codex works with the models of others. It then has a home of its own, away from the person's account and settings. */
+export interface OtherModels {
+  /** Settings for the program, as arguments. */
+  settings: string[];
+  env: NodeJS.ProcessEnv;
+}
+
+/** Runs one task with Codex, with every limit that Teletraan I sets. */
+export function runCodex(options: RunOptions, others?: OtherModels): AgentRun {
+  const own = { ...ownEnv(options.env), ...others?.env };
+  const env = { ...own, ...(options.packages && { ...storesIn(options.packages.folder, own), ...(isTemporary(options.origin) && { TMPDIR: options.packages.folder }) }) };
+  const executable = options.executable ?? findExecutable("codex", pathOf(env));
+  const abort = new AbortController();
+  const fileChanges = new Map<string, FileChange>();
+  let threadId: string | undefined;
+  let turnId: string | undefined;
+  /** When a used up plan has something left again, as an ISO time. */
+  let fullAgain: string | undefined;
+  let stopping = false;
+  let settled = false;
+  let settle!: (outcome: Outcome) => void;
+  const done = new Promise<Outcome>((resolve) => (settle = resolve));
+
+  const finish = async (outcome: Outcome, message?: string, usedUp?: UsedUp) => {
+    if (settled) return;
+    settled = true;
+    abort.abort();
+    await server.close();
+    const result = stopping ? "stopped" : outcome;
+    options.onEvent({ type: "finished", outcome: result, message: stopping ? undefined : message, usedUp });
+    settle(result);
+  };
+
+  const runHostTool = async ({ tool: name, arguments: given }: any): Promise<{ success: boolean; text: string; picture?: Buffer }> => {
+    const tool = options.tools?.find((tool) => tool.name === name);
+    if (!tool) return { success: false, text: `There is no tool called ${name}` };
+    const input = z.object(tool.input).safeParse(given);
+    if (!input.success) return { success: false, text: z.prettifyError(input.error) };
+    return tool.run(input.data).then((answer) => ({ success: true, ...(typeof answer === "string" ? { text: answer } : answer) }), (error: Error) => ({ success: false, text: error.message }));
+  };
+
+  const onRequest = async ({ method, params }: Request) => {
+    if (method === "item/tool/call") {
+      const { success, text, picture } = await runHostTool(params);
+      const image = picture && [{ type: "inputImage", imageUrl: `data:image/jpeg;base64,${picture.toString("base64")}` }];
+      return { success, contentItems: [{ type: "inputText", text }, ...(image ?? [])] };
+    }
+    if (method !== "item/commandExecution/requestApproval" && method !== "item/fileChange/requestApproval") {
+      // Anything we do not understand is refused, never waved through.
+      throw new Error(`Unsupported request: ${method}`);
+    }
+    // Where Codex has no sandbox, it asks before every change, also in the copy that is there to be changed.
+    if (method === "item/fileChange/requestApproval" && fileChanges.get(params.itemId)?.isOwn && !params.grantRoot) return { decision: "accept" };
+    const detail = describe(params, fileChanges);
+    const request: ApprovalRequest = {
+      action: method === "item/fileChange/requestApproval" ? "file change" : params.kind === "writeStdin" ? "terminal input" : "command",
+      detail: detail ?? "Refused, because Codex did not say what this would do.",
+      reason: params.reason ?? undefined,
+      cwd: params.cwd ?? options.cwd,
+    };
+    // Nobody can approve what they cannot see.
+    const approve = detail ? options.approve : async () => ({ allow: false as const });
+    const answer = await ask({ ...options, approve }, request, abort.signal);
+    if (!answer.allow && answer.reason) {
+      const input = [{ type: "text", text: `The person said no: ${answer.reason}` }];
+      // Before the answer itself, because the turn can be over soon after that. The agent reads both together.
+      await server.call("turn/steer", { threadId: params.threadId, expectedTurnId: params.turnId, input }).catch(() => {});
+    }
+    return { decision: answer.allow ? "accept" : "decline" };
+  };
+
+  const onNotification = (method: string, params: any) => {
+    // Subagents run in threads of their own. Their commands are shown, but only the main thread ends the run.
+    const isMain = params?.threadId === threadId;
+    const item = params?.item;
+    if (method === "item/completed" && item.type === "agentMessage" && isMain) {
+      options.onEvent({ type: "text", text: item.text });
+    } else if (method === "item/started" && item.type === "commandExecution") {
+      options.onEvent({ type: "tool", tool: "command", detail: withoutShell(item.command) });
+    } else if (method === "item/started" && item.type === "fileChange") {
+      const detail = item.changes
+        .map(({ kind, path, diff }: any) => `${kind.type} ${showPath(path)}\n${diff}${kind.move_path ? `\nmoves to ${showPath(kind.move_path)}` : ""}`)
+        .join("\n");
+      fileChanges.set(item.id, { detail, isOwn: item.changes.every(({ kind, path }: any) => [path, kind.move_path].every((place) => !place || isOwn(options.cwd, place))) });
+      options.onEvent({ type: "tool", tool: "file change", detail });
+    } else if (method === "turn/started" && isMain) {
+      turnId = params.turn.id;
+    } else if (method === "turn/completed" && isMain) {
+      const { status, error } = params.turn;
+      const usedUp = error?.codexErrorInfo === "usageLimitExceeded" ? { until: fullAgain } : undefined;
+      void finish(status === "completed" ? "completed" : status === "interrupted" ? "stopped" : "failed", error?.message, usedUp);
+    } else if (method === "account/rateLimits/updated") {
+      // A plan can have two limits, such as for five hours and for a week. The later one counts.
+      const { primary, secondary } = params.rateLimits;
+      const ends = [primary, secondary].flatMap((limit) => (limit?.usedPercent >= 100 && limit.resetsAt ? limit.resetsAt : []));
+      fullAgain = ends.length > 0 ? new Date(Math.max(...ends) * 1000).toISOString() : undefined;
+    }
+  };
+
+  const server = open(executable, options.cwd, env, { onRequest, onNotification }, others?.settings);
+  void server.ended.then((reason) => finish("failed", reason));
+
+  void (async () => {
+    if (options.kept?.some(isAlwaysOpen)) return finish("failed", "Codex can always read this folder, because the system keeps its programs or settings there. So it could also read what no agent should get. Use Claude Code here, or move your files somewhere else.");
+    if (!(await server.signedIn())) return finish("failed", "Codex is not signed in. To sign in, type: /login codex");
+    // Without a folder, this leaves out the repo's own settings, which we don't load either.
+    const { config } = await server.call("config/read", { includeLayers: false });
+    const hasGate = options.packages?.gate !== undefined && (await server.isOn(gateFeature).catch(() => undefined)) !== undefined;
+    const started = await server.call(options.resume ? "thread/resume" : "thread/start", {
+      threadId: options.resume,
+      cwd: options.cwd,
+      model: options.model,
+      developerInstructions: [config.developer_instructions, options.instructions].filter(Boolean).join("\n\n"),
+      permissions: "teletraan",
+      approvalPolicy: "on-request",
+      approvalsReviewer: "user",
+      dynamicTools: options.tools?.map(({ name, description, input, isVisual }) => ({
+        type: "function", name, description: isVisual && !others ? `${description} ${howToSee}` : description, inputSchema: z.toJSONSchema(z.object(input)),
+      })),
+      config: limits(options, env, programFolders(server.pid), config, hasGate, await hasContainers(executable, env), others === undefined),
+    });
+    // An older Codex ignores what it does not know, and would run with the user's own settings instead.
+    const accepted = started.activePermissionProfile?.id === "teletraan" && started.approvalPolicy === "on-request" && started.approvalsReviewer === "user";
+    if (!accepted || (hasGate && !(await server.isOn(gateFeature, started.thread.id)))) {
+      return finish("failed", tooOld);
+    }
+    const sessionId: string = (threadId = started.thread.id);
+    if (stopping) return finish("stopped");
+    const { turn } = await server.call("turn/start", { threadId, input: [{ type: "text", text: options.prompt }] });
+    turnId = turn.id;
+    // Only now has Codex saved something that can be resumed.
+    options.onEvent({ type: "started", sessionId });
+  })().catch(({ message }: Error) => finish("failed", message.startsWith("Invalid request") ? tooOld : message));
+
+  return {
+    done,
+    async stop() {
+      stopping = true;
+      const deadline = setTimeout(() => void finish("stopped"), 3000);
+      if (threadId && turnId) await server.call("turn/interrupt", { threadId, turnId }).catch(() => finish("stopped"));
+      else void finish("stopped");
+      await done;
+      clearTimeout(deadline);
+    },
+  };
+}
+
+/** Drives the user's own Codex through `codex app-server`. Sign-in stays inside Codex. */
 export const codex: Provider = {
   id: "codex",
   name: "Codex",
@@ -246,142 +393,5 @@ export const codex: Provider = {
     }
   },
 
-  start(options: RunOptions): AgentRun {
-    const own = ownEnv(options.env);
-    const env = { ...own, ...(options.packages && { ...storesIn(options.packages.folder, own), ...(isTemporary(options.origin) && { TMPDIR: options.packages.folder }) }) };
-    const executable = options.executable ?? findExecutable("codex", pathOf(env));
-    const abort = new AbortController();
-    const fileChanges = new Map<string, FileChange>();
-    let threadId: string | undefined;
-    let turnId: string | undefined;
-    /** When a used up plan has something left again, as an ISO time. */
-    let fullAgain: string | undefined;
-    let stopping = false;
-    let settled = false;
-    let settle!: (outcome: Outcome) => void;
-    const done = new Promise<Outcome>((resolve) => (settle = resolve));
-
-    const finish = async (outcome: Outcome, message?: string, usedUp?: UsedUp) => {
-      if (settled) return;
-      settled = true;
-      abort.abort();
-      await server.close();
-      const result = stopping ? "stopped" : outcome;
-      options.onEvent({ type: "finished", outcome: result, message: stopping ? undefined : message, usedUp });
-      settle(result);
-    };
-
-    const runHostTool = async ({ tool: name, arguments: given }: any): Promise<{ success: boolean; text: string; picture?: Buffer }> => {
-      const tool = options.tools?.find((tool) => tool.name === name);
-      if (!tool) return { success: false, text: `There is no tool called ${name}` };
-      const input = z.object(tool.input).safeParse(given);
-      if (!input.success) return { success: false, text: z.prettifyError(input.error) };
-      return tool.run(input.data).then((answer) => ({ success: true, ...(typeof answer === "string" ? { text: answer } : answer) }), (error: Error) => ({ success: false, text: error.message }));
-    };
-
-    const onRequest = async ({ method, params }: Request) => {
-      if (method === "item/tool/call") {
-        const { success, text, picture } = await runHostTool(params);
-        const image = picture && [{ type: "inputImage", imageUrl: `data:image/jpeg;base64,${picture.toString("base64")}` }];
-        return { success, contentItems: [{ type: "inputText", text }, ...(image ?? [])] };
-      }
-      if (method !== "item/commandExecution/requestApproval" && method !== "item/fileChange/requestApproval") {
-        // Anything we do not understand is refused, never waved through.
-        throw new Error(`Unsupported request: ${method}`);
-      }
-      // Where Codex has no sandbox, it asks before every change, also in the copy that is there to be changed.
-      if (method === "item/fileChange/requestApproval" && fileChanges.get(params.itemId)?.isOwn && !params.grantRoot) return { decision: "accept" };
-      const detail = describe(params, fileChanges);
-      const request: ApprovalRequest = {
-        action: method === "item/fileChange/requestApproval" ? "file change" : params.kind === "writeStdin" ? "terminal input" : "command",
-        detail: detail ?? "Refused, because Codex did not say what this would do.",
-        reason: params.reason ?? undefined,
-        cwd: params.cwd ?? options.cwd,
-      };
-      // Nobody can approve what they cannot see.
-      const approve = detail ? options.approve : async () => ({ allow: false as const });
-      const answer = await ask({ ...options, approve }, request, abort.signal);
-      if (!answer.allow && answer.reason) {
-        const input = [{ type: "text", text: `The person said no: ${answer.reason}` }];
-        // Before the answer itself, because the turn can be over soon after that. The agent reads both together.
-        await server.call("turn/steer", { threadId: params.threadId, expectedTurnId: params.turnId, input }).catch(() => {});
-      }
-      return { decision: answer.allow ? "accept" : "decline" };
-    };
-
-    const onNotification = (method: string, params: any) => {
-      // Subagents run in threads of their own. Their commands are shown, but only the main thread ends the run.
-      const isMain = params?.threadId === threadId;
-      const item = params?.item;
-      if (method === "item/completed" && item.type === "agentMessage" && isMain) {
-        options.onEvent({ type: "text", text: item.text });
-      } else if (method === "item/started" && item.type === "commandExecution") {
-        options.onEvent({ type: "tool", tool: "command", detail: withoutShell(item.command) });
-      } else if (method === "item/started" && item.type === "fileChange") {
-        const detail = item.changes
-          .map(({ kind, path, diff }: any) => `${kind.type} ${showPath(path)}\n${diff}${kind.move_path ? `\nmoves to ${showPath(kind.move_path)}` : ""}`)
-          .join("\n");
-        fileChanges.set(item.id, { detail, isOwn: item.changes.every(({ kind, path }: any) => [path, kind.move_path].every((place) => !place || isOwn(options.cwd, place))) });
-        options.onEvent({ type: "tool", tool: "file change", detail });
-      } else if (method === "turn/started" && isMain) {
-        turnId = params.turn.id;
-      } else if (method === "turn/completed" && isMain) {
-        const { status, error } = params.turn;
-        const usedUp = error?.codexErrorInfo === "usageLimitExceeded" ? { until: fullAgain } : undefined;
-        void finish(status === "completed" ? "completed" : status === "interrupted" ? "stopped" : "failed", error?.message, usedUp);
-      } else if (method === "account/rateLimits/updated") {
-        // A plan can have two limits, such as for five hours and for a week. The later one counts.
-        const { primary, secondary } = params.rateLimits;
-        const ends = [primary, secondary].flatMap((limit) => (limit?.usedPercent >= 100 && limit.resetsAt ? limit.resetsAt : []));
-        fullAgain = ends.length > 0 ? new Date(Math.max(...ends) * 1000).toISOString() : undefined;
-      }
-    };
-
-    const server = open(executable, options.cwd, env, { onRequest, onNotification });
-    void server.ended.then((reason) => finish("failed", reason));
-
-    void (async () => {
-      if (options.kept?.some(isAlwaysOpen)) return finish("failed", "Codex can always read this folder, because the system keeps its programs or settings there. So it could also read what no agent should get. Use Claude Code here, or move your files somewhere else.");
-      if (!(await server.signedIn())) return finish("failed", "Codex is not signed in. To sign in, type: /login codex");
-      // Without a folder, this leaves out the repo's own settings, which we don't load either.
-      const { config } = await server.call("config/read", { includeLayers: false });
-      const hasGate = options.packages?.gate !== undefined && (await server.isOn(gateFeature).catch(() => undefined)) !== undefined;
-      const started = await server.call(options.resume ? "thread/resume" : "thread/start", {
-        threadId: options.resume,
-        cwd: options.cwd,
-        model: options.model,
-        developerInstructions: [config.developer_instructions, options.instructions].filter(Boolean).join("\n\n"),
-        permissions: "teletraan",
-        approvalPolicy: "on-request",
-        approvalsReviewer: "user",
-        dynamicTools: options.tools?.map(({ name, description, input, isVisual }) => ({
-          type: "function", name, description: isVisual ? `${description} ${howToSee}` : description, inputSchema: z.toJSONSchema(z.object(input)),
-        })),
-        config: limits(options, env, programFolders(server.pid), config, hasGate, await hasContainers(executable, env)),
-      });
-      // An older Codex ignores what it does not know, and would run with the user's own settings instead.
-      const accepted = started.activePermissionProfile?.id === "teletraan" && started.approvalPolicy === "on-request" && started.approvalsReviewer === "user";
-      if (!accepted || (hasGate && !(await server.isOn(gateFeature, started.thread.id)))) {
-        return finish("failed", tooOld);
-      }
-      const sessionId: string = (threadId = started.thread.id);
-      if (stopping) return finish("stopped");
-      const { turn } = await server.call("turn/start", { threadId, input: [{ type: "text", text: options.prompt }] });
-      turnId = turn.id;
-      // Only now has Codex saved something that can be resumed.
-      options.onEvent({ type: "started", sessionId });
-    })().catch(({ message }: Error) => finish("failed", message.startsWith("Invalid request") ? tooOld : message));
-
-    return {
-      done,
-      async stop() {
-        stopping = true;
-        const deadline = setTimeout(() => void finish("stopped"), 3000);
-        if (threadId && turnId) await server.call("turn/interrupt", { threadId, turnId }).catch(() => finish("stopped"));
-        else void finish("stopped");
-        await done;
-        clearTimeout(deadline);
-      },
-    };
-  },
+  start: (options) => runCodex(options),
 };
