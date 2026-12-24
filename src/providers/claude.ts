@@ -68,7 +68,11 @@ const hostServer = (tools: HostTool[]) =>
     name: "teletraan",
     alwaysLoad: true,
     tools: tools.map(({ name, description, input, run }) =>
-      tool(name, description, input, async (given) => ({ content: [{ type: "text", text: await run(given) }] }))),
+      tool(name, description, input, async (given) => {
+        const answer = await run(given);
+        if (typeof answer === "string") return { content: [{ type: "text", text: answer }] };
+        return { content: [{ type: "text", text: answer.text }, { type: "image", data: answer.picture.toString("base64"), mimeType: "image/jpeg" }] };
+      })),
   });
 
 const aboutSandbox: { [system in NodeJS.Platform]?: string } = {

@@ -2,10 +2,13 @@ import type { Build, Builds } from "../builds.ts";
 import type { How } from "../console.ts";
 import type { Agent, Entry, Pending, Standing } from "../core.ts";
 import type { Step } from "../next.ts";
+import type { Picture } from "../pictures.ts";
 import type { Left } from "../plan.ts";
+import type { Note, Notes, Scope } from "../memory.ts";
 import type { Lane, Race } from "../race.ts";
 import type { Unsent } from "../remote.ts";
 import type { ApprovalRequest, Readiness } from "../types.ts";
+import type { NewPart } from "../whats-new.ts";
 import type { Heard } from "./listener.ts";
 
 // What crosses over between the app and the page in its window. All of it is plain data, and what an agent wrote is cleaned first.
@@ -24,6 +27,10 @@ export interface ToolsView {
 export interface ToolView {
   id: string;
   name: string;
+  /** Set when its commands don't run in a sandbox that we can check. */
+  commands?: "ask" | "elsewhere";
+  /** Set when it can work for Teletraan I, but not run it. */
+  helperOnly?: true;
   state: Readiness["state"] | "looking";
   /** What kind of account it uses, or what went wrong. */
   detail?: string;
@@ -65,6 +72,13 @@ export interface DeskView {
   buildsMissing?: "signed out" | "not installed";
   /** What GitHub runs for the branch that the person is on, if it runs something. */
   builds?: BuildsView;
+  memory: MemoryView;
+}
+
+/** What is kept in mind from one job to the next. */
+export interface MemoryView extends Notes {
+  /** Why the notes can't be read. */
+  problem?: string;
 }
 
 /** Agents that do the same task, and those who test what came of it. All of them are named by their ids. */
@@ -108,6 +122,13 @@ export interface AgentView extends Pick<Agent, "id" | "name" | "provider" | "tas
   branch?: string;
   /** Whether it can see the names of everything in the person's folder, because that is too big for a copy. */
   seesNames: boolean;
+  /** What it took for the person to see, the newest one last. */
+  pictures: PictureView[];
+}
+
+/** A picture of a page that an agent made. The page gets it at /pictures/, then the agent's id, then its name. */
+export interface PictureView extends Pick<Picture, "text" | "width" | "height"> {
+  name: string;
 }
 
 export interface RequestView extends ApprovalRequest, Pick<Pending, "number" | "risks" | "isRepeat" | "asksFirst"> {
@@ -135,6 +156,8 @@ export interface View extends ToolsView {
   /** Whether it says out loud when an agent needs the person. */
   speaks: boolean;
   speech: SpeechView;
+  /** What came with an update, and what the person has not seen yet. */
+  isNew: NewPart[];
 }
 
 /** What it takes to talk with Teletraan I: a program and what it learned, on this computer. */
@@ -168,6 +191,11 @@ export interface DeskCalls {
   /** What an agent changed in one file. */
   diff(agent: string, file: string): Promise<string>;
   searchLog(words: string): Promise<{ at: string; text: string }[]>;
+  /** Keeps something in mind that the person wrote or said. */
+  remember(text: string): Promise<Note>;
+  forgetNote(id: string): Promise<Note>;
+  /** Has a note count for all projects, or for this one alone. */
+  moveNote(id: string, to: Scope): Promise<Note>;
   /** The part of a build's log that says why it failed. */
   reason(job: number): Promise<string>;
   /** Looks at what a push would send. Undefined if there is nothing. */
@@ -188,6 +216,8 @@ export interface WindowCalls {
   openProject(path?: string): Promise<string>;
   /** Turns the voice on or off, in every window and from now on. */
   setVoice(speaks: boolean): void;
+  /** The person has seen what is new. */
+  sawNew(): void;
   /** Shows a page in the person's own browser: where to get a tool, where to sign in to it, or the builds on GitHub. */
   openPage(about: "get" | "sign in" | "builds" | "wsl", tool?: string): void;
   /** Shows where the system keeps who may use the microphone. */

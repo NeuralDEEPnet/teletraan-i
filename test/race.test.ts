@@ -3,6 +3,7 @@ import { execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test, type TestContext } from "node:test";
+import { z } from "zod";
 import { ControlRoom, type Entry, type RoomOptions } from "../src/core.ts";
 import { scores, type Fault } from "../src/race.ts";
 import type { UsedUp } from "../src/types.ts";
@@ -15,7 +16,7 @@ describe("race", { concurrency: 4, timeout: 120_000 }, () => {
     const puppets = tools.map((id) => ({ id, ...puppet() }));
     const log: Entry[] = [];
     const room = new ControlRoom({
-      providers: puppets.map(({ id, provider }) => ({ ...provider, id })), record: (entry) => log.push(entry), attended: true, worktrees, ...options,
+      providers: puppets.map(({ id, provider }) => ({ ...provider, id, ...(id === "helper" && { helperOnly: true }) })), record: (entry) => log.push(entry), attended: true, worktrees, ...options,
     });
     /** The first run that nobody asked for yet and that began with something like this. */
     const taken = new Set<unknown>();
@@ -24,10 +25,10 @@ describe("race", { concurrency: 4, timeout: 120_000 }, () => {
       await until(find, `an agent that hears ${prompt}`);
       const { options, ...run } = find()!;
       taken.add(options);
-      const use = async (name: string, input: object) => options.tools!.find((tool) => tool.name === name)!.run(input);
+      const use = async (name: string, input: object) => String(await options.tools!.find((tool) => tool.name === name)!.run(input));
       const says = (text: string) => options.onEvent({ type: "text", text });
       const nameOf = () => room.agents.find(({ workspace }) => workspace?.path === options.cwd)!;
-      return { ...run, prompt: options.prompt, cwd: options.cwd, tools: options.tools?.map(({ name }) => name), use, says, agent: nameOf() };
+      return { ...run, options, prompt: options.prompt, cwd: options.cwd, tools: options.tools?.map(({ name }) => name), use, says, agent: nameOf() };
     };
     const say = (text: string) => room.direct(text, { provider: tools[0]!, repo });
     const news = () => log.flatMap((entry) => (entry.type === "race" ? [entry.text] : []));
@@ -159,6 +160,7 @@ describe("race", { concurrency: 4, timeout: 120_000 }, () => {
     assert.match(nothing.prompt, /It is out: It changed nothing\.[^]*Nobody has a result that counts\./);
     assert.match(nothing.prompt, /It is out: The person stopped it\./);
     assert.equal(room.race!.phase, "over");
+    await assert.rejects(nothing.use("name_winner", { name: one.agent.name, why: "It was first." }), new RegExp(`${one.agent.name} is out of the race`));
 
     await nothing.use("start_race", { task: "Renew it once more" });
     nothing.finish();
@@ -180,6 +182,16 @@ describe("race", { concurrency: 4, timeout: 120_000 }, () => {
     again.finish();
     await until(() => coordinator.state === "completed");
     assert.equal(room.standing(coordinator), "finished", "what it called off itself is no news to it");
+  });
+
+  test("a tool that only helps doesn't race", async (t) => {
+    const { room, next, say } = open(t, {}, ["one", "helper", "two"]);
+    say("Renew the page");
+    const lead = await next(/^Renew the page$/);
+    const racers = (name: string) => lead.options.tools!.find((tool) => tool.name === name)!.input;
+    assert.deepEqual([z.object(racers("start_race")).safeParse({ task: "x", tools: ["one", "helper"] }).success, z.object(racers("start_agent")).safeParse({ task: "x", tool: "helper" }).success], [false, true]);
+    await lead.use("start_race", { task: "Renew the page now" });
+    assert.deepEqual(room.race!.lanes.map(({ racer }) => racer.provider).sort(), ["one", "two"]);
   });
 
   test("with one tool, that one races against itself, and a race counts against the limit", async (t) => {

@@ -38,9 +38,11 @@ const orders: [say: string, about: string][] = [
   ["What does it want? Approve.", "Answers a request. If it can’t be undone, say yes twice."],
   ["No, use the other file.", "Refuses it, and says why"],
   ["Stop. Stop Heron. Stop everyone.", "Stops work. All files stay."],
+  ["What does it look like?", "Shows you the newest picture of what was built"],
   ["What changed? Merge it. Undo the merge.", "Brings changes into your files, or out again"],
   ["How is the build? Fix the build. Push it.", "The same as on the screen for builds"],
   ["Autopilot on. Be quiet.", "Turns autopilot or the voice on and off"],
+  ["Remember that prices are in cents.", "Every agent knows it from now on. “What do you remember?” shows all of it"],
   ["Tell Heron to use the new colours.", "Goes to that agent, word for word"],
   ["Start a race to fix the login page. Who won?", "Two agents do it, others test both, and the better one wins"],
 ];
@@ -70,7 +72,7 @@ export function talkPage(): ComponentChild[] {
         ]
       : [
           h("p", null, about),
-          h("p", { class: "quiet" }, `What you say never leaves this computer. For that, Teletraan I needs a program and its voices once: ${size}, from npm and Hugging Face. While you talk, it takes 1 GB of memory.`),
+          h("p", { class: "quiet" }, `Your voice never leaves this computer. For that, Teletraan I needs a program and its voices once: ${size}, from npm and Hugging Face. While you talk, it takes 1 GB of memory.`),
         ]),
     trouble && h("p", { class: "advice" }, trouble),
     state === "getting" && h("div", { class: "progress" }, h("progress", { max: 100, value: percent(), "aria-label": "Here so far" }), h("span", null, `${percent()}% of ${size}. You can go on with your work.`)),

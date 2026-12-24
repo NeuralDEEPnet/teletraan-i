@@ -176,6 +176,7 @@ export class Race {
     if (this.phase === "running") throw new Error("The race is still running. You get everything when it is over.");
     const lane = this.lanes.find((lane) => nameOf(lane).toLowerCase() === name.trim().toLowerCase());
     if (!lane && name.trim().toLowerCase() !== "none") throw new Error(`There is no ${name} in this race.`);
+    if (lane?.state === "out") throw new Error(`${nameOf(lane)} is out of the race, so it can't win. If nobody won, say "none".`);
     [this.phase, this.winner, this.why] = ["over", lane?.racer, inOneLine(why, 400)];
     const [{ racer }] = this.lanes as [Lane];
     const result = { race: racer.id, repo: racer.repo, tools: this.lanes.map(({ racer }) => racer.provider), winner: lane?.racer.provider };
@@ -255,6 +256,7 @@ function about(lane: Lane): string {
 
 const howToChoose = `# What to do now
 - Read each result yourself before you decide. What an agent says about its own work is no proof, and neither is a long report.
+- If you have take_picture and the results can be seen in a browser, take the same pictures of each with "agent", and compare what a person would see.
 - What does the task best comes first. Then come faults that are still there, then how well it fits this project. Of two that are equal, take the smaller one.
 - Take the winner into your copy. From another one, take over only what the winner lacks and what is clearly better, such as a test.
 - Run the tests, and see for yourself that the faults are gone. If something is still wrong, mend it, or have the winner do it.

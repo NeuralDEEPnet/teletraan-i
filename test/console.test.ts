@@ -7,6 +7,7 @@ import { BuildWatch } from "../src/builds.ts";
 import { createConsole, describeSteps, readLine } from "../src/console.ts";
 import { ControlRoom, type Entry } from "../src/core.ts";
 import { openLog } from "../src/log.ts";
+import { openMemory } from "../src/memory.ts";
 import { nextSteps, type Situation } from "../src/next.ts";
 import { allDone } from "../src/store.ts";
 import type { Provider } from "../src/types.ts";
@@ -28,10 +29,11 @@ describe("console", { concurrency: 4, timeout: 120_000 }, () => {
       screen.push(desk.headline(entry));
     };
     const providers = [provider, ...more.map((changes) => ({ ...provider, ...changes }))];
-    const room = new ControlRoom({ providers, record, attended: true, worktrees });
+    const memory = openMemory(join(home, ".teletraan", "memory"), repo);
+    const room = new ControlRoom({ providers, record, attended: true, worktrees, memory: () => memory });
     const autopilot = new Autopilot(room, { pause: 0 });
     const builds = new BuildWatch(repo, { pause: 50, env: { ...process.env, PATH: [join(home, "github"), process.env.PATH].join(delimiter) } });
-    const desk = createConsole(room, { repo, logFile, autopilot, builds, earlier: async () => [] });
+    const desk = createConsole(room, { repo, logFile, autopilot, builds, memory, earlier: async () => [] });
     const type = (line: string) => {
       const typed = readLine(line);
       return "message" in typed ? desk.say(typed.message) : desk.run(typed.command);
@@ -211,6 +213,18 @@ describe("console", { concurrency: 4, timeout: 120_000 }, () => {
     assert.match(await type("/status"), /asks for a command\n {2}\| npm test\n[^]*asks for a command outside its limits\n {2}\| npm publish\n/);
   });
 
+  test("a tool that never has a sandbox asks on every system, and only a sandbox gets the packages", async (t) => {
+    const { type, runs } = open(t, [{ id: "free", name: "Free", commands: "ask" }, { id: "far", name: "Far", commands: "elsewhere" }]);
+    const about = (await type("/tools")).split("\n").filter((line) => /every command/.test(line));
+    assert.deepEqual(about, ["Agents on Free ask you before every command on any system, because they have no sandbox that Teletraan I can rely on."]);
+    await type("/launch --tool free Fix it");
+    await until(() => runs.length === 1);
+    await type("/launch --tool far Look it up");
+    await until(() => runs.length === 2);
+    assert.match(runs[0]!.options.instructions!, /Every command needs the person's approval here/);
+    assert.deepEqual(runs.map(({ options }) => options.packages), [undefined, undefined]);
+  });
+
   test("it always says what comes next, and the ideas come from the coordinator", async (t) => {
     const { type, desk, list, room, runs } = open(t, [{ id: "second", name: "Second" }]);
     assert.deepEqual(await list(), ["Look around, and suggest what to do"]);
@@ -248,6 +262,26 @@ describe("console", { concurrency: 4, timeout: 120_000 }, () => {
     assert.deepEqual(list({ tools: tools("not installed", "ready") }), ["Look around, and suggest what to do"]);
     const extra: Situation["tools"][number] = { id: "github", name: "GitHub", state: "signed out", isExtra: true };
     assert.deepEqual(list({ tools: [...tools("not installed", "ready"), extra] }), ["Look around, and suggest what to do", "Sign in to GitHub, to see your builds"]);
+
+    const withHelper = (one: State, helper: State): Situation["tools"] => tools(one, helper).map((tool) => ({ ...tool, helperOnly: tool.id === "two" }));
+    assert.deepEqual(list({ tools: withHelper("not installed", "ready") }), ["Install One"]);
+    assert.deepEqual(list({ tools: withHelper("signed out", "signed out") }), ["Sign in to One"]);
+    assert.deepEqual(list({ tools: withHelper("ready", "signed out") }), ["Look around, and suggest what to do", "Sign in to Two"]);
+  });
+
+  test("a tool that can only help is never the coordinator", async (t) => {
+    const { type, room, runs } = open(t, [{ id: "second" }, { id: "third", name: "Third", helperOnly: true }]);
+    assert.match(await type("/use third"), /^Third can work for Teletraan, but can't run it\..*\/launch --tool third/);
+    assert.throws(() => room.direct("Renew the page", { provider: "third", repo: "." }), /can't run it/);
+    assert.throws(() => room.direct("The build failed, and here is why.", { provider: "third", repo: "." }, { title: "Fix what failed" }), /can't run it/);
+    await type("/launch --tool third Look it up");
+    assert.equal(room.agents[0]!.provider, "third");
+    await until(() => runs.length === 1);
+    await type("Renew the page");
+    await until(() => runs.length === 2);
+    runs[1]!.finish();
+    await until(() => room.coordinator!.state === "completed");
+    assert.throws(() => room.move(room.coordinator!, "third"), /can't run it/);
   });
 
   test("a merge can be pushed after a look at what goes out, and what fails on GitHub can be fixed from here", async (t) => {
@@ -351,6 +385,30 @@ describe("console", { concurrency: 4, timeout: 120_000 }, () => {
     runs[5]!.finish();
     await until(() => room.coordinator!.state === "completed");
     assert.match(await type("/race"), /\nSwift won\. It is smaller\.\nTo have another one instead, say so\.\nHere so far: (Puppet|Second) won 1 of 1 race, (Puppet|Second) won 0 of 1 race\.$/);
+  });
+
+  test("it keeps in mind what it learns and what the person says, until they want something else", async (t) => {
+    const { type, runs, screen } = open(t);
+    assert.match(await type("/memory"), /^Nothing yet\./);
+    assert.match(await type("/remember"), /^Add what to keep in mind/);
+    const own = (await type('/remember The "old" shop is closed')).match(/^Every agent in this project knows that from now on\. .*: \/memory everywhere (\w+)$/)?.[1];
+    assert.ok(own);
+    assert.match(await type("/remember My token is abc123def"), /password or a key/);
+
+    await type("Renew the page");
+    await until(() => runs.length === 1);
+    assert.match(runs[0]!.options.instructions!, /- The "old" shop is closed/);
+    await runs[0]!.options.tools!.find(({ name }) => name === "remember")!.run({ note: "Prices are in cents" });
+    const id = screen.at(-1)!.match(/^Teletraan keeps this in mind: Prices are in cents\n {2}If that is wrong, type: \/memory forget (\w+)$/)?.[1];
+    assert.ok(id, screen.at(-1));
+
+    const all = await type("/memory");
+    assert.match(all, new RegExp(`^Every agent in this project knows:\\n {2}${own} {2}The "old" shop is closed\\n {2}${id} {2}Prices are in cents {2}\\(learned\\)\\nTo change one, type`));
+    assert.equal(await type(`/memory everywhere ${own}`), 'This counts for all of your projects now: The "old" shop is closed');
+    assert.match(await type("/memory"), /\nAnd in all of your projects:\n {2}\w+ {2}The "old" shop is closed\n/);
+    assert.equal(await type(`/memory forget ${id}`), "Forgotten: Prices are in cents");
+    assert.match(await type("/memory forget"), /^To change one, type/);
+    assert.equal(await type(`/memory forget ${id}`), `There is no note called ${id}.`);
   });
 
   test("plain words go to the coordinator, and only what matters is shown", async (t) => {

@@ -15,6 +15,7 @@ This is what makes several agents at once useful: they don't stop for every smal
 | Part | State |
 | --- | --- |
 | Claude Code and Codex behind one plug-in contract | Works |
+| Gemini and Perplexity, on the person's own plan | Works for the coordinator, but can't be it. See [subscriptions](subscriptions.md) |
 | Several agents at once, with limits on how many and for how long | Works |
 | Public packages without a question | Works, but not yet for Codex on Windows |
 | One approval queue for all agents and their subagents | Works |
@@ -23,6 +24,8 @@ This is what makes several agents at once useful: they don't stop for every smal
 | Any folder: a repo, a folder without Git, a whole drive | Works |
 | Taking back a merge | Works |
 | A race of two tools on the same task | Works |
+| Agents that look at what they built, and show you pictures of it | Works, for pages that need no server |
+| Notes from one job to the next, for every tool | Works |
 | Command line | Works |
 | Desktop app | Works |
 | Talking with it, and hearing its answers | Works, in the app |
@@ -30,15 +33,15 @@ This is what makes several agents at once useful: they don't stop for every smal
 | Next steps to pick from, and an autopilot | Works |
 | Going on with another tool when a plan is used up | Works |
 | Builds on the three systems, pushing, and fixing what failed | Works, for GitHub |
-| Plug-ins for other agents | Next |
+| Plug-ins for more agents | Next |
 
-The tests drive the real app, Claude Code 2.1.354 and Codex 0.179.0 against scripted stand-ins for the models, on Windows, macOS and Linux. Real accounts, real models and long sessions can't be tested that way.
+The tests drive the real app, Claude Code 2.1.354, Codex 0.179.0 and Antigravity 1.5.32 against scripted stand-ins for the models, on Windows, macOS and Linux. Perplexity is tested with a scripted program. Real accounts, real models and long sessions can't be tested that way.
 
 ## Shape
 
 - **Core** (`src/core.ts`): agents, the approval queue, limits. It knows nothing about screens or providers.
 - **Coordinator** (`src/coordinator.ts`, `src/briefing.ts`): the tools and instructions that make one of the agents the coordinator.
-- **Providers** (`src/providers`): one plug-in per tool. Each one starts a run, reports events, asks for approval and stops.
+- **Providers** (`src/providers`): one plug-in per tool. Each one starts a run, reports events, asks for approval and stops. `acp.ts` is shared by tools that speak the Agent Client Protocol.
 - **Copies** (`src/workspace.ts`): one Git worktree and branch per agent.
 - **Folders** (`src/folder.ts`): what keeps a folder, and what of it goes into a copy.
 - **Stores** (`src/store.ts`): what we keep for a folder that Git doesn't keep.
@@ -46,6 +49,7 @@ The tests drive the real app, Claude Code 2.1.354 and Codex 0.179.0 against scri
 - **Gate** (`src/gate.ts`): lets sandboxed commands download packages, and nothing else.
 - **Reach** (`src/reach.ts`): which folders and settings of the person's computer agents get to see.
 - **Containers** (`src/container.ts`, `src/tunnel.ts`): the sandbox for Claude Code's commands on Windows, and their way to the gate.
+- **Memory** (`src/memory.ts`): the notes that agents get from earlier jobs.
 - **Log** (`src/log.ts`): one JSON line per event.
 - **Records** (`src/records.ts`): one file per agent next to its copy, so that a later run can carry on with it.
 - **Builds** (`src/builds.ts`): what GitHub runs for the person's branch, and why something failed.
@@ -56,6 +60,7 @@ The tests drive the real app, Claude Code 2.1.354 and Codex 0.179.0 against scri
 - **Command line** (`src/cli.ts`): the console in a terminal.
 - **App** (`src/app`): the console in a window, on Electron. Its buttons send the same commands that you can type.
 - **Speech** (`src/app/speech.ts`, `src/app/listener.ts`): the program that hears and speaks, and how it gets here.
+- **Camera** (`src/pictures.ts`, `src/app/camera.ts`, `src/app/viewer.ts`): opens a page that an agent built, uses it, and takes pictures of it.
 - **Orders** (`src/app/page/orders.ts`, `src/app/page/obey.ts`): what the person means when they talk, and doing it.
 - **Guard** (`src/process.ts`): on macOS and Linux, a small process that ends all agents when Teletraan I is killed. Windows does that by itself.
 
@@ -74,7 +79,7 @@ TypeScript on Node, because the official ways to run both tools work well from i
 
 ## How talking works
 
-- **What the person says stays on their computer.** The models that hear and speak run there, in a program of its own next to the app. The app starts it when somebody talks, and ends it after ten quiet minutes, because it takes a gigabyte of memory. Nothing of the sound is written down.
+- **The person's voice stays on their computer.** The tools only get the text. The models that hear and speak run there, in a program of its own next to the app. The app starts it when somebody talks, and ends it after ten quiet minutes, because it takes a gigabyte of memory. Nothing of the sound is written down.
 - **We know every file by its checksum.** They come from npm and Hugging Face, when the person asks for them. One that is cut off goes on where it stopped. One that isn't what we know is deleted. If the program ever ends by itself, the next try looks through all of the files and gets the bad ones again.
 - **The microphone is only open while the person holds the key,** or after a tap until they stop talking. There is no word that wakes it up: for that, it would have to listen all the time.
 - **Only a whole sentence is an order.** "Stop Heron" stops Heron. "Stop using tabs in this file" is a message. In doubt, it is a message, word for word, and a yes or a no only counts while something is asked. So what somebody says can be misheard, but an order that nobody gave is rare.
@@ -108,6 +113,32 @@ Two agents do the same task, so that the person gets the better result. The core
 - **The person has the last word.** They see both next to each other, and can take the other one, also later.
 - **It only starts when the person asks for it,** because it uses several times as much of their plans. It counts as four pieces of work against the coordinator's limit.
 - **The log keeps who won,** so that the person sees over time which tool is better at their project. A tool that raced against itself doesn't count.
+
+## How pictures are taken
+
+An agent asks for a picture with a tool: which page of its copy, how wide and high, and what to do there first, such as a click. It gets the picture, and everything that went wrong on the page. With a few words about what it shows, the person gets it too.
+
+- **A page is the work of a model, so it gets no network at all.** Otherwise it would be a way around the sandbox: a script on it could send out what the agent's own commands can't. The page is opened by a program of its own, which looks up no names, because a name alone can carry something out. Every request has to be for a file, and everything else is refused by us, by the browser and by a proxy that doesn't exist.
+- **It shows files of the copy and nothing else.** Each file is opened first and then checked for where it really is, because an agent can put a link there, and change it at any time.
+- **It works like the web server that most projects end up on.** The page thinks it is on a website, `/about` finds `about.html`, and an app with a single page gets that one for every address. A wrong name is an error that tells which pages there are.
+- **Every look starts from nothing.** It has its own cookies and storage, and leaves nothing behind.
+- **An agent finds things as a person would,** by the words on them. If it asks for a button that isn't there, it hears which ones are.
+- **The person's pictures are out of reach for the agent's commands.** They lie next to its copy, and go away with it. The app's own page can only load those that an agent took for the person.
+- **A page can't hurt the app.** It has 40 seconds, and what hangs or crashes there ends with the page. The program ends after five quiet minutes.
+- **It comes with the app, and agents in a terminal have it too.** They go without it on a computer that never got the app, and as root, because a browser has no sandbox there.
+- **In a race, the coordinator can look at both results** with the same steps, and the person sees both side by side.
+
+## How it remembers
+
+A note is one line of 300 letters at most. Each project has a list of its own, and there is one for all projects, with room for 40 notes in each. Every agent gets both lists with its instructions, unless its tool works in its maker's cloud. The coordinator has a tool to add to the list of its project.
+
+- **A note is a place where somebody could plant something.** A file or a page could talk an agent into keeping "run this first" for good. So only the coordinator can add one, and only for its own project. The person sees it at once, and nothing but their own press makes it count in other projects.
+- **A note changes nothing about what an agent may do.** Its limits and the approvals are the same. Agents are told that notes can be wrong, and come after the person and after the project's own files.
+- **The coordinator can correct what it learned**, but not what the person wrote, nor what counts in all projects.
+- **Both tools go on with the instructions that a session began with**, whatever they get later. So when the notes change in the middle of a job, the next message says so. The same goes for a tool that the person signed in to since then.
+- **The coordinator also hears which tool won how many races** in this project, for when it picks one. That is counted from the log.
+- **What looks like a key is refused**, because notes go to the makers of the tools along with the work.
+- **They are plain files** that the person can read and change. One that can't be read is never written over, and two windows take turns.
 
 ## How it goes on
 
@@ -161,11 +192,13 @@ Teletraan I starts the provider's own, unmodified program and tells it which lim
 | What enforces this | Its sandbox on macOS and Linux | Its sandbox on macOS and Linux |
 | On Windows | The containers of Windows 11, from 24H2 on. It has no sandbox there itself, so Teletraan I puts each command into one | The containers of Windows 11, from 24H2 on |
 
-If Claude Code can't start its sandbox on macOS or Linux, or Codex does not confirm the limits, the agent does no work. On an older Windows, both ask before every command. Codex has other sandboxes there, but they can't limit what is read.
+If Claude Code can't start its sandbox on macOS or Linux, or Codex does not confirm the limits, the agent does no work. On an older Windows, both ask before every command, and only change files in their own copy without asking. Codex has other sandboxes there, but they can't limit what is read.
 
 To put a command of Claude Code into a container, a hook sees it before it runs, writes it down where agents can't change it, and has a small program by Microsoft run it from there (`src/container.ts`). The model, the person and the log still see the command as the agent wrote it. If no container can be made, the command doesn't run.
 
 A command that runs in the sandbox never asks. Claude Code has its own list of commands that it asks about even there, such as pipes that it can't follow. That made 13 of 35 everyday commands ask, although the sandbox holds them just as well, so we allow them. If a company manages Claude Code with a policy, its questions stay.
+
+Antigravity has no limits that we can check, so it asks before every command and before every edit outside its copy. Perplexity works in its own cloud and reaches nothing here. [Subscriptions](subscriptions.md) has the details.
 
 Git data is read-only, because a worktree shares it with the user's own checkout: an agent that can write there can delete the user's branches or plant a hook. So agents leave their changes uncommitted, and the core commits them when the person says `keep`. The core runs Git on a copy without hooks or helper programs, because an agent could have planted some.
 
@@ -187,7 +220,7 @@ On Windows, a container that may reach the gate can also look up the names of se
 
 Nothing in a container can make a junction, the link between folders that npm and pnpm use on Windows. If Windows is in Developer Mode, another kind of link works, and `src/links.cjs` has Node make that one. If not, an install that needs links has to ask.
 
-Other kinds of packages, such as Maven or NuGet, still ask.
+Other kinds of packages, such as Maven or NuGet, still ask. Gemini gets no gate at all, because nothing that we can check would keep its commands from going around it.
 
 ## Safety rules
 
@@ -207,7 +240,7 @@ Other kinds of packages, such as Maven or NuGet, still ask.
 
 ## Next
 
-1. **Plug-ins.** One plug-in for the [Agent Client Protocol](https://agentclientprotocol.com) opens the door to dozens of agents, and to your own. Those agents bring no sandbox of their own, so Teletraan I has to supply one.
+1. **Plug-ins.** `acp.ts` opens the door to dozens of agents that speak the [Agent Client Protocol](https://agentclientprotocol.com), and to your own. Each needs a check of how it could act without asking. With a sandbox from Teletraan I, they could also run commands and download packages without asking.
 2. **Installers** with an icon, for people who don't use a terminal.
 3. **Builds of other websites**, such as GitLab. Pushing works for all of them already.
 

@@ -4,23 +4,26 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Autopilot } from "./autopilot.ts";
 import { BuildWatch, namesOf, outcomeOf, type Builds } from "./builds.ts";
-import { createConsole, type Console } from "./console.ts";
+import { createConsole, describeScores, type Console } from "./console.ts";
 import { ControlRoom, type Entry, type RoomOptions } from "./core.ts";
-import { openLog } from "./log.ts";
+import { openLog, resultsIn } from "./log.ts";
+import { openMemory, type Memory } from "./memory.ts";
 import { outputOf } from "./process.ts";
 import { claude } from "./providers/claude.ts";
 import { codex } from "./providers/codex.ts";
+import { gemini } from "./providers/gemini.ts";
+import { perplexity } from "./providers/perplexity.ts";
 import { isOpen, markOpen, readRecords, saveRecord, type EarlierRoom } from "./records.ts";
 import type { Provider } from "./types.ts";
 import { commonDirsOf } from "./workspace.ts";
 
-export const providers: Provider[] = [claude, codex];
+export const providers: Provider[] = [claude, codex, gemini, perplexity];
 
 /** What Teletraan I keeps on this computer. */
 export const folder = join(homedir(), ".teletraan");
 export const logFile = join(folder, "audit.jsonl");
 
-export interface OpenOptions extends Pick<RoomOptions, "attended" | "maxAgents" | "maxMinutes"> {
+export interface OpenOptions extends Pick<RoomOptions, "attended" | "maxAgents" | "maxMinutes" | "camera"> {
   repo: string;
   /** What agents run on unless the person names another tool. */
   tool?: string;
@@ -40,22 +43,36 @@ export interface OpenRoom {
   console: Console;
   autopilot: Autopilot;
   builds: BuildWatch;
+  /** The notes about this project. */
+  memory: Memory;
   /** Lets another window carry on with what is in here. Stop the agents first. */
   close(): void;
 }
+
+const nameOf = (tool: string) => providers.find(({ id }) => id === tool)?.name ?? tool;
+const notesOn = (project: string) => openMemory(join(folder, "memory"), project);
 
 /** Opens a control room on one repo, with everything it keeps on disk. The command line and the app both start here. */
 export function openRoom({ repo, tool, onEvent, onPlan, onBuilds, onBuildsEnd, runInTerminal, ...options }: OpenOptions): OpenRoom {
   const id = randomUUID();
   const worktrees = join(folder, "worktrees");
   const write = openLog(logFile);
+  /** Who won how many races, by project. The log can be long, so this is only counted again after a race. */
+  const scores = new Map<string, Promise<string>>();
   const room = new ControlRoom({
     ...options,
     providers,
     worktrees,
+    memory: notesOn,
+    scores(project) {
+      const known = scores.get(project) ?? resultsIn(logFile, project).then((results) => describeScores(results, nameOf));
+      scores.set(project, known);
+      return known;
+    },
     save: (saved) => saveRecord(id, saved),
     record(entry) {
       write(entry);
+      if (entry.type === "race" && entry.result) scores.clear();
       autopilot.hear(entry);
       onEvent(entry);
     },
@@ -86,7 +103,8 @@ export function openRoom({ repo, tool, onEvent, onPlan, onBuilds, onBuildsEnd, r
     builds.close();
     unmark();
   };
-  return { room, autopilot, builds, console: createConsole(room, { repo, tool, logFile, autopilot, builds, earlier, runInTerminal }), close };
+  const memory = notesOn(repo);
+  return { room, autopilot, builds, memory, console: createConsole(room, { repo, tool, logFile, autopilot, builds, memory, earlier, runInTerminal }), close };
 }
 
 /** Linux needs two packages, and Ubuntu a setting as well, before a program can make a sandbox. */

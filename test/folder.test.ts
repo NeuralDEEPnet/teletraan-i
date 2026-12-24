@@ -11,7 +11,9 @@ import { createConsole, readLine } from "../src/console.ts";
 import { ControlRoom, type Entry } from "../src/core.ts";
 import { findName, holdsHome, isHome, most, nameOf, namesOf, nothingLeft, problemWith, projectAt, storeOf } from "../src/folder.ts";
 import { git as gitRun, succeeds } from "../src/git.ts";
+import { openMemory } from "../src/memory.ts";
 import { checkParts } from "../src/store.ts";
+import type { Provider } from "../src/types.ts";
 import { adviceFor, catchUp, changedFiles, createWorkspace, isRepo, keepChanges, lastMerge, mergeBranch, removeWorkspace, standing, startAt, takeIn, takeSnapshot, undoMerge, type Workspace } from "../src/workspace.ts";
 import { realTools } from "./real-tools.ts";
 import { git, puppet, putFiles, setup, until, useOwnHome } from "./setup.ts";
@@ -423,7 +425,7 @@ describe("a folder without Git", { concurrency: 4, timeout: 380_000 }, () => {
 });
 
 describe("a job in a folder without Git", { concurrency: 4, timeout: 120_000 }, () => {
-  const open = (t: TestContext, files: Record<string, string>, { isHome = false, attended = true, maxMinutes = 60 } = {}) => {
+  const open = (t: TestContext, files: Record<string, string>, { isHome = false, attended = true, maxMinutes = 60, traits = {} as Partial<Provider> } = {}) => {
     t.after(() => (builds.close(), room.stopAll()));
     const { home, worktrees } = setup(t);
     const folder = isHome ? own : join(home, "things");
@@ -431,16 +433,16 @@ describe("a job in a folder without Git", { concurrency: 4, timeout: 120_000 }, 
     putFiles(folder, files);
     const { provider, runs } = puppet();
     const log: Entry[] = [];
-    const room = new ControlRoom({ providers: [provider], record: (entry) => log.push(entry), attended, maxMinutes, worktrees });
+    const room = new ControlRoom({ providers: [{ ...provider, ...traits }], record: (entry) => log.push(entry), attended, maxMinutes, worktrees });
     const builds = new BuildWatch(folder);
-    const desk = createConsole(room, { repo: folder, logFile: join(home, "log"), autopilot: new Autopilot(room), builds, earlier: async () => [] });
+    const desk = createConsole(room, { repo: folder, logFile: join(home, "log"), autopilot: new Autopilot(room), builds, memory: openMemory(join(home, "memory"), folder), earlier: async () => [] });
     const type = (line: string) => {
       const typed = readLine(line);
       return "message" in typed ? desk.say(typed.message) : desk.run(typed.command);
     };
     const list = async () => (await desk.next()).map(({ title }) => title);
     const notices = () => log.flatMap((entry) => (entry.type === "notice" ? entry.text : []));
-    const use = (run: number, name: string, input: unknown) => runs[run]!.options.tools!.find((tool) => tool.name === name)!.run(input);
+    const use = async (run: number, name: string, input: unknown) => String(await runs[run]!.options.tools!.find((tool) => tool.name === name)!.run(input));
     return { folder, room, runs, type, list, notices, use, log, text: (name: string) => readFileSync(join(folder, name), "utf8") };
   };
 
@@ -561,6 +563,19 @@ describe("a job in a folder without Git", { concurrency: 4, timeout: 120_000 }, 
     await type("/stop heron");
     assert.deepEqual([room.agents[0]!.state, room.pending.length, runs.length], ["stopped", 0, 4]);
   });
+
+  for (const [commands, notice] of [["ask", /is too big to copy, and Heron has no way to ask you for parts of it\. So it starts with an empty folder\..* tell Teletraan/], ["elsewhere", undefined]] as const) {
+    test(`in a home folder, a tool that only helps can't ask for parts of it, with commands: ${commands}`, async (t) => {
+      const { runs, room, type, notices } = open(t, { "shop/a.txt": "a\n" }, { isHome: true, traits: { helperOnly: true, commands } });
+      await type("/launch Tidy up the shop --tool puppet");
+      await until(() => runs.length === 1);
+      assert.equal(notices().length, notice ? 1 : 0, notices().join("\n"));
+      if (notice) assert.match(notices()[0]!, notice);
+      const { tools, instructions, cwd } = runs[0]!.options;
+      assert.deepEqual([tools, room.seesNames(room.agents[0]!), readdirSync(cwd)], [undefined, false, [".git"]]);
+      assert.match(instructions!, /So it starts out empty\. If the task needs something that is not in your copy, say so in your report\./);
+    });
+  }
 
   for (const [index, tool] of ["claude", "codex"].entries()) {
     test(`with ${tool} itself, which finds what it needs in a home folder and gets it`, async (t) => {

@@ -180,7 +180,7 @@ export function startDisplay(box: HTMLElement): void {
     }
     const ready = !tool.left ? "ready" : percent > 0 ? `${percent}% left` : "used up";
     pen.globalAlpha = rise;
-    writeAround(`${tool.name}: ${{ ready, looking: "looking", "signed out": "not signed in", "not installed": "not installed" }[tool.state]}`, middle, tool.state === "signed out" || percent < 10 ? colours.red : colours.ink);
+    writeAround(`${tool.name}: ${{ ready, looking: "looking", "signed out": "not signed in", "not in this plan": "not in your plan", "not installed": "not installed" }[tool.state]}`, middle, tool.state === "signed out" || percent < 10 ? colours.red : colours.ink);
     pen.globalAlpha = 1;
   }
 

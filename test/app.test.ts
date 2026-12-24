@@ -5,8 +5,9 @@ import { readFileSync } from "node:fs";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { describe, test, type TestContext } from "node:test";
 import type { BrowserWindow } from "electron";
-import { _electron, type ElectronApplication, type Page } from "playwright-core";
+import { _electron, type ElectronApplication, type Locator, type Page } from "playwright-core";
 import { terminalMark } from "../src/app/terminal.ts";
+import { newParts } from "../src/whats-new.ts";
 import { FakeGitHub, putOnGitHub } from "./fake-github.ts";
 import { fakeAnthropic, fakeOpenAI, type Script } from "./fake-models.ts";
 import { putSpeech } from "./fake-speech.ts";
@@ -50,6 +51,8 @@ describe("app", { concurrency: 2, timeout: 300_000, skip }, () => {
   /** Presses this button when the app asks something in a window of the system, which a test can't reach. */
   const answer = (app: ElectronApplication, button: number) =>
     app.evaluate(({ dialog }, response) => void (dialog.showMessageBox = async () => ({ response, checkboxChecked: false })), button);
+  /** What the app kept for somebody who knows all of it. */
+  const settings = (own: object) => ({ "app/settings.json": JSON.stringify({ recent: [], seen: newParts.map(({ id }) => id), ...own }) });
   const say = async (page: Page, text: string) => {
     await page.locator("#message").fill(text);
     await page.locator("#message").press("Enter");
@@ -115,7 +118,7 @@ describe("app", { concurrency: 2, timeout: 300_000, skip }, () => {
     const [git = ""] = execFileSync(process.platform === "win32" ? "where" : "which", ["git"]).toString().split(/\r?\n/);
     const { app, page } = await startWith({ ...env, [terminalMark]: "1", PATH: dirname(git) });
     await page.getByRole("heading", { name: "First, get a tool" }).waitFor();
-    await page.getByText("Teletraan I has no account of its own.").waitFor();
+    await page.getByText("Teletraan I has no account of its own. It runs on Claude Code or Codex, with your own subscription, and one is enough. Gemini and Perplexity can help it then.").waitFor();
     await page.getByRole("heading", { name: "Then, choose a folder" }).waitFor();
     await app.close();
 
@@ -291,7 +294,7 @@ describe("app", { concurrency: 2, timeout: 300_000, skip }, () => {
   test("a person talks with it, from the goal to the merge", async (t) => {
     const { start, home, repo, anthropic } = await open(t, { run: "echo new> page.txt", leave: "To renew it" });
     const speech = putSpeech(home);
-    putFiles(home, { "app/settings.json": JSON.stringify({ recent: [], speaks: true }) });
+    putFiles(home, settings({ speaks: true }));
     const { page } = await start(repo, ...speech.flags);
     await page.getByText("What do you want done?").first().waitFor();
     const spoken = (words: string) => until(() => speech.spoken().some((line) => line.includes(words)), `to hear ${words}`);
@@ -319,7 +322,7 @@ describe("app", { concurrency: 2, timeout: 300_000, skip }, () => {
   test("a voice needs two talks for what can't be undone, and a tap listens until the person is done", async (t) => {
     const { start, home, repo, anthropic } = await open(t, { run: "git push origin HEAD:preview", leave: "To show it" });
     const speech = putSpeech(home);
-    putFiles(home, { "app/settings.json": JSON.stringify({ recent: [], speaks: true }) });
+    putFiles(home, settings({ speaks: true }));
     const { page } = await start(repo, ...speech.flags);
     const [message, key, heard] = [page.locator("#message"), page.locator(".key.talk"), page.locator(".captions .heard")];
     await page.getByText("What do you want done?").first().waitFor();
@@ -362,7 +365,7 @@ describe("app", { concurrency: 2, timeout: 300_000, skip }, () => {
   test("a yes only counts for what was on the screen when the person began to talk", async (t) => {
     const { start, home, repo } = await open(t, (prompt) => ({ run: `echo ${prompt.includes("first") ? "one" : "two"}> page.txt`, leave: "To try it" }));
     const speech = putSpeech(home);
-    putFiles(home, { "app/settings.json": JSON.stringify({ recent: [], speaks: true }) });
+    putFiles(home, settings({ speaks: true }));
     const { page } = await start(repo, ...speech.flags);
     await page.getByText("What do you want done?").first().waitFor();
     const run = (...words: string[]) => page.evaluate((words) => (window as Window & { teletraan?: any }).teletraan.call("run", words), words);
@@ -382,6 +385,96 @@ describe("app", { concurrency: 2, timeout: 300_000, skip }, () => {
     assert.equal(readFileSync(join(repo, "page.txt"), "utf8"), "old\n");
   });
 
+  test("what it learns is kept for later jobs, and so is what the person says", async (t) => {
+    const { start, home, repo, anthropic } = await open(t, (prompt) =>
+      prompt.includes("everything here is in cents") ? { use: "remember", with: { note: "Prices are in cents" } } : { write: "page.txt", content: "new" });
+    const speech = putSpeech(home);
+    putFiles(home, settings({ speaks: true }));
+    const { page } = await start(repo, ...speech.flags);
+    await say(page, "No, everything here is in cents");
+    const noted = page.locator(".activity .noted", { hasText: "Keeps in mind: Prices are in cents" });
+    await noted.getByRole("button", { name: "Forget it" }).waitFor();
+    await page.locator(".tile", { hasText: "Finished" }).waitFor();
+
+    // What was heard is said again, and the next job knows it.
+    await speak(page, speech, "Remember that the shop is closed on Mondays.");
+    await until(() => speech.spoken().includes("6: I keep that in mind: The shop is closed on Mondays."), "Teletraan to repeat it");
+    await speak(page, speech, "What do you remember?");
+    const notes = page.locator("dialog .notes li");
+    await notes.nth(1).waitFor();
+    assert.deepEqual(await notes.locator("p").allInnerTexts(), ["Prices are in cents", "The shop is closed on Mondays."]);
+    await page.keyboard.press("Escape");
+    await say(page, "Renew the page");
+    await until(() => anthropic.requests.some((request) => request.includes("Renew the page") && request.includes("- The shop is closed on Mondays. (")), "the agent to read it");
+
+    // The person has the last word about every note.
+    await page.getByRole("button", { name: "Memory" }).click();
+    await notes.first().getByRole("button", { name: "Use in all projects" }).click();
+    await page.getByRole("heading", { name: "In all of your projects" }).waitFor();
+    await page.locator("#note").fill("The password is hunter22");
+    await page.locator("#note").press("Enter");
+    await page.locator("dialog").getByText("password or a key").waitFor();
+    await page.locator("#note").fill("Write short sentences");
+    await page.locator("#note").press("Enter");
+    await notes.nth(2).waitFor();
+    assert.equal(await page.locator("#note").inputValue(), "");
+    await notes.filter({ hasText: "Mondays" }).getByRole("button", { name: "Forget it" }).click();
+    await until(async () => (await notes.count()) === 2, "one note less");
+    await page.keyboard.press("Escape");
+    await noted.getByRole("button", { name: "Forget it" }).click();
+    await noted.getByText("Not any more").waitFor();
+  });
+
+  test("pictures of what was built, small, big and side by side", async (t) => {
+    const picture = (more: object) => ({ use: "take_picture", isVisual: true, with: { page: "/shop.html", ...more } });
+    const { start, repo, anthropic } = await open(t, (prompt) => {
+      if (prompt.includes("Make a shop")) return { write: "shop.html", content: "<title>Shop</title><h1>Our shop</h1><button onclick=\"document.body.style.background = 'gold'\">Buy</button>" };
+      if (prompt.includes("on a phone")) return picture({ width: 390, height: 844, for_person: "The shop on a phone" });
+      return picture({ steps: [{ do: "click", on: "Buy" }], for_person: "The shop after a press on Buy" });
+    });
+    const { page } = await start(repo);
+    await page.getByRole("heading", { name: "What do you want done?" }).waitFor();
+    const widthOf = (image: Locator) => image.evaluate((one: HTMLImageElement) => one.naturalWidth);
+    const isOver = page.locator(".lead", { hasText: "Teletraan is finished" });
+    const have = async (order: string) => {
+      await say(page, order);
+      await page.locator(".you", { hasText: order }).waitFor();
+      await page.locator(".said").nth((await page.locator(".you").count()) - 1).waitFor();
+      await isOver.waitFor();
+    };
+    await have("Make a shop");
+    await have("Show it to me");
+    await have("Now on a phone");
+    assert.match(anthropic.requests.at(-1)!, /"media_type":"image\/jpeg"/, "the agent sees it too");
+
+    const small = page.locator(".activity figure");
+    assert.deepEqual(await small.locator("figcaption").allInnerTexts(), ["The shop after a press on Buy", "The shop on a phone"]);
+    await until(() => widthOf(small.locator("img").first()), "the small picture");
+    await small.getByRole("button").first().click();
+    const big = page.locator("dialog");
+    await big.getByRole("heading", { name: "The shop after a press on Buy" }).waitFor();
+    await big.getByText("By Teletraan, 1280 by 800").waitFor();
+    await until(() => widthOf(big.locator("img")), "the big picture");
+    assert.equal(await widthOf(big.locator("img")), 2560, "sharp enough for every screen");
+    await page.keyboard.press("ArrowRight");
+    await big.getByRole("heading", { name: "The shop on a phone" }).waitFor();
+    await big.getByText("as on a phone").waitFor();
+    await page.keyboard.press("Escape");
+    await big.waitFor({ state: "detached" });
+
+    await page.getByRole("tab", { name: "Changes" }).click();
+    await page.locator(".gallery figure").nth(1).waitFor();
+    assert.deepEqual(await page.locator(".gallery figcaption").allInnerTexts(), ["The shop on a phone", "The shop after a press on Buy"]);
+    // Nobody gets at any other file this way.
+    const found = await page.evaluate(async () => {
+      const own = document.querySelector<HTMLImageElement>(".gallery img")!.src;
+      const tries = { own, other: own.replace(/\d+\.webp/, "9.webp"), up: own.replace(/\d+\.webp/, "../../index.html"), agent: own.replace(/pictures\/[^/]+/, "pictures/someone") };
+      const answers = await Promise.all(Object.entries(tries).map(async ([name, url]) => [name, await new Promise((done) => { const image = new Image(); image.onload = () => done("there"); image.onerror = () => done("not there"); image.src = url; })]));
+      return Object.fromEntries(answers);
+    });
+    assert.deepEqual(found, { own: "there", other: "not there", up: "not there", agent: "not there" });
+  });
+
   test("a race, from the launch to the one that the person takes", async (t) => {
     const fault = { what: "An empty search shows an error.", proof: "I searched for nothing.\nIt said: undefined is not a function." };
     let first: string | undefined;
@@ -397,7 +490,7 @@ describe("app", { concurrency: 2, timeout: 300_000, skip }, () => {
       return { use: "start_race", with: { task: "Add a search box" } };
     });
     const speech = putSpeech(home);
-    putFiles(home, { "app/settings.json": JSON.stringify({ recent: [], speaks: true }) });
+    putFiles(home, settings({ speaks: true }));
     const { page } = await start(repo, ...speech.flags);
     await page.getByText("What do you want done?").first().waitFor();
     await page.keyboard.press("l");
@@ -441,13 +534,30 @@ describe("app", { concurrency: 2, timeout: 300_000, skip }, () => {
     const { page } = await start(repo);
     await page.getByText("What do you want done?").first().waitFor();
     await page.keyboard.press(" ");
-    await page.locator("dialog", { hasText: "What you say never leaves this computer." }).getByRole("button", { name: "Not now" }).click();
+    await page.locator("dialog", { hasText: "Your voice never leaves this computer." }).getByRole("button", { name: "Not now" }).click();
     await page.locator("dialog").waitFor({ state: "detached" });
+  });
+
+  test("after an update, it shows once what is new", async (t) => {
+    const { start, home, repo } = await open(t, "hang");
+    // From before the app kept what somebody has seen.
+    putFiles(home, { "app/settings.json": JSON.stringify({ recent: [repo], speaks: false }) });
+    const { app, page } = await start(repo);
+    const news = page.locator("dialog", { hasText: "New since your last update" });
+    for (const { title } of newParts) await news.getByText(title, { exact: true }).waitFor();
+    await news.locator("li", { hasText: "Say things once" }).getByRole("button", { name: "Open it" }).click();
+    await page.locator("dialog", { hasText: "What Teletraan keeps in mind" }).getByRole("button", { name: "Close" }).click();
+    await page.locator("dialog").waitFor({ state: "detached" });
+    await app.close();
+
+    const { page: later } = await start(repo);
+    await later.getByText("What do you want done?").first().waitFor();
+    assert.equal(await later.locator("dialog").count(), 0);
   });
 
   test("from its icon, it finds the person's tools and opens their last project", { skip: process.platform === "win32" && "Windows gives every program the same" }, async (t) => {
     const { startWith, env, home, repo } = await open(t, "hang");
-    putFiles(home, { ".bash_profile": `export PATH='${env.PATH}' ANTHROPIC_API_KEY=test-only ANTHROPIC_BASE_URL='${env.ANTHROPIC_BASE_URL}'\n`, "app/settings.json": JSON.stringify({ recent: [repo] }) });
+    putFiles(home, { ".bash_profile": `export PATH='${env.PATH}' ANTHROPIC_API_KEY=test-only ANTHROPIC_BASE_URL='${env.ANTHROPIC_BASE_URL}'\n`, ...settings({ recent: [repo] }) });
     // This is all that an icon gives to an app.
     const { page } = await startWith({ ...env, PATH: "/usr/bin:/bin:/usr/sbin:/sbin", SHELL: "/bin/bash", ANTHROPIC_API_KEY: undefined, ANTHROPIC_BASE_URL: undefined });
     await page.locator(".project", { hasText: "repo" }).waitFor();

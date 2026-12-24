@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { after, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ask, type Answer, type Outcome, type Provider, type RunOptions, type UsedUp } from "../src/types.ts";
@@ -19,12 +19,24 @@ export function putFiles(folder: string, files: Record<string, string>): void {
   }
 }
 
+/** Deletes a folder. A program that is about to end can still write into it, such as the camera, and Node itself doesn't look for new files again. */
+async function removeAll(folder: string): Promise<void> {
+  for (let tries = 1; ; tries++) {
+    try {
+      return rmSync(folder, { recursive: true, force: true });
+    } catch (error) {
+      if (tries === 100) throw error;
+      await sleep(200);
+    }
+  }
+}
+
 /** An empty home folder with one repo in it. Not in the temp folder, where agents may write. */
 export function setup(t: TestContext, files: Record<string, string> = {}) {
   const base = join(homedir(), ".teletraan-test");
   mkdirSync(base, { recursive: true });
   const home = realpathSync.native(mkdtempSync(join(base, "home-")));
-  t.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
+  t.after(() => removeAll(home));
   const repo = join(home, "code", "repo");
   mkdirSync(repo, { recursive: true });
   putFiles(repo, files);
@@ -37,13 +49,26 @@ export function setup(t: TestContext, files: Record<string, string> = {}) {
   return { home, repo, worktrees: join(home, ".teletraan", "worktrees") };
 }
 
+/** Puts a scripted stand-in for a provider's program on a PATH of its own, and returns that PATH. */
+export function installProgram(home: string, name: string, script: string): string {
+  const folder = join(home, "bin");
+  putFiles(folder, { [`${name}.js`]: `#!/usr/bin/env node\n${script}` });
+  // On Windows this is how npm installs a program.
+  if (process.platform === "win32") putFiles(folder, { [`${name}.cmd`]: `"%_prog%"  "%dp0%\\${name}.js" %*` });
+  else {
+    chmodSync(join(folder, `${name}.js`), 0o755);
+    symlinkSync(`${name}.js`, join(folder, name));
+  }
+  return [folder, process.env.PATH].join(delimiter);
+}
+
 /** Has this whole test file use an empty home folder, which is where Teletraan I keeps what it knows about plain folders. */
 export function useOwnHome(): string {
   const base = join(homedir(), ".teletraan-test");
   mkdirSync(base, { recursive: true });
   const home = realpathSync.native(mkdtempSync(join(base, "own-")));
   Object.assign(process.env, { HOME: home, USERPROFILE: home });
-  after(() => rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
+  after(() => removeAll(home));
   return home;
 }
 
@@ -56,6 +81,8 @@ export function cleanEnv(home: string): NodeJS.ProcessEnv {
     USERPROFILE: home,
     APPDATA: join(home, "AppData", "Roaming"),
     LOCALAPPDATA: join(home, "AppData", "Local"),
+    // Antigravity would replace itself with a newer version in the middle of a test.
+    AGY_CLI_DISABLE_AUTO_UPDATE: "true",
   };
 }
 

@@ -1,13 +1,14 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { howToSee } from "../src/providers/codex.ts";
 
 /**
- * Stand-ins for the model services, so the real Claude Code and Codex programs can be driven
+ * Stand-ins for the model services, so the real Claude Code, Codex and Antigravity programs can be driven
  * without an account. The scripted model asks for one action, then says it is done.
  */
 export type Action =
-  /** Run a command, if `leave` is set outside the sandbox. */
-  | { run: string; leave?: string }
+  /** Run a command, if `leave` is set outside the sandbox. With `insist`, try again after a no. */
+  | { run: string; leave?: string; insist?: boolean }
   /** Create this file with the given content, through the provider's own editing tool. */
   | { write: string; content: string }
   /** Read this file through the provider's own tool for that. */
@@ -16,8 +17,8 @@ export type Action =
   | { find: string; below: string }
   /** Start a subagent that does this. */
   | { helper: Action }
-  /** Use one of Teletraan I's own tools. */
-  | { use: string; with: object }
+  /** Use one of Teletraan I's own tools. It can say how to look at what comes back. */
+  | { use: string; with: object; isVisual?: boolean }
   /** Start a reply and never finish it. */
   | "hang"
   /** Say that the person's plan has nothing left. */
@@ -32,23 +33,27 @@ export interface FakeModel {
   called: Promise<void>;
   /** Every model request so far, as JSON. */
   requests: string[];
+  /** The address each of them was sent to. */
+  paths: string[];
   close(): void;
 }
 
 type Reply = (body: any, response: ServerResponse) => void;
 
-async function serve(path: string, reply: Reply): Promise<FakeModel> {
+async function serve(path: RegExp, reply: Reply): Promise<FakeModel> {
   let markCalled!: () => void;
   const called = new Promise<void>((resolve) => (markCalled = resolve));
   const requests: string[] = [];
+  const paths: string[] = [];
   const server = createServer(async (request: IncomingMessage, response) => {
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(chunk as Buffer);
-    if (request.method !== "POST" || new URL(request.url!, "http://x").pathname !== path) {
+    if (request.method !== "POST" || !path.test(new URL(request.url!, "http://x").pathname)) {
       response.writeHead(404, { "content-type": "application/json" }).end("{}");
       return;
     }
     requests.push(Buffer.concat(chunks).toString());
+    paths.push(request.url!);
     reply(JSON.parse(requests.at(-1)!), response);
     markCalled();
   });
@@ -57,6 +62,7 @@ async function serve(path: string, reply: Reply): Promise<FakeModel> {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     called,
     requests,
+    paths,
     close() {
       server.closeAllConnections();
       server.close();
@@ -91,7 +97,7 @@ function claudeTool(action: Doing, shell: string): [name: string, input: object]
 }
 
 export const fakeAnthropic = (script: Script) =>
-  serve("/v1/messages", (body, response) => {
+  serve(/^\/v1\/messages$/, (body, response) => {
     // Only what came after the last message from the person counts as an answer.
     const texts = ({ content }: any): string[] => (typeof content === "string" ? [content] : content.flatMap((part: any) => part.text ?? []));
     const isPrompt = (message: any) => message.role === "user" && texts(message).some((text) => !text.startsWith("<"));
@@ -141,7 +147,10 @@ function codexTool(action: Doing, step: number): object | undefined {
     return [helper("spawn_agent", { task_name: "helper", message: forHelper }), helper("wait_agent", { timeout_ms: 20_000 })][step];
   }
   if (step > 0) return undefined;
-  if ("use" in action) return code(`text(await tools.${action.use}(${JSON.stringify(action.with)}))`);
+  if ("use" in action) {
+    const answer = `await tools.${action.use}(${JSON.stringify(action.with)})`;
+    return code(action.isVisual ? `const answer = ${answer}; ${howToSee.split("write: ")[1]}` : `text(${answer})`);
+  }
   if ("write" in action) {
     const patch = `*** Begin Patch\n*** Add File: ${action.write}\n+${action.content}\n*** End Patch`;
     return code(`text(await tools.apply_patch(${JSON.stringify(patch)}))`);
@@ -155,7 +164,7 @@ function codexTool(action: Doing, step: number): object | undefined {
 
 export function fakeOpenAI(script: Script) {
   let mainThread: string | undefined;
-  return serve("/v1/responses", (body, response) => {
+  return serve(/^\/v1\/responses$/, (body, response) => {
     // A helper also sees everything its parent did, up to its own task. The reason for a no is not a new task.
     const isPrompt = (item: any) => {
       const text = JSON.stringify(item);
@@ -187,3 +196,38 @@ export function fakeOpenAI(script: Script) {
     response.end();
   });
 }
+
+/** What Antigravity's model would send to take an action. */
+function googleTool(action: Doing): [name: string, args: object] {
+  if ("helper" in action) return ["invoke_subagent", { TypeName: "self", Role: "Helper", Prompt: forHelper }];
+  if ("use" in action) return [action.use, action.with];
+  if ("write" in action) return ["write_file", { Path: action.write, Content: action.content, Overwrite: true }];
+  if ("read" in action) return ["read_file", { Path: action.read }];
+  // It has no tool to search files, so it runs a command.
+  const [command, why] = "find" in action ? [`grep -r ${action.find} ${action.below}`] : [action.run, action.leave];
+  return ["run_command", { CommandLine: command, WaitMsBeforeAsync: 10_000, toolSummary: why ?? "Test command" }];
+}
+
+export const fakeGoogle = (script: Script) =>
+  serve(/:streamGenerateContent$/, (body, response) => {
+    const texts = (content: any): string[] => content.parts.flatMap((part: any) => part.text ?? []);
+    const insists = typeof script === "object" && "run" in script && script.insist;
+    // The reason for a no is not a new task.
+    const isPrompt = (content: any) => content.role === "user" && texts(content).length > 0 && (insists || !texts(content).some((text) => text.includes("The person said no")));
+    const sincePrompt = body.contents.slice(body.contents.findLastIndex(isPrompt));
+    const action = typeof script === "function" ? script(texts(sincePrompt[0]).join("\n")) : script;
+    // It also asks a small model for a title, without any tools.
+    const names: string[] = (body.tools ?? []).flatMap((tool: any) => (tool.functionDeclarations ?? []).map(({ name }: any) => name));
+    if (action === "hang" && names.length > 0) return;
+    const mine = typeof action === "object" && "helper" in action && JSON.stringify(body.contents).includes(forHelper) && !JSON.stringify(body.contents).includes("invoke_subagent") ? action.helper : action;
+    const [name, args] = googleTool(typeof mine === "string" ? { run: "exit" } : (mine as Doing));
+    const acts = names.includes(name) && !JSON.stringify(sincePrompt).includes('"functionResponse"');
+    const part = acts ? { functionCall: { id: `call_${++lastId}`, name, args }, thoughtSignature: "AAAA" } : { text: "All done." };
+    const reply = {
+      candidates: [{ content: { role: "model", parts: [part] }, finishReason: "STOP", index: 0 }],
+      usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1, totalTokenCount: 2 },
+      modelVersion: "fake",
+      responseId: `response_${++lastId}`,
+    };
+    response.end(`data: ${JSON.stringify(reply)}\r\n\r\n`);
+  });

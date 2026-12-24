@@ -1,8 +1,9 @@
 import { parseArgs, stripVTControlCharacters } from "node:util";
 import type { Autopilot } from "./autopilot.ts";
 import { aboutBuild, github, namesOf, outcomeOf, type BuildWatch } from "./builds.ts";
-import { isCutOff, type Agent, type Asked, type ControlRoom, type Entry, type Manner, type Pending, type Tool } from "./core.ts";
-import { lastEntries } from "./log.ts";
+import { cannotLead, isCutOff, type Agent, type Asked, type ControlRoom, type Entry, type Manner, type Pending, type Tool } from "./core.ts";
+import { lastEntries, resultsIn } from "./log.ts";
+import type { Memory, Note, Notes, Scope } from "./memory.ts";
 import { askWhatIsLeft } from "./plan.ts";
 import { nextSteps, type Lead, type Situation, type Step } from "./next.ts";
 import { scores, standingOf, type Race, type Result } from "./race.ts";
@@ -10,13 +11,15 @@ import { removeRecord, type EarlierRoom } from "./records.ts";
 import { nameOf, push, pushCommand, PushProblem, targetOf, unsentOf, type Target } from "./remote.ts";
 import { problemWith, projectAt } from "./folder.ts";
 import { inOnePiece } from "./store.ts";
-import type { Answer } from "./types.ts";
+import type { Answer, Provider } from "./types.ts";
 import { adviceFor, branchOf, changedFiles, changesTo, changeSummary, headOf, isRepo, keepChanges, lastMerge, mergeBranch, newsOf, removeWorkspace, standing, undoMerge, type Workspace } from "./workspace.ts";
 
 export const help = `/next                      what you can do now. To do one of these, type its number
 /approve <number>          allow one request, once. With --always, the same command every time
 /refuse <number> [why]     say no, and say why
 /forget                    be asked again about commands that you allowed every time
+/memory                    what Teletraan keeps in mind for later jobs, and how to change that
+/remember <text>           have every agent in this project know something from now on
 /race [task]               two agents do the same task, others try to break it, and the better one wins.
                            Without a task: how the race goes
 /auto [steps|off]          let Teletraan go on by itself, for 5 steps if you leave out the number
@@ -77,11 +80,13 @@ export const needsYou = (pending: Asked, name: string) =>
   `${describeRequest(name, pending)}\n  /approve ${pending.number}   or   /refuse ${pending.number} <why>`;
 
 /** Which tools ask before every command here, and what the person can do about that. Nothing if none does. */
-export function aboutAsking(tools: { name: string; asksFirst?: boolean }[]): string | undefined {
-  const those = (asks: boolean) => list(tools.filter(({ asksFirst }) => asksFirst === asks).map(({ name }) => name));
-  if (!those(true)) return undefined;
+export function aboutAsking(tools: (Pick<Provider, "name" | "commands"> & Pick<Tool, "asksFirst">)[]): string | undefined {
+  const those = (asks: boolean, commands?: "ask") => list(tools.filter((tool) => tool.asksFirst === asks && tool.commands === commands).map(({ name }) => name));
   const others = those(false) ? ` Agents on ${those(false)} have one, and work on their own.` : "";
-  return `Agents on ${those(true)} ask you before every command, because they have no sandbox here.${others} Windows 11 has one for all of them, from version 24H2 on and with all of its updates. To get it, type "teletraan update" in a terminal. In WSL, they have one too.`;
+  return [
+    those(true) && `Agents on ${those(true)} ask you before every command, because they have no sandbox here.${others} Windows 11 has one for ${those(true)}, from version 24H2 on and with all of its updates. To get it, type "teletraan update" in a terminal. In WSL, they have one too.`,
+    those(true, "ask") && `Agents on ${those(true, "ask")} ask you before every command on any system, because they have no sandbox that Teletraan I can rely on.`,
+  ].filter(Boolean).join("\n") || undefined;
 }
 
 /** One tool, and what to do when it can't be used yet. */
@@ -89,9 +94,10 @@ export function describeTool({ provider: { id, website, installer }, readiness: 
   const about = {
     "ready": `ready${detail ? ` (${clean(detail)})` : ""}`,
     "signed out": `not signed in. To sign in, type: /login ${id}`,
+    "not in this plan": `signed in, but this account can't use it from here. See ${website}`,
     "not installed": `not installed. ${installer ? `To install it, type: /install ${id}` : `Get it from ${website}`}`,
   };
-  return `${id.padEnd(8)}${about[state]}`;
+  return `${id.padEnd(12)}${about[state]}`;
 }
 
 /** Every build of the person's branch, or why there are none to see. */
@@ -130,6 +136,15 @@ export function describeRace({ task, lanes, phase, winner, why }: Race, nameOf: 
 export const describeScores = (results: Result[], nameOf: (tool: string) => string): string =>
   scores(results).map(({ tool, won, ran }) => `${nameOf(tool)} won ${won} of ${count(ran, "race")}`).join(", ");
 
+const howToChange = "To change one, type its letters after one of these: /memory forget, /memory everywhere for all of your projects, or /memory here for this one only.";
+
+/** Everything that is kept in mind, with what it takes to change it. */
+export function describeNotes({ here, everywhere }: Notes): string {
+  if (here.length + everywhere.length === 0) return "Nothing yet. Teletraan keeps in mind what it learns while it works here. To have every agent know something, type: /remember <text>";
+  const rows = (title: string, notes: Note[]) => (notes.length > 0 ? [title, ...notes.map(({ id, text, isOwn }) => `  ${clean(id)}  ${clean(text)}${isOwn ? "" : "  (learned)"}`)] : []);
+  return [...rows("Every agent in this project knows:", here), ...rows("And in all of your projects:", everywhere), howToChange].join("\n");
+}
+
 const outcomes = { completed: "is finished", stopped: "was stopped", failed: "is stuck" };
 const count = (number: number, thing: string) => `${number} ${thing}${number === 1 ? "" : "s"}`;
 const list = (names: string[]) => new Intl.ListFormat("en").format(names);
@@ -149,6 +164,8 @@ export function describe(entry: Entry): string {
     case "tool": return `${name} | [${clean(entry.tool)}] ${short(entry.detail)}`;
     case "notice": return `${name}: ${short(entry.text, 400)}`;
     case "race": return `Race: ${short(entry.text, 600)}`;
+    case "picture": return `${name} took a picture for you: ${short(entry.text)}\n  ${clean(entry.file)}`;
+    case "note": return `${name} keeps this in mind: ${short(entry.note.text, 400)}\n  If that is wrong, type: /memory forget ${entry.note.id}`;
     case "asked": return describeRequest(name, entry);
     case "approval": return `${name}'s request was ${decided(entry.answer)}: ${short(entry.request.detail)}`;
     case "finished": return `${name} ${outcomes[entry.outcome]}${entry.message ? `: ${clean(entry.message)}` : "."}${entry.files ? ` It changed ${count(entry.files, "file")}.` : ""}`;
@@ -172,6 +189,7 @@ export interface ConsoleOptions {
   logFile: string;
   autopilot: Autopilot;
   builds: BuildWatch;
+  memory: Memory;
   /** What earlier runs left behind in this folder, newest first. */
   earlier: () => Promise<EarlierRoom[]>;
   /** Lets a program use the person's terminal, if there is one. Returns whether it did what it should. */
@@ -204,7 +222,7 @@ export interface Console {
 }
 
 /** Turns what a person types into actions on the core, and what happens there into text. Knows nothing about terminals. */
-export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilot, builds, earlier, runInTerminal }: ConsoleOptions): Console {
+export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilot, builds, memory, earlier, runInTerminal }: ConsoleOptions): Console {
   let chosen = tool;
   /** Whether the person merged something here. From then on, a push can be what comes next. */
   let hasMerged = false;
@@ -223,9 +241,9 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
   };
   /** What a new agent runs on. */
   const pickTool = async () => {
-    const id = chosen ?? (await room.tools()).find(({ readiness }) => readiness.state === "ready")?.provider.id;
+    const id = chosen ?? (await room.tools()).find(({ provider, readiness }) => readiness.state === "ready" && !provider.helperOnly)?.provider.id;
     if (id) return id;
-    throw new Error(`No tool is ready yet.\n${await commands.tools!([])}`);
+    throw new Error(`No tool is ready yet to run Teletraan.\n${await commands.tools!([])}`);
   };
   const withCopy = (name: string | undefined) => {
     const agent = find(name);
@@ -282,7 +300,7 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
     const task = agents.length === 0 ? await lastTime().catch(() => undefined) : undefined;
     // Not awaited, because GitHub can take a while. Without a sign-in, this only looks whether there is one now.
     if (builds.missing || Date.now() - builds.lookedAt > 60_000) void builds.look();
-    tools ??= (await room.tools()).map(({ provider: { id, name, installer }, readiness: { state } }) => ({ id, name, state, canInstall: installer !== undefined }));
+    tools ??= (await room.tools()).map(({ provider: { id, name, installer, helperOnly }, readiness: { state } }) => ({ id, name, state, helperOnly, canInstall: installer !== undefined }));
     const { broken, missing, hasWorkflows } = builds;
     return nextSteps({
       isPlain: !(await isRepo(repo).catch(() => true)), tools: missing === "signed out" && hasWorkflows ? [...tools, { ...github, state: missing, isExtra: true }] : tools, leads: await Promise.all(leads), lastTime: task && short(task, 60),
@@ -311,10 +329,7 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
     const tools = await room.tools();
     return (id: string) => tools.find(({ provider }) => provider.id === id)?.provider.name ?? id;
   };
-  const countRaces = async (): Promise<string> => {
-    const results = await lastEntries(logFile, (entry) => entry.type === "race" && entry.result?.repo === repo, 200);
-    return describeScores(results.flatMap((entry) => (entry.type === "race" ? (entry.result ?? []) : [])), await nameOfTool());
-  };
+  const countRaces = async (): Promise<string> => describeScores(await resultsIn(logFile, repo), await nameOfTool());
 
   const commands: Record<string, (words: string[]) => string | Promise<string>> = {
     help: () => help,
@@ -325,7 +340,7 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
         const left = tool.readiness.state === "ready" ? await askWhatIsLeft(tool.provider) : undefined;
         return [describeTool(tool), ...(left ? [`${" ".repeat(8)}${clean(left.about)}`] : [])].join("\n");
       });
-      return [...(await Promise.all(rows)), aboutAsking(tools.map(({ provider: { name }, asksFirst }) => ({ name, asksFirst })))].filter(Boolean).join("\n");
+      return [...(await Promise.all(rows)), aboutAsking(tools.map(({ provider: { name, commands }, asksFirst }) => ({ name, commands, asksFirst })))].filter(Boolean).join("\n");
     },
     login: () => "Signing in needs a terminal of its own. Open teletraan first, then type: /login",
     install: () => "Installing a tool needs a terminal of its own. Open teletraan first, then type: /install",
@@ -335,6 +350,7 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
       const found = tools.find(({ provider }) => provider.id === id);
       if (!found) return `Name a tool: ${tools.map(({ provider }) => provider.id).join(" or ")}`;
       if (found.readiness.state !== "ready") return describeTool(found);
+      if (found.provider.helperOnly) return cannotLead(found.provider);
       const { coordinator } = room;
       const { name } = found.provider;
       if (coordinator && coordinator.provider !== id) {
@@ -374,9 +390,23 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
       return [room.race && describeRace(room.race, await nameOfTool()), won && `Here so far: ${won}.`].filter(Boolean).join("\n") || 'There was no race yet. To start one: /race <what you want done>\nIt uses several times as much of your plans as one agent.';
     },
 
+    async memory([what, id]) {
+      if (!what) return describeNotes(await memory.read());
+      if (!id || !["forget", "everywhere", "here"].includes(what)) return howToChange;
+      if (what === "forget") return `Forgotten: ${short((await memory.forget(id)).text)}`;
+      const { text } = await memory.move(id, what as Scope);
+      return `${what === "here" ? "This counts for this project only" : "This counts for all of your projects"} now: ${short(text)}`;
+    },
+
+    async remember(words) {
+      if (words.length === 0) return "Add what to keep in mind, such as: /remember Prices are in cents";
+      const { id } = await memory.add(words.join(" "), { isOwn: true });
+      return `Every agent in this project knows that from now on. To have it count for all of your projects, type: /memory everywhere ${id}`;
+    },
+
     async status() {
       if (room.agents.length === 0) return "No agents yet. Say what you want done.";
-      const rows = room.agents.toSorted((a, b) => Number(b.coordinates) - Number(a.coordinates)).map((agent) => `${agent.name.padEnd(12)}${room.standing(agent).padEnd(11)}${agent.provider.padEnd(8)}${short(agent.task, 60)}`);
+      const rows = room.agents.toSorted((a, b) => Number(b.coordinates) - Number(a.coordinates)).map((agent) => `${agent.name.padEnd(12)}${room.standing(agent).padEnd(11)}${agent.provider.padEnd(12)}${short(agent.task, 60)}`);
       const clashes = (await room.clashes()).map(({ file, names }) => `${names.join(" and ")} both changed ${clean(file)}. Keep one, or have the other redo it.`);
       const known = room.everyTime.map((command) => `Runs without asking, as you said: ${short(command)}`);
       return [...rows, ...clashes, ...known, ...room.pending.map((pending) => needsYou(pending, pending.agent.name))].join("\n");
@@ -579,7 +609,7 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
 
 /** Splits a command into words. Quotes keep words together, except in a message, which is passed on as typed. */
 function splitWords(line: string): string[] {
-  const message = line.match(/^(tell|refuse)\s+(\S+)\s+(.*)/) ?? line.match(/^(race)\s+(.*)/);
+  const message = line.match(/^(tell|refuse)\s+(\S+)\s+(.*)/) ?? line.match(/^(race|remember)\s+(.*)/);
   if (message) return message.slice(1);
   return [...line.matchAll(/"([^"]*)"|(\S+)/g)].map(([, quoted, word]) => quoted ?? word!);
 }

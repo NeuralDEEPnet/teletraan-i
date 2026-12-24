@@ -1,12 +1,16 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
 import { openToolbox } from "../src/app/toolbox.ts";
 import { providers } from "../src/room.ts";
+import { forgetNewerPowerShell, installWith } from "../src/which.ts";
 import { FakeGitHub } from "./fake-github.ts";
-import { putFiles, setup, until } from "./setup.ts";
+import { installProgram, putFiles, setup, until } from "./setup.ts";
 
 const { PATH } = process.env;
+const newerPowerShell = "C:\\Program Files\\PowerShell\\7\\Modules";
 
 /** Stands in for Claude Code: it waits until the person signed in on the website, which here means that a file appears. */
 const program = `#!${process.execPath}
@@ -25,6 +29,7 @@ test("a tool that is missing can be installed and signed in to, with its makers'
   const [folder, script] = [join(home, "bin"), join(home, "install.js")];
   // Not the folder that Node is in, because the real Claude Code can be there too.
   const system = process.platform === "win32" ? ["", "/WindowsPowerShell/v1.0"].map((name) => `${process.env.SystemRoot}/System32${name}`) : ["/usr/bin", "/bin"];
+  t.after(() => (process.env.PATH = PATH));
   process.env.PATH = [folder, ...system].join(delimiter);
   // On Windows, npm puts a small file like this in front of a program.
   const files = process.platform === "win32" ? { "claude.cmd": '"%dp0%\\claude.js"   %*', "claude.js": program } : { claude: program };
@@ -68,6 +73,35 @@ test("a tool that is missing can be installed and signed in to, with its makers'
   await until(() => claude().state === "ready" && !claude().signingIn, "it to look again");
   assert.equal(claude().detail, "test plan");
   assert.ok(changes > before);
+});
+
+test("an installer also works in a terminal with a newer PowerShell", { skip: !existsSync(newerPowerShell) && "It needs Windows with PowerShell 7", timeout: 60_000 }, (t) => {
+  const { PSModulePath } = process.env;
+  t.after(() => (PSModulePath === undefined ? forgetNewerPowerShell() : (process.env.PSModulePath = PSModulePath)));
+  const install = () => {
+    const [program, ...args] = installWith({ posix: "", windows: "Get-Acl . | Out-Null; 'Done'" }).command;
+    const { status, stdout, stderr } = spawnSync(program, args, { encoding: "utf8", windowsHide: true });
+    return { status, said: stdout.trim(), stderr };
+  };
+  process.env.PSModulePath = `${newerPowerShell};${PSModulePath}`;
+  const { status, said, stderr } = install();
+  assert.match(said, /^The 'Get-Acl' command .*$/);
+  assert.deepEqual([status, stderr], [1, ""]);
+  forgetNewerPowerShell();
+  assert.deepEqual(install(), { status: 0, said: "Done", stderr: "" });
+});
+
+test("the page to sign in on is found, whatever the program is called and says first", { timeout: 60_000 }, async (t) => {
+  const { home } = setup(t);
+  process.env.PATH = installProgram(home, "agy", `
+if (process.argv[2] !== "login") process.exit(1);
+console.log("Our terms: https://example.com/terms");
+console.log("Sign in on https://example.com/sign-in?code=2");
+setInterval(() => {}, 1000);`);
+  const toolbox = openToolbox(() => {});
+  t.after(() => toolbox.close());
+  toolbox.calls.signIn("gemini");
+  await until(() => toolbox.signInPage("gemini") === "https://example.com/sign-in?code=2", "the link");
 });
 
 test("GitHub's own program gives a code for its page, and waits there", { timeout: 60_000 }, async (t) => {

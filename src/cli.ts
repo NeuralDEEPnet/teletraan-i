@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { clearLine, createInterface, cursorTo } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs, styleText } from "node:util";
+import { hasCamera, openCamera } from "./app/camera.ts";
 import { github, outcomeOf } from "./builds.ts";
 import { clean, describeBuilds, describeSteps, help, readLine, words } from "./console.ts";
 import { isBusy } from "./core.ts";
@@ -11,9 +12,10 @@ import { isHome, problemWith, projectAt } from "./folder.ts";
 import type { Step } from "./next.ts";
 import { openApp } from "./open-app.ts";
 import { homeOf, isInside } from "./reach.ts";
-import { canMakeSandbox, openRoom, providers, sandboxStep } from "./room.ts";
+import { canMakeSandbox, folder, openRoom, providers, sandboxStep } from "./room.ts";
 import { allDone } from "./store.ts";
-import { commandFor, installWith, lookInNewPlaces } from "./which.ts";
+import { newParts, newSince } from "./whats-new.ts";
+import { commandFor, forgetNewerPowerShell, installWith, lookInNewPlaces } from "./which.ts";
 import { mendFolder } from "./workspace.ts";
 
 const usage = `Usage: teletraan [options] ["what you want done" | command]
@@ -76,10 +78,16 @@ if (command[0] === "help") {
   console.log(usage);
   process.exit(0);
 }
+forgetNewerPowerShell();
 if (command[0] === "update") {
   const from = "https://raw.githubusercontent.com/NeuralDEEPnet/teletraan-i/main/install";
   const [program, ...args] = installWith({ posix: `curl -fsSL ${from}.sh | sh`, windows: `irm ${from}.ps1 | iex` }).command;
-  process.exit(spawnSync(program, args, { stdio: "inherit" }).status ?? 1);
+  const { status } = spawnSync(program, args, { stdio: "inherit" });
+  // By now, the new version is where this one was.
+  const now = await import(new URL("whats-new.ts?now", import.meta.url).href).catch(() => ({}));
+  const news = status === 0 && now.newParts && newSince(newParts, now.newParts);
+  if (news) console.log(news);
+  process.exit(status ?? 1);
 }
 lookInNewPlaces();
 if (command[0] === "app") {
@@ -164,6 +172,8 @@ const { room, console: desk, autopilot, builds } = openRoom({
   attended: terminal !== undefined,
   maxAgents,
   maxMinutes,
+  // It ends by itself together with us.
+  camera: hasCamera() ? openCamera(folder) : undefined,
   onEvent(entry) {
     // From here on, the list on the screen is an old one, and so is one that is not on it yet.
     if (entry.type === "launched" || entry.type === "told") [offered, moment] = [[], moment + 1];
@@ -232,9 +242,9 @@ async function login(name: string | undefined): Promise<string> {
   const tools = await room.tools();
   const wanted = tools.filter(({ provider, readiness }) => (name ? provider.id === name : readiness.state === "signed out"));
   if (name && wanted.length === 0) return `Name a tool: ${providers.map(({ id }) => id).join(" or ")}`;
-  await handTo(wanted.filter(({ readiness }) => readiness.state !== "not installed").map(({ provider: { id, name, signIn } }) => ({
+  await handTo(wanted.filter(({ readiness }) => readiness.state !== "not installed").map(({ provider: { id, name, program = id, signIn } }) => ({
     about: `Signing in to ${name}. This is its own program. Teletraan I doesn't see what you type here.`,
-    command: [...commandFor(id), ...signIn],
+    command: [...commandFor(program), ...signIn],
   })));
   return desk.run(["tools"]);
 }
@@ -324,9 +334,10 @@ if (terminal) {
 async function begin(): Promise<void> {
   // The list also depends on the builds, but it doesn't wait long for GitHub.
   const looked = Promise.race([builds.look(), sleep(4000)]);
-  const states = (await room.tools()).map(({ readiness }) => readiness.state);
+  const states = (await room.tools()).flatMap(({ provider, readiness }) => (provider.helperOnly ? [] : readiness.state));
   const first = states.includes("signed out") ? "First, sign in once." : "First, get a tool, and sign in to it once.";
-  if (!states.includes("ready")) print(`\n${styleText("bold", first)} Teletraan I has no account of its own. It runs on the tools of\nyour own subscriptions, and one is enough. Each signs in with its own program, in your browser.\n`);
+  const named = (type: "conjunction" | "disjunction", areHelpers: boolean) => new Intl.ListFormat("en", { type }).format(providers.filter(({ helperOnly = false }) => helperOnly === areHelpers).map(({ name }) => name));
+  if (!states.includes("ready")) print(`\n${styleText("bold", first)} Teletraan I has no account of its own. It runs on ${named("disjunction", false)},\nwith your own subscription, and one is enough. ${named("conjunction", true)} can help it then. Each signs in with\nits own program, in your browser.\n`);
   print(await desk.run(["tools"]));
   await looked;
   if (builds.latest && builds.latest.state !== "passed") print(clean(outcomeOf(builds.latest)));

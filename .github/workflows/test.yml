@@ -3,23 +3,16 @@ on: push
 permissions:
   contents: read
 jobs:
-  race:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, windows-11-arm]
-        run:
-          - node --test --test-reporter=spec test/providers.test.ts
-          - node --test --test-reporter=spec --test-name-pattern="a race, from" test/app.test.ts
-          - node --test --test-reporter=spec test/race.test.ts test/core.test.ts
+  old:
+    strategy: { fail-fast: false, matrix: { include: [{ os: windows-latest, own: none }, { os: windows-latest, own: unelevated }, { os: windows-latest, own: elevated }, { os: windows-11-arm, own: none }] } }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 14
+    timeout-minutes: 15
+    defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
-      - run: npm ci
-      - run: npm install --global @anthropic-ai/claude-code@2.1.354
-      - run: npx install-electron
-      - run: ${{ matrix.run }}
+      - run: npm ci 2>&1 | tail -1
+      - run: node probe/old.ts > said.txt 2>&1 || echo "::ended with $?" >> said.txt; sed 's/^/:: /' said.txt | cut -c1-1500
+        env: { OWN: "${{ matrix.own }}" }

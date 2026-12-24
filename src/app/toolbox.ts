@@ -23,7 +23,7 @@ export interface Toolbox {
 
 /** Shows which tools can be used, and helps the person sign in to them. All windows share one. */
 export function openToolbox(onChange: () => void): Toolbox {
-  let tools: ToolView[] = providers.map(({ id, name }) => ({ id, name, state: "looking" }));
+  let tools: ToolView[] = providers.map(({ id, name, commands, helperOnly }) => ({ id, name, commands, helperOnly, state: "looking" }));
   let missingStep: string | undefined;
   let measuredAt = 0;
   const signIns = new Map<string, { child: ChildProcess; link?: string; code?: string }>();
@@ -33,9 +33,9 @@ export function openToolbox(onChange: () => void): Toolbox {
   const toolOf = (id: string) => tools.find((tool) => tool.id === id);
 
   async function look(): Promise<void> {
-    tools = (await lookAt(providers)).map(({ provider: { id, name, installer, canDownload }, readiness: { state, detail }, asksFirst }) => {
+    tools = (await lookAt(providers)).map(({ provider: { id, name, commands, helperOnly, installer, canDownload }, readiness: { state, detail }, asksFirst }) => {
       const installLine = state === "not installed" && installer ? installWith(installer).line : undefined;
-      return { id, name, state, asksFirst, canDownload, installLine, detail: detail && clean(detail), left: state === "ready" ? toolOf(id)?.left : undefined };
+      return { id, name, commands, helperOnly, state, asksFirst, canDownload, installLine, detail: detail && clean(detail), left: state === "ready" ? toolOf(id)?.left : undefined };
     });
     missingStep = (await canMakeSandbox()) ? undefined : sandboxStep;
     onChange();
@@ -56,16 +56,18 @@ export function openToolbox(onChange: () => void): Toolbox {
 
   /** Starts the provider's own program, which opens the person's browser. The sign-in stays between those two. */
   function signIn(id: string): void {
-    const own = id === github.id ? { name: github.program, signIn: github.signIn } : { name: id, signIn: providers.find((provider) => provider.id === id)?.signIn };
-    if (!own.signIn || signIns.has(id)) return;
-    const [program, ...args] = commandFor(own.name);
+    const provider = providers.find((provider) => provider.id === id);
+    const own = id === github.id ? github : provider && { program: provider.program ?? id, signIn: provider.signIn };
+    if (!own || signIns.has(id)) return;
+    const [program, ...args] = commandFor(own.program);
     const child = spawn(program, [...args, ...own.signIn], { cwd: homedir(), stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     const entry: { child: ChildProcess; link?: string; code?: string } = { child };
     signIns.set(id, entry);
     let said = "";
     const listen = (chunk: Buffer) => {
       said += chunk;
-      entry.link = said.match(/https:\/\/\S+/)?.[0];
+      // The last one, because some programs show their terms first.
+      entry.link = said.match(/https:\/\/\S+/g)?.at(-1);
       // GitHub's program doesn't open the page itself. It gives a code to type there.
       entry.code = said.match(/one-time code: ([\w-]+)/)?.[1];
       onChange();

@@ -18,7 +18,9 @@ describe("autopilot", { concurrency: 4, timeout: 120_000 }, () => {
       log.push(entry);
       autopilot.hear(entry);
     };
-    const room = new ControlRoom({ providers: [provider, { ...provider, id: "second", name: "Second" }], record, attended: true, worktrees });
+    // It must never go on with a tool that can only help.
+    const others = [{ ...provider, id: "helper", name: "Helper", helperOnly: true as const }, { ...provider, id: "second", name: "Second" }];
+    const room = new ControlRoom({ providers: [provider, ...others], record, attended: true, worktrees });
     const autopilot = new Autopilot(room, { pause: 0, ...options });
     const say = (text: string) => room.direct(text, { provider: "puppet", repo });
     const run = async (number: number) => {

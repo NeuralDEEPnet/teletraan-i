@@ -49,7 +49,7 @@ export interface Builds {
 /** Why GitHub gave no answer. */
 export class NoAnswer extends Error {
   /** What the person has to do first, if it is up to them. */
-  readonly state?: Exclude<Readiness["state"], "ready">;
+  readonly state?: "signed out" | "not installed";
   constructor(message: string, state?: NoAnswer["state"]) {
     super(message);
     this.state = state;
@@ -396,7 +396,7 @@ export class BuildWatch {
   /** Missing while nothing is known, and if nothing runs for the branch. */
   latest?: Builds;
   /** What keeps the person from seeing their builds, if their project is on GitHub. */
-  missing?: Exclude<Readiness["state"], "ready">;
+  missing?: "signed out" | "not installed";
   /** Whether the project has something for GitHub to run. Then it is worth telling the person what is missing. */
   hasWorkflows = false;
 
