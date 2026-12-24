@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test, type TestContext } from "node:test";
-import { adviceOn, changeCounts, changedFiles, changesTo, changeSummary, createWorkspace, keepChanges, lastMerge, mergeBranch, placeForPackages, removeWorkspace, standing, undoMerge } from "../src/workspace.ts";
+import { adviceFor, adviceOn, changeCounts, changedFiles, changesTo, changeSummary, createWorkspace, keepChanges, lastMerge, mergeBranch, placeForPackages, removeWorkspace, standing, undoMerge } from "../src/workspace.ts";
 import { git, putFiles, setup } from "./setup.ts";
 
 describe("an agent's copy", { concurrency: 4, timeout: 120_000 }, () => {
@@ -56,6 +56,12 @@ describe("an agent's copy", { concurrency: 4, timeout: 120_000 }, () => {
       { file: "picture.png" },
       { file: "sub/new file.txt", added: 1, removed: 0 },
     ]);
+  });
+
+  test("a file that an agent wrote anew is pointed out, because what was in it is gone", async (t) => {
+    const { workspace } = await open(t, { "page.html": "<title>Bakery</title>\n<h1>Bakery</h1>\n<p>Open from 8 to 5</p>\n<p>Main street 1</p>\n", "other.html": "1\n2\n3\n4\n5\n6\n" });
+    putFiles(workspace.path, { "page.html": "<h1>Welcome</h1>\n<p>Open from 7 to 6</p>\n", "other.html": "one\ntwo\nthree\n4\n5\n6\n", "new.html": "a\nb\nc\n" });
+    assert.equal(await adviceFor(workspace, await changedFiles(workspace)), "Look at page.html before you merge. Almost nothing of what was in there is left.");
   });
 
   test("changes that bring in packages, or that others run, are pointed out", () => {

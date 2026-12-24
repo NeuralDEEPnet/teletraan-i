@@ -620,7 +620,8 @@ export class Pool {
       // there is hardly more room than for the task, only a question that doesn't fit has it sum up.
       const least = leastOf([...messages, { role: "assistant", content: clear.text, tool_calls: clear.calls }], forWork / 4);
       const fullness = isCramped ? 0 : 1 - (fits - least) / forWork;
-      return nextOf(itemsFor(clear, id, { ...job, asked }), Math.round(Math.min(1, Math.max(0, fullness * 1.25)) * job.room))!;
+      const before = [...input.map((item) => (typeof item.arguments === "string" ? item.arguments : "")), ...[...asked.values()].map(({ given }) => given)].join("\n");
+      return nextOf(itemsFor(clear, id, { ...job, asked, before }), Math.round(Math.min(1, Math.max(0, fullness * 1.25)) * job.room))!;
     };
 
     const answerTo = async (question: AskedFor, over: AbortSignal): Promise<Answered> => {
