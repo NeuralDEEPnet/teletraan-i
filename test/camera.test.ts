@@ -121,6 +121,11 @@ describe("camera", { timeout: 120_000, concurrency: 4 }, () => {
     assert.deepEqual(arrived, []);
   });
 
+  test("a page that is busy for a while gets its picture after that", async () => {
+    putFiles(copy, { "busy.html": "<title>Busy</title><script>setTimeout(() => { for (const end = Date.now() + 7000; Date.now() < end;); document.title += ', and done'; }, 50)</script>" });
+    assert.equal((await look({ page: "/busy" })).title, "Busy, and done");
+  });
+
   test("a page that never ends doesn't stop the others", { timeout: 60_000 }, async () => {
     putFiles(copy, { "hang.html": "<title>Hang</title><script>for (;;);</script>" });
     const [stuck, other] = await Promise.allSettled([look({ page: "/hang", patience: 5000 }), look({ page: "/about" })]);

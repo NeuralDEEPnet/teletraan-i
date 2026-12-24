@@ -132,6 +132,18 @@ async function settle(window: BrowserWindow, notes: Notes): Promise<void> {
 const inPage = (window: BrowserWindow, code: string): Promise<any> =>
   Promise.race([window.webContents.executeJavaScriptInIsolatedWorld(999, [{ code }]), sleep(5000, undefined, { ref: false })]);
 
+/** The window shows nothing, whatever the page does. */
+class NeverDraws extends Error {}
+/**
+ * Once in a while, above all on a busy computer, Chromium never begins to draw a window. The page itself works, but nobody
+ * ever gets a picture of it. A page that keeps itself busy doesn't answer at all, and is another matter.
+ */
+async function mustDraw(window: BrowserWindow): Promise<void> {
+  // It looks twice, because a page can also have been busy, and then it draws after that.
+  for (let looks = 0; looks < 2; looks++) if ((await inPage(window, "new Promise((done) => requestAnimationFrame(() => done(true)))")) || !(await inPage(window, "true"))) return;
+  throw new NeverDraws("This page can't be drawn on this computer right now.");
+}
+
 /** Finds something on the page by what a person would call it, and brings it into view. */
 const find = (on: string, isField: boolean) => `(() => {
   const tidy = (text) => (text ?? "").replace(/\\s+/g, " ").trim(), plain = (text) => tidy(text).toLowerCase(), wanted = ${JSON.stringify(on)};
@@ -191,7 +203,18 @@ async function doStep(window: BrowserWindow, step: Step): Promise<void> {
 let count = 0;
 const levels: Record<string, string> = { error: "Error on the page: ", warning: "Warning on the page: " };
 
+/** Looks at a page, with a new window if the first one never draws. */
 async function look(what: Look): Promise<Seen> {
+  for (let tries = 1; ; tries++) {
+    try {
+      return await lookOnce(what);
+    } catch (error) {
+      if (!(error instanceof NeverDraws) || tries === 3) throw error;
+    }
+  }
+}
+
+async function lookOnce(what: Look): Promise<Seen> {
   const { page, site, width, height, isWhole, steps = [], patience = 40_000 } = what;
   // The place where all of its links have been followed, because that is what a file is compared with.
   const copy = await realpath(what.copy);
@@ -207,6 +230,8 @@ async function look(what: Look): Promise<Seen> {
     webPreferences: { session: own, offscreen: true, sandbox: true, contextIsolation: true, nodeIntegration: false, disableDialogs: true, backgroundThrottling: false, spellcheck: false },
   });
   const { webContents } = window;
+  /** What it does now, for whoever wonders why it takes so long. */
+  let doing = "opening a window";
   try {
     webContents.setAudioMuted(true);
     webContents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
@@ -223,7 +248,7 @@ async function look(what: Look): Promise<Seen> {
     });
     const gone = new Promise<never>((_, reject) => {
       webContents.on("render-process-gone", (_event, { reason }) => reject(new Error(`The page ended by itself (${reason}).`)));
-      setTimeout(() => reject(new Error(`The page took more than ${patience / 1000} seconds.`)), patience).unref();
+      setTimeout(() => reject(new Error(`The page took more than ${patience / 1000} seconds. That was while ${doing}.`)), patience).unref();
     });
     gone.catch(() => {});
     return await Promise.race([gone, photograph()]);
@@ -243,18 +268,23 @@ async function look(what: Look): Promise<Seen> {
     await measure(height);
     // So that nothing is caught halfway in.
     await command("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+    doing = "loading the page";
     await webContents.loadURL(address.href).catch((error: Error) => {
       // One that goes on to another page at once is no fault.
       if (!/ERR_ABORTED/.test(error.message)) throw error;
     });
     if (notes.missing.has(address.pathname)) throw new Error(await nothingAt(address.pathname, folder, site));
+    doing = "waiting until the page was quiet";
+    await mustDraw(window);
     await settle(window, notes);
     for (const [index, step] of steps.entries()) {
+      doing = `doing step ${index + 1}`;
       await doStep(window, step).catch((error: Error) => {
         throw new Error(`Step ${index + 1} did not work. ${error.message}`);
       });
       await settle(window, notes);
     }
+    doing = "taking the picture";
     const { cssContentSize } = await command("Page.getLayoutMetrics");
     const shown = isWhole ? Math.min(6000, Math.max(height, Math.ceil(cssContentSize.height))) : height;
     if (shown !== height) {
