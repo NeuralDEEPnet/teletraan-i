@@ -8,7 +8,7 @@ import { describe, test } from "node:test";
 import { NoAnswer } from "../src/pool/ask.ts";
 import { shorten } from "../src/pool/fit.ts";
 import { Pool, PoolEmpty } from "../src/pool/pool.ts";
-import { rescued } from "../src/pool/rescue.ts";
+import { clearedUp, rescued } from "../src/pool/rescue.ts";
 import { judge, lengthOf, midnight } from "../src/pool/rest.ts";
 import { fitting, isNear, knownSources, ranked, withMarks, type Source } from "../src/pool/sources.ts";
 import { openSwitchboard } from "../src/pool/switchboard.ts";
@@ -206,10 +206,12 @@ describe("free pool: what the person sets up", { concurrency: true, timeout: 60_
   test("a server at home is found by the beginning of its address, whatever it speaks, also with a key", async (t) => {
     /** What this server has, by address. */
     let there: Record<string, object> = {};
+    let isLoading = false;
     const server = createServer((request, response) => {
       request.resume();
       const isAllowed = request.headers.authorization === "Bearer sk-home";
       const found = there[request.url!];
+      if (isLoading && request.url === "/v1/models") return void response.writeHead(503).end(JSON.stringify({ error: "Loading model" }));
       response.writeHead(!isAllowed ? 401 : found ? 200 : 404).end(JSON.stringify(isAllowed && found ? found : { error: "No" }));
     });
     await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
@@ -222,11 +224,11 @@ describe("free pool: what the person sets up", { concurrency: true, timeout: 60_
       ["Ollama", "", { "/api/tags": tags, "/api/ps": { models: [] }, "/v1/models": list }, "", true],
       // Under this address, it would cut long questions without a word.
       ["Ollama by the address for others", "/v1", { "/api/tags": tags, "/api/ps": { models: [] }, "/v1/models": list }, "", true],
-      ["one at its first page", "", { "/models": list }, "", undefined],
-      ["one in a folder", "/engines/x/", { "/engines/x/models": list }, "/engines/x", undefined],
-      ["one without the end of its address", "", { "/v1/models": list }, "/v1", undefined],
+      ["one at its first page", "", { "/models": list }, "", false],
+      ["one in a folder", "/engines/x/", { "/engines/x/models": list }, "/engines/x", false],
+      ["one without the end of its address", "", { "/v1/models": list }, "/v1", false],
       // It has one list for both, but doesn't speak as Ollama does.
-      ["llama.cpp", "", { "/api/tags": { ...tags, ...list }, "/models": list, "/v1/models": list }, "", undefined],
+      ["llama.cpp", "", { "/api/tags": { ...tags, ...list }, "/models": list, "/v1/models": list }, "", false],
     ] as const) {
       there = has;
       await pool.add("attic", { url: `${home}${given}`, key: "sk-home" });
@@ -239,6 +241,8 @@ describe("free pool: what the person sets up", { concurrency: true, timeout: 60_
     await assert.rejects(pool.add("attic", { url: home, key: "sk-other" }), /doesn't take this key/);
     there = {};
     await assert.rejects(pool.add("attic", { url: home }), /attic doesn't answer/);
+    isLoading = true;
+    await assert.rejects(pool.add("attic", { url: `${home}/v1`, key: "sk-home" }), /attic doesn't answer: Loading model/);
   });
 
   test("the list says for each one what happens to what somebody sends", async (t) => {
@@ -392,10 +396,25 @@ describe("free pool: between Codex and other AIs", () => {
     const call = '<tool_call>\n{"name": "exec_command", "arguments": {"cmd": "ls"}}\n</tool_call>';
     for (const text of [`${call}\nThen I will read it.`, `${call}\n<tool_response>\na.txt\n</tool_response>`, `\`\`\`xml\n${call}\n\`\`\``, call.replace("{", "```json\n{").replace("}}", "}}\n```")]) assert.deepEqual([find(text)?.calls.length, find(text)?.isUnsure], [1, undefined], text);
     assert.equal(find(`Look.\n\`\`\`\n${call}\n\`\`\``)?.isUnsure, true, "this can also be an example");
+    const block = `\`\`\`xml\n${call}\n\`\`\``;
+    for (const text of [`Like this: \`\`\`${call.replaceAll("\n", "")}\`\`\``, `\`\`\`\`md\n${block}\n\`\`\`\``, `So:\n> \`\`\`xml\n> ${call.replaceAll("\n", "")}\n> \`\`\``, `So:\n\`\`\`\`md\nUse it:\n${block}\n\`\`\`\``]) assert.equal(find(text)?.isUnsure, true, text);
+    // One that is surely real doesn't have to wait for the other.
+    assert.deepEqual([find(`${tags}\nLater:\n${block}`)].map((found) => [found?.isUnsure, found?.calls.map(({ function: { arguments: given } }) => JSON.parse(given).cmd)]), [[undefined, ["echo 1 > a.txt"]]]);
+    assert.deepEqual([find(`\`\`\`xml\n${call}\n${call}\n\`\`\``)].map((found) => [found?.isUnsure, found?.calls.length]), [[undefined, 2]]);
+    assert.equal(JSON.parse(find(`\`\`\`xml\n${tags.replace("echo 1 > a.txt", "cat > a.md <<E\n```sh\nls\n```\nE")}\n\`\`\``)!.calls[0]!.function.arguments).cmd, "cat > a.md <<E\n```sh\nls\n```\nE");
     assert.equal(find(`${call}\nand\n${call}`)?.calls.length, 2);
     assert.equal(find('<tool_call>{"name": "exec_command", "argu'), undefined, "nobody can tell what this wants");
     assert.equal(find('<tool_call>{"name": "format_disk", "arguments": {}}</tool_call>'), undefined);
     assert.deepEqual(find("All done."), { text: "All done.", calls: [], own: {} });
+  });
+
+  test("whether an AI meant its example is only taken from a clear answer", () => {
+    const block = '```xml\n<tool_call>{"name": "exec_command", "arguments": {"cmd": "ls"}}</tool_call>\n```';
+    const unsure = { text: `Now I look.\n${block}`, calls: [], own: {} };
+    const decide = (text: string) => clearedUp(unsure, { text, calls: [], own: {} }, [tool]);
+    for (const text of ["example", "Example.", "**example**", "This was an example of the format.", "No, it was only an example.", "It was only an example:\n" + block, "It was just an example:\n" + block.replaceAll("```", ""), "<think>\nDid I mean it? No.\n</think>\n\nexample"]) assert.deepEqual(decide(text), unsure, text);
+    for (const text of [block, block.replaceAll("```", ""), `Yes, I meant to run it.\n${block}`]) assert.deepEqual([decide(text)?.text, decide(text)?.calls.length], ["Now I look.", 1], text);
+    for (const text of ["cat src/example.ts", "example.sh", "No, that was not an example. I meant to run it.", "<think>Was it an example? No, I meant it.</think>", "Yes."]) assert.equal(decide(text), undefined, text);
   });
 
   test("a command only leaves the sandbox with a reason", () => {

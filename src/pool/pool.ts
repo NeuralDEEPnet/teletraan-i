@@ -7,7 +7,7 @@ import { withStore, writeWhole } from "../store.ts";
 import { askChat, askOllama, NoAnswer } from "./ask.ts";
 import { givenIn, leastOf, shorten, sizeOf } from "./fit.ts";
 import { isKey, isServiceName, openKeys, type Keys } from "./keys.ts";
-import { rescued } from "./rescue.ts";
+import { clearedUp, didYouMean, rescued } from "./rescue.ts";
 import { judge } from "./rest.ts";
 import { isHere, isNear, knownSources, ownSource, ranked, serverOf, waysTo, type Model, type Setup, type Source } from "./sources.ts";
 import { itemsFor, messagesFor, pause, toolsFor, type Answer, type Asked, type Files, type Message } from "./translate.ts";
@@ -326,7 +326,7 @@ export class Pool {
       if (new URL(url).protocol === "http:" && !isNear(url)) throw new Error("This address is not safe. Outside of your own network, it must begin with https://");
     }
     const before = settings.sources[id];
-    let setup: Setup = { ...before, isOn: true, ...(account && { account }), ...(url && { url: url.replace(/\/+$/, ""), name, isOllama: undefined }) };
+    let setup: Setup = { ...before, isOn: true, ...(account && { account }), ...(url && { url: url.replace(/\/+$/, ""), name, isOllama: false }) };
     let source = setup.url && url ? ownSource(id, setup) : this.#find(id, settings);
     if (source.needs && !source.needs.looks.test(setup.account ?? "")) throw new Error(`${source.name} also needs your ${source.needs.name}. ${source.needs.where}`);
     if (key !== undefined) {
@@ -343,9 +343,9 @@ export class Pool {
       const ways = url === undefined ? [{ source, setup }] : waysTo(setup).map((setup) => ({ source: ownSource(id, setup), setup }));
       const tries = await unlessGivenUp(Promise.allSettled(ways.map(({ source, setup }) => source.models({ ...ask, url: addressOf(source, setup) }))));
       const at = tries.findIndex(({ status }) => status === "fulfilled");
-      // If it knows no way, a no to the key says more than a page that isn't there.
+      // If there is no way, a no to the key says the most, and a page that isn't there says the least.
       const noes = tries.flatMap((one) => (one.status === "rejected" ? [one.reason] : []));
-      if (at < 0) throw noes.find(({ status }) => status === 401 || status === 403) ?? noes[0];
+      if (at < 0) throw noes.find(({ status }) => status === 401 || status === 403) ?? noes.find(({ status }) => status > 0 && status !== 404) ?? noes[0];
       ({ source, setup } = ways[at]!);
       if ((tries[at] as PromiseFulfilledResult<Model[]>).value.length === 0) throw new Error(`${source.name} has no model that can work as an agent.`);
       if (source.test) await unlessGivenUp(source.test({ ...ask, url: addressOf(source, setup) }));
@@ -517,6 +517,8 @@ export class Pool {
     const broken = new Map<string, { said: string; until: number }>();
     /** How much one took at most, in our tokens, if that was less than it says itself. */
     const most = new Map<string, number>();
+    /** What each one answered last, if that could be an example. */
+    const unsure = new Map<string, { question: AskedFor; answer: Answer }>();
     /** Services for which nobody was there to say yes or no. */
     const absent = new Set<string>();
     let length = 0;
@@ -535,7 +537,8 @@ export class Pool {
     };
 
     /** Asks one. Without `isTight`, it has to have room for some steps besides the task itself. */
-    const askOne = async ({ source, model, id }: Route, { input, tools }: AskedFor, isTight: boolean) => {
+    const askOne = async ({ source, model, id }: Route, question: AskedFor, isTight: boolean) => {
+      const { input, tools } = question;
       const { signal } = job;
       if (source.kind === "here" && model.room < 8000) throw new NoAnswer(413, {}, `It can only hold ${model.room.toLocaleString("en")} tokens now, which is too little for an agent. Load it again with a larger context, such as ${(32_768).toLocaleString("en")}`);
       const offered = toolsFor(tools, model.sees === true);
@@ -561,7 +564,8 @@ export class Pool {
       if (source.prepare) await unlessStopped(source.prepare(ask, model), signal);
       const hear = (messages: Message[]) => (source.isOllama ? askOllama(ask, model.id, messages, offered, model.room) : askChat(ask, model.id, messages, offered, source.extra?.(model)));
 
-      let answer: Answer | undefined;
+      // If it only could not take the second question, there is no need to ask the first one again.
+      let answer = unsure.get(id)?.question === question ? unsure.get(id)!.answer : undefined;
       while (!answer) {
         try {
           answer = await hear(sent);
@@ -591,12 +595,10 @@ export class Pool {
       }
       let clear = rescued(answer, offered);
       if (clear?.isUnsure) {
-        // Only it can tell. Nothing happens before it said so.
-        const second = await reply(answer.text, "Your answer has a tool call in a block of code, so it did not run. Did you mean to run it? Then make that tool call again now, as a real one. If it was only an example, say only: example");
-        const meant = second && rescued(second, offered);
-        const isExample = meant?.calls.length === 0 && /example/i.test(meant.text);
-        // Without a clear word, it has to answer all of it again. Otherwise, a job could end before its work is done.
-        clear = isExample ? { ...answer, calls: [] } : meant?.calls.length && !meant.isUnsure ? { ...meant, text: clear.text } : undefined;
+        unsure.set(id, { question, answer });
+        const second = await reply(answer.text, didYouMean);
+        unsure.delete(id);
+        clear = second && clearedUp(answer, second, offered);
       }
       if (!clear) throw new NoAnswer(502, {}, "It wanted to use a tool, but not in a way that anybody understands.");
       if (!clear.text.trim() && clear.calls.length === 0) throw new NoAnswer(502, {}, answer.isCut ? "It thought for so long that no room was left for an answer." : "It answered nothing.");

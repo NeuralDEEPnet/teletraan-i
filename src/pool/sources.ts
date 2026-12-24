@@ -303,7 +303,7 @@ export function waysTo(setup: Setup): Setup[] {
 }
 
 /** A service that the person added by its address. */
-export function ownSource(id: string, { name = id, url = "", isOllama }: Setup): Source {
+export function ownSource(id: string, { name = id, url = "", isOllama = isNear(url) && url === serverOf(url) }: Setup): Source {
   const near = isNear(url);
   return { id, name, isOwn: true, kind: near ? "here" : "named", url, learns: near ? "no" : "maybe", ...(!near && { about: "You added this one yourself, so Teletraan I doesn't know its terms, or what it costs." }), ...(isOllama && { isOllama }), wanted: localWanted, models: isOllama ? ollamaModels : usualModels };
 }

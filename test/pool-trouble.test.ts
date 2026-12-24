@@ -600,6 +600,17 @@ describe("free pool: what fits, and what an AI says", { concurrency: true, timeo
     assert.equal(said(await answer(question)), "All is clean.");
   });
 
+  test("an unsure answer is kept until the AI can take the second question", async (t) => {
+    hurry(t);
+    const call = '```xml\n<tool_call>{"name": "exec_command", "arguments": {"cmd": "ls"}}</tool_call>\n```';
+    const answers: Reply[] = [{ say: `Now I look.\n${call}` }, { status: 429, headers: { "retry-after": "59" }, body: { error: { message: "Too many tokens in this minute" } } }, { call: ["exec_command", { cmd: "ls" }] }];
+    const { url, asked } = await service(t, () => answers.shift()!);
+    const { pool, job } = openPoolWith(t, [free("one", url)]);
+    const { items } = await pool.open(job())(question);
+    assert.deepEqual([items.filter(({ type }) => type === "function_call").length, asked.length], [1, 3]);
+    assert.match(asked[2]!.body.messages.at(-1).content, /it did not run/);
+  });
+
   test("an answer that only speaks of calls is an answer", () => {
     for (const text of ["It now also finds a call after `<tool_call>` when the end is missing.", "Added support for Mistral's [TOOL_CALLS] mark.", "Write `<tool_call>{\"name\": \"x\"}` there.", "So:\n```\n<tool_call>\n{\"name\": \"get_weather\", \"arguments\": {}}\n</tool_call>\n```", "So:\n```\n<tool_call>{\"name\": \"exec_command\", \"arguments\": {}}</tool_call>\n```\nThat is all.", "```\n<tool_call>{\"name\": \"exec_command\", \"arguments\": {}}</tool_call>\n```\nThat is what it reads now.", "1. Now it reads this:\n   ```\n   <tool_call>{\"name\": \"exec_command\", \"arguments\": {}}</tool_call>\n   ```\n2. It has a test.", "~~~\n<tool_call>{\"name\": \"exec_command\", \"arguments\": {}}</tool_call>\n~~~\nDone.", "See `find('<tool_call>{\"name\": \"exec_command\", \"arguments\": {}}</tool_call>')`."]) assert.equal(rescued({ text, calls: [], own: {} }, [tool])?.text, text);
     assert.equal(rescued({ text: "```bash\nls\n```\n<tool_call>{\"name\": \"exec_command\", \"arguments\": {}}</tool_call>\n```\na.txt\n```\nNow I read it.", calls: [], own: {} }, [tool])?.calls.length, 1, "this one is real");
