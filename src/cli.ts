@@ -15,7 +15,7 @@ import { homeOf, isInside } from "./reach.ts";
 import { canMakeSandbox, folder, openRoom, providers, sandboxStep } from "./room.ts";
 import { allDone } from "./store.ts";
 import { newParts, newSince } from "./whats-new.ts";
-import { commandFor, installWith, lookInNewPlaces } from "./which.ts";
+import { commandFor, forgetNewerPowerShell, installWith, lookInNewPlaces } from "./which.ts";
 import { mendFolder } from "./workspace.ts";
 
 const usage = `Usage: teletraan [options] ["what you want done" | command]
@@ -78,6 +78,7 @@ if (command[0] === "help") {
   console.log(usage);
   process.exit(0);
 }
+forgetNewerPowerShell();
 if (command[0] === "update") {
   const from = "https://raw.githubusercontent.com/NeuralDEEPnet/teletraan-i/main/install";
   const [program, ...args] = installWith({ posix: `curl -fsSL ${from}.sh | sh`, windows: `irm ${from}.ps1 | iex` }).command;

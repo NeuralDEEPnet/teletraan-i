@@ -66,7 +66,7 @@ The [registry](https://agentclientprotocol.com/registry) of the Agent Client Pro
 
 ## What was tested
 
-- **Antigravity 1.5.32**: the real program against a scripted stand-in for Google's model, on Linux, macOS and Windows. It updates itself, so yours is probably newer. The tests also passed with 1.6.1, on Linux only.
-- **Perplexity**: the real program only while signed out, on Linux. Everything after that against a scripted program that follows Perplexity's documentation, on all three systems.
-- **Installing**: the makers' own installers for both, on Linux only.
+- **Antigravity 1.5.32**: the real program against a scripted stand-in for Google's model, on Linux, macOS and Windows. It updates itself, so yours is probably newer. The tests also passed with 1.6.1 on Linux, and with 1.6.3 on Windows.
+- **Perplexity**: the real program only while signed out, on Linux and Windows. Everything after that against a scripted program that follows Perplexity's documentation, on all three systems.
+- **Installing, and opening the page to sign in on**: with the makers' own programs for both, from the app, on Linux and Windows.
 - **Not tested**: any real account, real model or real sign-in.
