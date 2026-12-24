@@ -138,8 +138,8 @@ async function settle(window: BrowserWindow, notes: Notes): Promise<boolean> {
 /** Runs this next to the page's own code, which can't change what it does. */
 function inPage(window: BrowserWindow, code: string): Promise<any> {
   const run = (tries: number): Promise<any> => window.webContents.executeJavaScriptInIsolatedWorld(999, [{ code }]).catch(async (error: Error) => {
-    // At this very moment, the page went on to another one. So nothing has run yet, and the next one gets the question.
-    if (tries === 0 || !/removed before script could run/.test(error.message)) throw error;
+    // At this very moment, the page went on to another one. So the next one gets the question.
+    if (tries === 0 || !/removed before script could run|frame was disposed/.test(error.message)) throw error;
     await sleep(50);
     return run(tries - 1);
   });
