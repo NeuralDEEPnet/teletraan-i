@@ -17,8 +17,8 @@ export type Action =
   | { find: string; below: string }
   /** Start a subagent that does this. */
   | { helper: Action }
-  /** Use one of Teletraan I's own tools. It can say how to look at what comes back. */
-  | { use: string; with: object; isVisual?: boolean }
+  /** Use one of Teletraan I's own tools, or one that only this provider has. It can say how to look at what comes back. */
+  | { use: string; with: any; isVisual?: boolean }
   /** Start a reply and never finish it. */
   | "hang"
   /** Say that the person's plan has nothing left. */

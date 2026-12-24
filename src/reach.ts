@@ -1,4 +1,5 @@
-import { existsSync, readdirSync, readlinkSync, realpathSync } from "node:fs";
+import { randomInt } from "node:crypto";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -62,8 +63,47 @@ export function realTarget(path: string, linksLeft = 40): string {
   return folder === path ? path : join(realTarget(folder, linksLeft), basename(path));
 }
 
+/** On Windows, a path that begins like \\server leads to another computer. Even a look at it sends the person's sign-in there. */
+export const isElsewhere = (path: string): boolean => process.platform === "win32" && /^[\\/]([\\/]|\?\?)/.test(path);
+
+/**
+ * Reads a file for an agent, if it is in this folder. A command of that agent can swap a folder on the way for a link to
+ * another place, just while we read. So this opens the file, and only then finds out what it opened: the path has to be
+ * without links, and it has to lead to the open file. This looks at one of the two again and again, in an order that
+ * nobody can know, so nobody can swap in time.
+ */
+export function readInside(folder: string, path: string): string | undefined {
+  const [top, place] = [realTarget(folder), resolve(folder, path)];
+  // The words of the path come first, because nobody may make us look anywhere else.
+  if (![folder, top].some((one) => isInside(one, place))) return undefined;
+  const real = realTarget(place);
+  if (!isInside(top, real)) return undefined;
+  let file: number | undefined;
+  try {
+    // A pipe would keep us waiting for somebody to write into it.
+    file = openSync(real, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    const opened = fstatSync(file, { bigint: true });
+    if (!opened.isFile() || opened.size > 5_000_000n) return undefined;
+    for (let looks = 0; looks < 40; looks++) {
+      if (randomInt(2) === 0) {
+        if (realpathSync.native(real) !== real) return undefined;
+      } else {
+        const { dev, ino } = lstatSync(real, { bigint: true });
+        // Windows gives a longer number for the drive in one of the two ways.
+        if (ino !== opened.ino || BigInt.asUintN(32, dev) !== BigInt.asUintN(32, opened.dev)) return undefined;
+      }
+    }
+    return readFileSync(file, "utf8");
+  } catch {
+    return undefined;
+  } finally {
+    if (file !== undefined) closeSync(file);
+  }
+}
+
 /** A path as shown to a person, with the real place next to it when a link leads elsewhere. */
 export function showPath(path: string): string {
+  if (isElsewhere(path)) return path;
   const real = realTarget(path);
   return real === path ? path : `${path}\nleads to: ${real}`;
 }

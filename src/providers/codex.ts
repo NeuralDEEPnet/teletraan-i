@@ -4,7 +4,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { sources } from "../gate.ts";
 import { outputOf } from "../process.ts";
-import { homeOf, isAlwaysOpen, isInside, packagesAbove, pathOf, programsAround, realTarget, secretNames, showPath, storesIn, agentEnv } from "../reach.ts";
+import { homeOf, isAlwaysOpen, isElsewhere, isInside, packagesAbove, pathOf, programsAround, realTarget, secretNames, showPath, storesIn, agentEnv } from "../reach.ts";
 import { connect, type Handlers, type Request } from "../rpc.ts";
 import { ask, type AgentRun, type ApprovalRequest, type Limit, type Outcome, type Provider, type Readiness, type RunOptions, type UsedUp } from "../types.ts";
 import { commandFor, findExecutable } from "../which.ts";
@@ -63,6 +63,12 @@ function hasContainers(executable: string, env: NodeJS.ProcessEnv): Promise<bool
   return answer;
 }
 
+/**
+ * An older Windows can't hold commands, so each one asks first. Codex may then read everything. It has older sandboxes
+ * that the person can have switched on, and those can't limit reading: told to, they run nothing at all.
+ */
+const asksEach = (isContained: boolean) => process.platform === "win32" && !isContained;
+
 const isBelow = (places: string[], folder: string | undefined) => folder !== undefined && places.some((place) => isInside(realTarget(place), realTarget(folder)));
 /** Whether the person's own project is where commands write what they need for a moment. */
 const isTemporary = (origin: string | undefined) => isBelow(["/tmp", tmpdir()], origin);
@@ -71,7 +77,8 @@ const isOpenOnMac = (origin: string | undefined) => process.platform === "darwin
 
 /** What Codex may do without asking. These win over the user's own Codex settings. */
 const limits = (options: RunOptions, env: NodeJS.ProcessEnv, programs: string[], userConfig: any, hasGate: boolean, isContained: boolean) => ({
-  features: { [gateFeature]: true },
+  // Where Codex may read everything, these would show the model any picture without asking.
+  features: { [gateFeature]: true, ...(asksEach(isContained) && { view_image: false, image_generation: false }) },
   ...(isContained && { windows: { sandbox: "mxc" } }),
   default_permissions: "teletraan",
   permissions: {
@@ -79,11 +86,10 @@ const limits = (options: RunOptions, env: NodeJS.ProcessEnv, programs: string[],
       // This lists what can be read, instead of what can't. After a "deny" entry, Codex keeps even approved
       // commands away from the network and those paths. So there is one only if nothing else closes the person's project.
       filesystem: {
-        ":minimal": "read",
+        ...(asksEach(isContained) ? { ":root": "read" } : { ":minimal": "read", ...Object.fromEntries(readable(options, env, programs).map((path) => [path, "read"])) }),
         ":workspace_roots": { ".": "write", ".git": "read" },
         ...(!isTemporary(options.origin) && { ":tmpdir": "write", ":slash_tmp": "write" }),
         ...(options.packages && { [options.packages.folder]: "write" }),
-        ...Object.fromEntries(readable(options, env, programs).map((path) => [path, "read"])),
         ...(isOpenOnMac(options.origin) && { [realTarget(options.origin!)]: "deny" }),
       },
       network: hasGate ? packages : { enabled: false },
@@ -148,6 +154,7 @@ interface FileChange {
 }
 
 function isOwn(copy: string, path: string): boolean {
+  if (isElsewhere(path) && !isInside(copy, path)) return false;
   const [top, place] = [realTarget(copy), realTarget(resolve(copy, path))];
   return isInside(top, place) && !/(^|[\\/])\.(git|codex|agents)([\\/]|$)/i.test(relative(top, place));
 }
@@ -346,21 +353,24 @@ export const codex: Provider = {
       // Without a folder, this leaves out the repo's own settings, which we don't load either.
       const { config } = await server.call("config/read", { includeLayers: false });
       const hasGate = options.packages?.gate !== undefined && (await server.isOn(gateFeature).catch(() => undefined)) !== undefined;
+      const isContained = await hasContainers(executable, env);
+      // Codex asks by itself where it has no sandbox, but not if the person switched on one of the older ones.
+      const approvalPolicy = asksEach(isContained) ? "untrusted" : "on-request";
       const started = await server.call(options.resume ? "thread/resume" : "thread/start", {
         threadId: options.resume,
         cwd: options.cwd,
         model: options.model,
         developerInstructions: [config.developer_instructions, options.instructions].filter(Boolean).join("\n\n"),
         permissions: "teletraan",
-        approvalPolicy: "on-request",
+        approvalPolicy,
         approvalsReviewer: "user",
         dynamicTools: options.tools?.map(({ name, description, input, isVisual }) => ({
           type: "function", name, description: isVisual ? `${description} ${howToSee}` : description, inputSchema: z.toJSONSchema(z.object(input)),
         })),
-        config: limits(options, env, programFolders(server.pid), config, hasGate, await hasContainers(executable, env)),
+        config: limits(options, env, programFolders(server.pid), config, hasGate, isContained),
       });
       // An older Codex ignores what it does not know, and would run with the user's own settings instead.
-      const accepted = started.activePermissionProfile?.id === "teletraan" && started.approvalPolicy === "on-request" && started.approvalsReviewer === "user";
+      const accepted = started.activePermissionProfile?.id === "teletraan" && started.approvalPolicy === approvalPolicy && started.approvalsReviewer === "user";
       if (!accepted || (hasGate && !(await server.isOn(gateFeature, started.thread.id)))) {
         return finish("failed", tooOld);
       }

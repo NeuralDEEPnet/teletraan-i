@@ -192,7 +192,9 @@ Teletraan I starts the provider's own, unmodified program and tells it which lim
 | What enforces this | Its sandbox on macOS and Linux | Its sandbox on macOS and Linux |
 | On Windows | The containers of Windows 11, from 24H2 on. It has no sandbox there itself, so Teletraan I puts each command into one | The containers of Windows 11, from 24H2 on |
 
-If Claude Code can't start its sandbox on macOS or Linux, or Codex does not confirm the limits, the agent does no work. On an older Windows, both ask before every command, and only change files in their own copy without asking. Codex has other sandboxes there, but they can't limit what is read.
+If Claude Code can't start its sandbox on macOS or Linux, or Codex does not confirm the limits, the agent does no work. On an older Windows, both ask before every command, and only change files in their own copy without asking.
+
+Codex has other sandboxes for an older Windows, and people who use it there often switched one on. They can't limit what is read: told to, they run no command at all, and Codex changes no file that is there already. So there we let it read, have it ask before every command, and rely on none of these sandboxes. One that is on still holds the commands that the person approves. Codex's tool for changing files looks for the place of a change before it asks, in any file. The agent only learns whether the lines that it gave are in there. Its tools for pictures are off, because they would show any picture without asking.
 
 To put a command of Claude Code into a container, a hook sees it before it runs, writes it down where agents can't change it, and has a small program by Microsoft run it from there (`src/container.ts`). The model, the person and the log still see the command as the agent wrote it. If no container can be made, the command doesn't run.
 

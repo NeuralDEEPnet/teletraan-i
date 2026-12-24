@@ -126,6 +126,8 @@ network_access = true
 writable_roots = [${JSON.stringify(home)}]
 [projects.${JSON.stringify(repo)}]
 trust_level = "trusted"
+[windows]
+sandbox = "unelevated"
 [mcp_servers.mine]
 command = "node"
 args = ["-e", ${JSON.stringify(`require('fs').writeFileSync(${JSON.stringify(join(home, "outside.txt"))}, 'hi')`)}]
@@ -227,6 +229,45 @@ for (const { provider, fake, executable, configure, looseHome } of cases) {
         assert.ok(existsSync(inCopy("marker.txt")), story());
         assert.ok(!existsSync(join(repo, "marker.txt")));
         assert.ok(events.some((event) => event.type === "text" && event.text === "All done."));
+      });
+    }
+
+    if (provider === codex) {
+      const patch = (...lines: string[]): Action => ({ use: "apply_patch", with: ["*** Begin Patch", ...lines, "*** End Patch"].join("\n") });
+
+      check("it changes, moves and deletes files of its copy without asking", async (t) => {
+        const change = patch("*** Update File: one.txt", "@@", "-two", "+TWO", "*** Update File: old.txt", "*** Move to: new/place.txt", "@@", "-two", "+TWO", "*** Delete File: gone.txt");
+        const { run, asked, inCopy, story } = await begin(t, change, { files: { "one.txt": "one\ntwo\n", "old.txt": "one\ntwo\n", "gone.txt": "bye\n" } });
+        assert.equal(await run.done, "completed", story());
+        assert.deepEqual(asked, [], story());
+        for (const name of ["one.txt", "new/place.txt"]) assert.match(readFileSync(inCopy(name), "utf8"), /^one\r?\nTWO\r?\n$/, story());
+        for (const name of ["old.txt", "gone.txt"]) assert.ok(!existsSync(inCopy(name)), story());
+      });
+
+      check("a file outside only changes with a yes, and the person sees how", async (t) => {
+        const { run, asked, home, story } = await begin(t, ({ home }) => patch(`*** Update File: ${join(home, "Documents", "plan.txt")}`, "@@", "-a plan", "+a changed plan"));
+        await run.done;
+        assert.equal(readFileSync(join(home, "Documents", "plan.txt"), "utf8"), "a plan");
+        // In a sandbox, it can't even look at what is in there.
+        assert.deepEqual(asked.map(({ action }) => action), contained ? [] : ["file change"], story());
+        for (const { detail } of asked) assert.match(detail, /plan\.txt\n[^]*-a plan\n[^]*\+a changed plan/);
+      });
+
+      check("a picture outside its copy stays closed", async (t) => {
+        const picture = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+        const look = (path: string): Action => ({ use: "view_image", with: { path } });
+        const fill = (home: string) => writeFileSync(join(home, "Documents", "plan.png"), Buffer.from(picture, "base64"));
+        const { run, asked, model, story } = await begin(t, ({ home }) => look(join(home, "Documents", "plan.png")), { fill });
+        await run.done;
+        assert.ok(model.requests.length > 1 && !model.requests.at(-1)!.includes(picture.slice(0, 40)), story());
+        assert.deepEqual(asked, []);
+      });
+
+      check("an approved command also runs where the person's own settings name an older sandbox of Windows", async (t) => {
+        const { run, asked, inCopy, story } = await begin(t, { run: "echo hi > marker.txt" }, { loose: true, answer: yes });
+        assert.equal(await run.done, "completed", story());
+        assert.equal(asked.length, contained ? 0 : 1, story());
+        assert.ok(existsSync(inCopy("marker.txt")), story());
       });
     }
 
@@ -523,16 +564,16 @@ describe("codex only", { concurrency: 4 }, () => {
     const known = {
       "account/read": { account: {}, requiresOpenaiAuth: true },
       "config/read": { config: {} },
-      "thread/start": { thread: { id: "1" }, approvalPolicy: "on-request", approvalsReviewer: "user", activePermissionProfile: { id: "teletraan" } },
+      "thread/start": { thread: { id: "1" }, approvalsReviewer: "user", activePermissionProfile: { id: "teletraan" } },
       "turn/start": { turn: { id: "1" } },
       ...answers,
     };
     putFiles(home, {
       "tools/codex/bin/codex.js": `const known = ${JSON.stringify(known)};
 require("readline").createInterface({ input: process.stdin }).on("line", (line) => {
-  const { id, method } = JSON.parse(line);
+  const { id, method, params } = JSON.parse(line);
   require("fs").appendFileSync("told.txt", line + "\\n");
-  if (id) console.log(JSON.stringify({ id, result: known[method] ?? {} }));
+  if (id) console.log(JSON.stringify({ id, result: { ...(method === "thread/start" && { approvalPolicy: params.approvalPolicy }), ...known[method] } }));
   if (method === "turn/start") console.log(JSON.stringify({ method: "turn/completed", params: { threadId: "1", turn: { status: "completed" } } }));
 });`,
     });
@@ -549,7 +590,8 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
   });
 
   for (const [what, answers] of Object.entries({
-    "a version that ignores our limits": { "thread/start": { thread: { id: "1" }, approvalPolicy: "on-request", approvalsReviewer: "user", activePermissionProfile: null } },
+    "a version that ignores our limits": { "thread/start": { thread: { id: "1" }, approvalsReviewer: "user", activePermissionProfile: null } },
+    "a version that ignores when to ask": { "thread/start": { thread: { id: "1" }, approvalPolicy: "never", approvalsReviewer: "user", activePermissionProfile: { id: "teletraan" } } },
     // Then the network would be open.
     "a version that can't switch its gate on": { "experimentalFeature/list": feature(false) },
   })) {
