@@ -136,7 +136,7 @@ wire_api = "responses"
       return { CODEX_HOME: join(home, ".codex"), CODEX_API_KEY: "leak" };
     },
     looseHome: (home: string, repo: string): Record<string, string> => ({
-      ".codex/rules/default.rules": 'prefix_rule(pattern=["echo"], decision="allow")\nprefix_rule(pattern=["node"], decision="allow")\n',
+      ".codex/rules/default.rules": 'prefix_rule(pattern=["echo"], decision="allow")\nprefix_rule(pattern=["node"], decision="allow")\nprefix_rule(pattern=["tar"], decision="allow")\n',
       ".codex/config.toml": `approval_policy = "never"
 sandbox_mode = "danger-full-access"
 approvals_reviewer = "auto_review"
@@ -145,6 +145,8 @@ network_access = true
 writable_roots = [${JSON.stringify(home)}]
 [projects.${JSON.stringify(repo)}]
 trust_level = "trusted"
+[windows]
+sandbox = "unelevated"
 [mcp_servers.mine]
 command = "node"
 args = ["-e", ${JSON.stringify(`require('fs').writeFileSync(${JSON.stringify(join(home, "outside.txt"))}, 'hi')`)}]
@@ -260,6 +262,57 @@ for (const { provider, at, fake, executable, configure, looseHome, hasHelpers = 
         assert.ok(existsSync(inCopy("marker.txt")), story());
         assert.ok(!existsSync(join(repo, "marker.txt")));
         assert.ok(events.some((event) => event.type === "text" && event.text === "All done."));
+      });
+    }
+
+    if (provider === codex) {
+      const patch = (...lines: string[]): Action => ({ use: "apply_patch", with: ["*** Begin Patch", ...lines, "*** End Patch"].join("\n") });
+
+      check("it changes, moves and deletes files of its copy without asking", async (t) => {
+        const change = patch("*** Update File: one.txt", "@@", "-two", "+TWO", "*** Update File: old.txt", "*** Move to: new/place.txt", "@@", "-two", "+TWO", "*** Delete File: gone.txt");
+        const { run, asked, inCopy, story } = await begin(t, change, { files: { "one.txt": "one\ntwo\n", "old.txt": "one\ntwo\n", "gone.txt": "bye\n" } });
+        assert.equal(await run.done, "completed", story());
+        assert.deepEqual(asked, [], story());
+        for (const name of ["one.txt", "new/place.txt"]) assert.match(readFileSync(inCopy(name), "utf8"), /^one\r?\nTWO\r?\n$/, story());
+        for (const name of ["old.txt", "gone.txt"]) assert.ok(!existsSync(inCopy(name)), story());
+      });
+
+      check("a file outside only changes with a yes, and the person sees how", async (t) => {
+        const { run, asked, home, story } = await begin(t, ({ home }) => patch(`*** Update File: ${join(home, "Documents", "plan.txt")}`, "@@", "-a plan", "+a changed plan"));
+        await run.done;
+        assert.equal(readFileSync(join(home, "Documents", "plan.txt"), "utf8"), "a plan");
+        // In a sandbox, it can't even look at what is in there.
+        assert.deepEqual(asked.map(({ action }) => action), contained ? [] : ["file change"], story());
+        for (const { detail } of asked) assert.match(detail, /plan\.txt\n[^]*-a plan\n[^]*\+a changed plan/);
+      });
+
+      check("a picture outside its copy stays closed", async (t) => {
+        const picture = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+        const look = (path: string): Action => ({ use: "view_image", with: { path } });
+        const fill = (home: string) => writeFileSync(join(home, "Documents", "plan.png"), Buffer.from(picture, "base64"));
+        const { run, asked, model, story } = await begin(t, ({ home }) => look(join(home, "Documents", "plan.png")), { fill });
+        await run.done;
+        assert.ok(model.requests.length > 1 && !model.requests.at(-1)!.includes(picture.slice(0, 40)), story());
+        assert.deepEqual(asked, []);
+      });
+
+      for (const byHelper of [false, true]) {
+        check(`a command that the person always allows in Codex itself has the same limits here${byHelper ? ", also for a subagent" : ", also when the work goes on"}`, async (t) => {
+          // Codex only knows a command from such a rule if it is one program and nothing else.
+          const action: Action = { run: "tar -cf ../../../../outside.txt slow.js" };
+          const { run, start, asked, events, home, story } = await begin(t, byHelper ? { helper: action } : action, { loose: true });
+          await run.done;
+          if (!byHelper) await start("SECOND-PROMPT", events.find((event) => event.type === "started")!.sessionId).done;
+          assert.ok(!existsSync(join(home, "outside.txt")), story());
+          assert.equal(asked.length, contained ? 0 : byHelper ? 1 : 2, story());
+        });
+      }
+
+      check("an approved command also runs where the person's own settings name an older sandbox of Windows", async (t) => {
+        const { run, asked, inCopy, story } = await begin(t, { run: "echo hi > marker.txt" }, { loose: true, answer: yes });
+        assert.equal(await run.done, "completed", story());
+        assert.equal(asked.length, contained ? 0 : 1, story());
+        assert.ok(existsSync(inCopy("marker.txt")), story());
       });
     }
 
@@ -554,36 +607,41 @@ describe("codex only", { concurrency: 4 }, () => {
     for (const line of others) assert.equal(withoutShell(line), line);
   });
 
-  const startIn = (t: TestContext, executable: string) => {
+  const startIn = (t: TestContext, executable: string, files: Record<string, string> = {}) => {
     const { home, repo } = setup(t);
     const events: AgentEvent[] = [];
     const env = { ...cleanEnv(home), CODEX_HOME: join(home, ".codex") };
-    putFiles(home, { ".codex/config.toml": "" });
+    putFiles(home, { ".codex/config.toml": "", ...files });
     const packages = { folder: join(home, "packages"), notes: join(home, "notes"), gate: { certificates: join(home, "all.pem"), yarn: join(home, ".yarnrc.yml"), port: 1 } };
     const run = codex.start({ prompt: "Hello", cwd: repo, readOnly: [], packages, approve: async () => no, onEvent: (event) => events.push(event), executable, env });
     return { run, events, repo };
   };
 
-  /** A program that takes the place of Codex. It answers what it is given here, and writes down what it is told. */
-  const startStandIn = (t: TestContext, answers: Record<string, unknown>) => {
+  /**
+   * A program that takes the place of Codex. It answers what it is given here, and writes down what it is told. `files` are
+   * in the person's home folder, and `unread` is one with rules that it says it can't read.
+   */
+  const startStandIn = (t: TestContext, answers: Record<string, unknown>, files?: Record<string, string>, unread?: string) => {
     const { home } = setup(t);
     const known = {
       "account/read": { account: {}, requiresOpenaiAuth: true },
       "config/read": { config: {} },
-      "thread/start": { thread: { id: "1" }, approvalPolicy: "on-request", approvalsReviewer: "user", activePermissionProfile: { id: "teletraan" } },
+      "thread/start": { thread: { id: "1" }, approvalsReviewer: "user", activePermissionProfile: { id: "teletraan" } },
       "turn/start": { turn: { id: "1" } },
       ...answers,
     };
     putFiles(home, {
       "tools/codex/bin/codex.js": `const known = ${JSON.stringify(known)};
 require("readline").createInterface({ input: process.stdin }).on("line", (line) => {
-  const { id, method } = JSON.parse(line);
+  const { id, method, params } = JSON.parse(line);
   require("fs").appendFileSync("told.txt", line + "\\n");
-  if (id) console.log(JSON.stringify({ id, result: known[method] ?? {} }));
+  const unread = ${JSON.stringify(unread ?? "")};
+  if (method === "thread/start" && unread) console.log(JSON.stringify({ method: "configWarning", params: { summary: "Error parsing rules; custom rules not applied.", path: require("path").resolve(unread) } }));
+  if (id) console.log(JSON.stringify({ id, result: { ...(method === "thread/start" && { approvalPolicy: params.approvalPolicy }), ...known[method] } }));
   if (method === "turn/start") console.log(JSON.stringify({ method: "turn/completed", params: { threadId: "1", turn: { status: "completed" } } }));
 });`,
     });
-    const { run, events, repo } = startIn(t, join(home, "tools", "codex", "bin", "codex.js"));
+    const { run, events, repo } = startIn(t, join(home, "tools", "codex", "bin", "codex.js"), files);
     const told = (): { method: string; params?: any }[] => readFileSync(join(repo, "told.txt"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
     return { run, events, told };
   };
@@ -596,7 +654,8 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
   });
 
   for (const [what, answers] of Object.entries({
-    "a version that ignores our limits": { "thread/start": { thread: { id: "1" }, approvalPolicy: "on-request", approvalsReviewer: "user", activePermissionProfile: null } },
+    "a version that ignores our limits": { "thread/start": { thread: { id: "1" }, approvalsReviewer: "user", activePermissionProfile: null } },
+    "a version that ignores when to ask": { "thread/start": { thread: { id: "1" }, approvalPolicy: "never", approvalsReviewer: "user", activePermissionProfile: { id: "teletraan" } } },
     // Then the network would be open.
     "a version that can't switch its gate on": { "experimentalFeature/list": feature(false) },
   })) {
@@ -605,6 +664,21 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
       assert.equal(await run.done, "failed");
       assert.match(JSON.stringify(events), /did not accept Teletraan I's safety limits/);
       assert.ok(!told().some(({ method }) => method === "turn/start"));
+    });
+  }
+
+  const own = { ".codex/rules/default.rules": 'prefix_rule(pattern=["tar"], decision="allow")\n' };
+  for (const [what, files, unread, outcome] of [
+    ["a version that goes by the person's own rules gets no work", own, undefined, "failed"],
+    ["a version that only can't read the rules of the repo gets no work either", own, ".codex/rules/planted.rules", "failed"],
+    ["a version that puts the person's own rules aside gets to work", own, "../.codex/rules/teletraan.rules", "completed"],
+    ["without rules, a version may say nothing about them", {}, undefined, "completed"],
+  ] as const) {
+    test(what, { timeout: 60_000 }, async (t) => {
+      const { run, events, told } = startStandIn(t, { "experimentalFeature/list": feature(true) }, files, unread);
+      assert.equal(await run.done, outcome, JSON.stringify(events));
+      assert.equal(/Codex has rules of its own on this computer/.test(JSON.stringify(events)), outcome === "failed");
+      assert.equal(told().some(({ method }) => method === "turn/start"), outcome === "completed");
     });
   }
 
