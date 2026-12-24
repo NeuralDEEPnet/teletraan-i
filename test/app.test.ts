@@ -9,9 +9,9 @@ import { _electron, type ElectronApplication, type Locator, type Page } from "pl
 import { terminalMark } from "../src/app/terminal.ts";
 import { newParts } from "../src/whats-new.ts";
 import { FakeGitHub, putOnGitHub } from "./fake-github.ts";
-import { fakeAnthropic, fakeOpenAI, type Script } from "./fake-models.ts";
+import { fakeAnthropic, fakeChat, fakeOpenAI, type Script } from "./fake-models.ts";
 import { putSpeech } from "./fake-speech.ts";
-import { cleanEnv, git, putFiles, setup, until } from "./setup.ts";
+import { cleanEnv, emptyPool, git, putFiles, setup, until } from "./setup.ts";
 
 const isLinux = process.platform === "linux";
 const skip = isLinux && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY && "It needs a screen. Without one, run: xvfb-run npm test";
@@ -536,6 +536,48 @@ describe("app", { concurrency: 2, timeout: 300_000, skip }, () => {
     await page.keyboard.press(" ");
     await page.locator("dialog", { hasText: "Your voice never leaves this computer." }).getByRole("button", { name: "Not now" }).click();
     await page.locator("dialog").waitFor({ state: "detached" });
+  });
+
+  test("an AI joins the free pool, and works", async (t) => {
+    const { start, home, repo, anthropic } = await open(t, "hang");
+    const chat = await fakeChat({ write: "page.txt", content: "from the pool" }, [{ id: "small-1", context_length: 64_000 }, { id: "small-2", context_length: 64_000 }]);
+    t.after(() => chat.close());
+    putFiles(home, emptyPool);
+    const { page } = await start(repo);
+    await page.locator(".logins").click();
+    await page.locator("dialog li", { hasText: "Free pool" }).getByRole("button", { name: "Set it up" }).click();
+    const pool = page.locator("dialog");
+    await pool.getByRole("heading", { name: "Nothing is in the pool yet" }).waitFor();
+    // What happens to somebody's files stands there before they connect anything.
+    await pool.locator("li", { hasText: "OpenRouter" }).getByText("Asks you before an AI that may learn from what you send").waitFor();
+    await pool.locator("li", { hasText: "Groq" }).getByRole("button", { name: "Connect" }).click();
+    await pool.getByText("It says that it doesn't train on what you send.").waitFor();
+    assert.equal(await pool.getByLabel("Your own key for Groq").getAttribute("type"), "password");
+    await pool.getByLabel("Your own key for Groq").fill("no");
+    await pool.locator("form").getByRole("button", { name: "Connect" }).click();
+    await pool.getByText("That doesn't look like a key.").waitFor();
+    await pool.getByRole("button", { name: "Cancel" }).click();
+
+    await pool.getByRole("button", { name: "Connect another service" }).click();
+    await pool.getByLabel("A short name for it").fill("attic");
+    await pool.getByLabel("Its address").fill(`${chat.url}/v1`);
+    await pool.locator("form").getByRole("button", { name: "Connect" }).click();
+    const attic = pool.locator("ol li", { hasText: "attic" });
+    await attic.getByText("Stays in your own network").waitFor();
+    await attic.getByRole("combobox").selectOption("small-2");
+    await attic.getByText("Ready with small-2, and 1 more.").waitFor();
+    await pool.getByRole("button", { name: "Close" }).click();
+
+    await page.keyboard.press("l");
+    await page.getByLabel("What should it do?").fill("Renew the page");
+    await page.getByLabel("Which tool?").selectOption("pool");
+    await page.locator("dialog").getByRole("button", { name: "Launch" }).click();
+    await page.getByRole("button", { name: /Heron.*Finished/s }).first().click();
+    await page.getByText("Works with small-2 on this computer, in attic.").waitFor();
+    assert.equal(JSON.parse(chat.requests[0]!).model, "small-2");
+    // This file was there already, and an AI can replace the whole of it.
+    assert.match(chat.requests[1]!, /Success/);
+    assert.equal(anthropic.requests.length, 0);
   });
 
   test("after an update, it shows once what is new", async (t) => {

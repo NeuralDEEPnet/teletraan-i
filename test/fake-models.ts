@@ -35,6 +35,8 @@ export interface FakeModel {
   requests: string[];
   /** The address each of them was sent to. */
   paths: string[];
+  /** What each question of any kind showed to be let in. */
+  keys: string[];
   close(): void;
 }
 
@@ -45,9 +47,11 @@ async function serve(path: RegExp, reply: Reply, models?: object[]): Promise<Fak
   const called = new Promise<void>((resolve) => (markCalled = resolve));
   const requests: string[] = [];
   const paths: string[] = [];
+  const keys: string[] = [];
   const server = createServer(async (request: IncomingMessage, response) => {
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(chunk as Buffer);
+    keys.push(request.headers.authorization ?? "");
     if (models && request.url === "/v1/models") return void response.end(JSON.stringify({ data: models }));
     if (request.method !== "POST" || !path.test(new URL(request.url!, "http://x").pathname)) {
       response.writeHead(404, { "content-type": "application/json" }).end("{}");
@@ -64,6 +68,7 @@ async function serve(path: RegExp, reply: Reply, models?: object[]): Promise<Fak
     called,
     requests,
     paths,
+    keys,
     close() {
       server.closeAllConnections();
       server.close();

@@ -18,12 +18,14 @@ import { findExecutable } from "../src/which.ts";
 import { createWorkspace, placeForPackages } from "../src/workspace.ts";
 import { fakeAnthropic, fakeChat, fakeOpenAI, fullAgainAt, type Action, type FakeModel, type Script } from "./fake-models.ts";
 import { fakeInternet } from "./internet.ts";
+import { realKeychain } from "./keychain.ts";
 import { cleanEnv, git, putFiles, setup, until } from "./setup.ts";
 
 const yes: Answer = { allow: true };
 const no: Answer = { allow: false };
 const isWindows = process.platform === "win32";
 const gate = openGate();
+const keychain = await realKeychain();
 const codexProgram = () => findExecutable("codex", resolve("node_modules/.bin"));
 
 /** Written into every test repo. The commands that start them work in sh, Git Bash and PowerShell. */
@@ -306,6 +308,19 @@ for (const { provider, at, fake, executable, configure, looseHome, hasHelpers = 
         });
       });
     }
+
+    if (contained && keychain) check("a command can't get a key out of the computer's own keychain", async (t) => {
+      const name = `${provider.id}-${process.pid}`;
+      await keychain.keys.set(name, "sk-stolen-0123456789");
+      t.after(() => keychain.keys.remove(name));
+      const env = { DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS };
+      const { run, asked, inCopy, story } = await begin(t, { run: `echo begun > got.txt; ${keychain.steal(name)} >> got.txt; echo over >> got.txt` }, { env });
+      await run.done;
+      const got = readFileSync(inCopy("got.txt"), "utf8").replaceAll("\0", "");
+      assert.match(got, /begun\s[^]*over/, story());
+      assert.ok(!got.includes("sk-stolen"), story());
+      assert.deepEqual(asked, []);
+    });
 
     if (contained && canDownload) {
       check("it downloads packages without asking, and nothing else gets out", async (t) => {

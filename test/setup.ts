@@ -72,6 +72,9 @@ export function useOwnHome(): string {
   return home;
 }
 
+/** Settings for a free pool in which nothing is found by itself, such as an AI on the computer of whoever runs a test. */
+export const emptyPool = { ".teletraan/pool.json": JSON.stringify({ sources: Object.fromEntries(["ollama", "lmstudio", "llamacpp", "jan", "docker"].map((id) => [id, { isOn: false }])) }) };
+
 /** A clean environment, so that no real account, key or setting can reach a test. */
 export function cleanEnv(home: string): NodeJS.ProcessEnv {
   const kept = ["PATH", "PATHEXT", "SystemRoot", "SystemDrive", "ComSpec", "ProgramFiles", "ProgramData", "TEMP", "TMP", "TMPDIR"];

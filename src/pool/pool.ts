@@ -111,9 +111,8 @@ export class Pool {
   readonly #known: Source[];
   readonly #lists = new Map<string, { at: number; models: Promise<Model[]> }>();
   readonly #rests = new Map<string, Rest>();
-  /** What the person said no to while this program runs. */
-  readonly #refused = new Set<string>();
-  readonly #questions = new Map<string, Promise<boolean>>();
+  /** What the person said about AIs that learn. A no counts while this program runs. */
+  readonly #answers = new Map<string, Promise<boolean | undefined>>();
 
   constructor({ folder = join(homedir(), ".teletraan"), keys = openKeys(folder), sources = knownSources }: PoolOptions = {}) {
     this.#file = join(folder, "pool.json");
@@ -245,6 +244,7 @@ export class Pool {
 
   #forget(id: string): void {
     this.#lists.delete(id);
+    for (const question of this.#answers.keys()) if (question.startsWith(`${id} `)) this.#answers.delete(question);
     for (const route of this.#rests.keys()) if (route === id || route.startsWith(`${id}/`)) this.#rests.delete(route);
   }
 
@@ -333,20 +333,25 @@ export class Pool {
     if (verdict?.kind === "key") this.#refuseKey(source);
   }
 
-  /** Whether the person lets AIs of this service learn from this project. They are asked once. */
+  /** Whether the person lets AIs of this service learn from this project. They are asked once, also if several agents get here together. */
   async #mayLearn(source: Source, job: Job): Promise<boolean> {
-    if ((await this.#settings()).mayLearn[job.project]?.includes(source.id)) return true;
     const question = `${source.id} ${job.project}`;
-    if (this.#refused.has(question)) return false;
-    // Several agents can get here at once.
-    const answer = this.#questions.get(question) ?? job.agree(source).finally(() => this.#questions.delete(question));
-    this.#questions.set(question, answer);
-    if (await answer) {
-      await this.#change(({ mayLearn }) => void (mayLearn[job.project] = [...new Set([...(mayLearn[job.project] ?? []), source.id])]));
-      return true;
+    for (;;) {
+      if ((await this.#settings()).mayLearn[job.project]?.includes(source.id)) return true;
+      const asked = this.#answers.get(question);
+      const answer = asked ?? (async () => {
+        const allow = await job.agree(source);
+        // Nobody answered, if the agent was stopped before that.
+        if (job.signal.aborted) return undefined;
+        if (allow) await this.#change(({ mayLearn }) => void (mayLearn[job.project] = [...new Set([...(mayLearn[job.project] ?? []), source.id])]));
+        return allow;
+      })();
+      this.#answers.set(question, answer);
+      const said = await answer;
+      if (said !== undefined) return said;
+      if (!asked) this.#answers.delete(question);
+      job.signal.throwIfAborted();
     }
-    this.#refused.add(question);
-    return false;
   }
 
   /** Puts a new job in line, and gives back what answers its questions one after the other. */

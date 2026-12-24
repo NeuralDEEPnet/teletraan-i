@@ -1,3 +1,4 @@
+import { isIPv4 } from "node:net";
 import { totalmem } from "node:os";
 import { read, send, all, askChat, NoAnswer, type Question } from "./ask.ts";
 import type { Message } from "./translate.ts";
@@ -250,7 +251,8 @@ export const knownSources: Source[] = [...free, ...here, ...named];
 /** Whether an address is on this computer or in the person's own network. */
 export function isNear(url: string): boolean {
   const { hostname } = new URL(url);
-  return hostname === "localhost" || hostname === "[::1]" || hostname.endsWith(".local") || /^(127|10)\.|^192\.168\.|^172\.(1[6-9]|2\d|3[01])\.|^169\.254\.|^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(hostname);
+  // A name on the internet can begin like such a number.
+  return hostname === "localhost" || hostname.endsWith(".local") || /^\[(::1|f[cd][0-9a-f]{2}:.*|fe[89ab][0-9a-f]:.*)\]$/.test(hostname) || isIPv4(hostname) && /^(127|10)\.|^192\.168\.|^172\.(1[6-9]|2\d|3[01])\.|^169\.254\.|^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(hostname);
 }
 
 /** A service that the person added by its address. */

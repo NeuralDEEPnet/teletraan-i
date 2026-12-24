@@ -1,0 +1,406 @@
+import assert from "node:assert/strict";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { join } from "node:path";
+import { describe, test, type TestContext } from "node:test";
+import { NoAnswer } from "../src/pool/ask.ts";
+import type { Keys } from "../src/pool/keys.ts";
+import { Pool, PoolEmpty, shorten, type Job } from "../src/pool/pool.ts";
+import { judge, lengthOf, midnight } from "../src/pool/rest.ts";
+import { isNear, knownSources, ranked, withMarks, type Source } from "../src/pool/sources.ts";
+import { openSwitchboard } from "../src/pool/switchboard.ts";
+import { fromPatch, itemsFor, messagesFor, rescued, toolsFor, toPatch, type Message, type Tool } from "../src/pool/translate.ts";
+import { describePool } from "../src/pool/words.ts";
+import { putFiles, setup } from "./setup.ts";
+
+/** Keeps keys as the system's keychain does, but only for one test. */
+function memoryKeys(kept: Record<string, string> = {}): Keys & { kept: Record<string, string> } {
+  return { kept, get: async (name) => kept[name], set: async (name, key) => void (kept[name] = key), remove: async (name) => void delete kept[name] };
+}
+
+type Reply = { status?: number; headers?: Record<string, string>; body?: object; say?: string; call?: [name: string, given: object]; more?: object; breaks?: true };
+/** A service that answers as the test says, and remembers what it was asked. */
+async function service(t: TestContext, reply: (body: any, count: number) => Reply, models: object[] = [{ id: "one", context_length: 64_000 }]) {
+  const asked: { body: any; key?: string }[] = [];
+  const server = createServer(async (request: IncomingMessage, response: ServerResponse) => {
+    let text = "";
+    for await (const piece of request) text += piece;
+    if (request.method === "GET") return void response.end(JSON.stringify({ data: models }));
+    asked.push({ body: JSON.parse(text), key: request.headers.authorization?.replace("Bearer ", "") });
+    const { status = 200, headers = {}, body, say, call, more, breaks } = reply(asked.at(-1)!.body, asked.length);
+    if (status !== 200) return void response.writeHead(status, { "content-type": "application/json", ...headers }).end(JSON.stringify(body ?? {}));
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    const send = (choice: object) => response.write(`data: ${JSON.stringify({ choices: [choice] })}\n\n`);
+    if (more) send({ delta: more });
+    if (say) send({ delta: { content: say } });
+    if (breaks) return void setTimeout(() => response.destroy(), 20);
+    if (call) send({ delta: { tool_calls: [{ index: 0, id: "x", type: "function", function: { name: call[0], arguments: JSON.stringify(call[1]) } }] } });
+    send({ delta: {}, finish_reason: "stop" });
+    response.end("data: [DONE]\n\n");
+  });
+  await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`, asked };
+}
+
+const free = (id: string, url: string, more: Partial<Source> = {}): Source => ({
+  id, name: id.toUpperCase(), kind: "free", url, learns: "no", keyPage: "https://example.com/keys", models: async () => [{ id: "one", room: 64_000 }], ...more,
+});
+const question = { input: [{ type: "message", role: "user", content: [{ type: "input_text", text: "Do it" }] }], tools: [{ type: "function", name: "exec_command", parameters: { type: "object", properties: { cmd: { type: "string" } } } }] };
+const said = (answered: { items: any[] }) => answered.items.flatMap(({ content = [] }) => content.map(({ text }: any) => text)).join("");
+
+function openPoolWith(t: TestContext, sources: Source[], more: Partial<Job> = {}) {
+  const { home } = setup(t);
+  const folder = join(home, ".teletraan");
+  putFiles(folder, { "pool.json": JSON.stringify({ sources: Object.fromEntries(sources.map(({ id }) => [id, { isOn: true }])) }) });
+  const keys = memoryKeys(Object.fromEntries(sources.map(({ id }) => [id, `key-of-${id}`])));
+  const pool = new Pool({ folder, keys, sources });
+  const told: string[] = [];
+  const job = (extra: Partial<Job> = {}): Job => ({ project: "/code/shop", read: () => undefined, agree: async () => assert.fail("asked for a yes"), tell: (text) => told.push(text), signal: new AbortController().signal, ...more, ...extra });
+  return { pool, told, job, keys, folder, home };
+}
+
+describe("free pool: who takes a job", { concurrency: true, timeout: 60_000 }, () => {
+  test("it goes to the next AI when one is used up, says so, and leaves the first one alone until then", async (t) => {
+    const until = Date.now() + 3 * 3_600_000;
+    const [one, two] = [await service(t, () => ({ status: 429, headers: { "x-ratelimit-reset": String(until) }, body: { error: { message: "Too many" } } })), await service(t, () => ({ say: "Done." }))];
+    const { pool, told, job } = openPoolWith(t, [free("one", one.url), free("two", two.url)]);
+    const answer = pool.open(job());
+    assert.equal(said(await answer(question)), "Done.");
+    assert.equal(said(await answer(question)), "Done.");
+    assert.deepEqual([one.asked.length, two.asked.length], [1, 2]);
+    assert.deepEqual([one.asked[0]!.key, two.asked[0]!.key], ["key-of-one", "key-of-two"], "each gets its own key, and no other");
+    assert.match(told.join("\n"), /^Works with one at TWO\.$/);
+    // Another agent knows it too.
+    await pool.open(job())(question);
+    assert.equal(one.asked.length, 1);
+    const [first] = await pool.view();
+    assert.equal(first!.state, "resting");
+    assert.ok(Math.abs(Date.parse(first!.until!) - until) < 1000);
+  });
+
+  test("in the middle of a job, it says why it changes", async (t) => {
+    const one = await service(t, (_, count) => (count === 1 ? { say: "Begun." } : { status: 429, headers: { "retry-after": "7200" } }));
+    const two = await service(t, () => ({ say: "Done." }));
+    const { pool, told, job } = openPoolWith(t, [free("one", one.url), free("two", two.url)]);
+    const answer = pool.open(job());
+    await answer(question);
+    await answer(question);
+    assert.match(told[1]!, /^one at ONE is used up until .+\. Goes on with one at TWO\.$/);
+  });
+
+  test("when all are used up, it says until when", async (t) => {
+    const [soon, later] = [Date.now() + 3_600_000, Date.now() + 7_200_000];
+    const services = await Promise.all([later, soon].map((until) => service(t, () => ({ status: 429, headers: { "x-ratelimit-reset": String(until) } }))));
+    const { pool, job } = openPoolWith(t, services.map(({ url }, index) => free(`s${index}`, url)));
+    await assert.rejects(pool.open(job())(question), (error: PoolEmpty) => {
+      assert.ok(error instanceof PoolEmpty);
+      assert.equal(error.until, soon);
+      assert.match(error.message, /used up until/);
+      return true;
+    });
+  });
+
+  test("a short break is worth waiting for", async (t) => {
+    const { url, asked } = await service(t, (_, count) => (count === 1 ? { status: 429, headers: { "retry-after": "1" } } : { say: "Done." }));
+    const { pool, job } = openPoolWith(t, [free("one", url)]);
+    assert.equal(said(await pool.open(job())(question)), "Done.");
+    assert.equal(asked.length, 2);
+  });
+
+  test("a lost key, a broken answer and an empty one each lead to the next", async (t) => {
+    const replies: Reply[] = [{ status: 401, body: { error: { message: "No such key" } } }, { say: "Half of", breaks: true }, {}];
+    const services = await Promise.all(replies.map((reply) => service(t, () => reply)));
+    const last = await service(t, () => ({ say: "Done." }));
+    const { pool, told, job } = openPoolWith(t, [...services.map(({ url }, index) => free(`s${index}`, url)), free("last", last.url)]);
+    assert.equal(said(await pool.open(job())(question)), "Done.");
+    assert.deepEqual(services.map(({ asked }) => asked.length), [1, 1, 1]);
+    assert.match(told[0]!, /^S0 no longer takes your key\. .*\/pool add s0$/);
+    assert.equal((await pool.view())[0]!.state, "key refused");
+  });
+
+  test("one that takes nothing but the plainest question gets that", async (t) => {
+    const { url, asked } = await service(t, ({ stream_options }) => (stream_options ? { status: 400, body: { error: { message: "Unknown field stream_options" } } } : { say: "Done." }));
+    const { pool, job } = openPoolWith(t, [free("one", url)]);
+    assert.equal(said(await pool.open(job())(question)), "Done.");
+    assert.equal(asked.length, 2);
+  });
+
+  test("what costs money or is only for a trial never gets a job unless the person names it", async (t) => {
+    const [cheap, dear] = [await service(t, () => ({ status: 429, headers: { "retry-after": "7200" } })), await service(t, () => ({ say: "Done." }))];
+    const { pool, job } = openPoolWith(t, [free("cheap", cheap.url), free("dear", dear.url, { kind: "named", about: "It costs money." })]);
+    await assert.rejects(pool.open(job())(question), PoolEmpty);
+    assert.equal(dear.asked.length, 0);
+    await assert.rejects(pool.putFirst("dear"), /only goes to DEAR if you name it/);
+    assert.equal(said(await pool.open(job({ wish: "dear" }))(question)), "Done.");
+    assert.equal(said(await pool.open(job({ wish: "dear/one" }))(question)), "Done.");
+    await assert.rejects(pool.open(job({ wish: "dear/other" }))(question), /DEAR has no other now/);
+  });
+
+  test("nothing that may learn gets anything before the person said yes, once for each project", async (t) => {
+    const { url, asked } = await service(t, () => ({ say: "Done." }));
+    const learner = free("one", url, { learns: "asks", models: async () => [{ id: "one", room: 64_000, learns: true }] });
+    let questions = 0;
+    const answers = (allow: boolean) => ({ agree: async () => (questions++, allow) });
+    const { pool, job, folder } = openPoolWith(t, [learner]);
+    for (const _ of [1, 2]) await assert.rejects(pool.open(job(answers(false)))(question), /You didn't want AIs from ONE that may learn/);
+    assert.deepEqual([asked.length, questions], [0, 1], "a no counts as well, until Teletraan I is started again");
+    const again = new Pool({ folder, keys: memoryKeys(), sources: [learner] });
+    await Promise.all([1, 2].map(() => again.open(job(answers(true)))(question)));
+    await again.open(job(answers(false)))(question);
+    assert.deepEqual([asked.length, questions], [3, 2], "agents that ask at the same time share one question");
+    await assert.rejects(again.open(job({ ...answers(false), project: "/code/other" }))(question), PoolEmpty);
+    assert.equal(questions, 3);
+    await again.remove("one");
+    assert.deepEqual(JSON.parse(readFileSync(join(folder, "pool.json"), "utf8")).mayLearn, { "/code/shop": [] }, "whoever connects it again is asked again");
+  });
+
+  test("an agent that is stopped during that question leaves it open for the next one", async (t) => {
+    const { url } = await service(t, () => ({ say: "Done." }));
+    const { pool, job } = openPoolWith(t, [free("one", url, { models: async () => [{ id: "one", room: 64_000, learns: true }] })]);
+    const stop = new AbortController();
+    let ask = () => {};
+    const isAsked = new Promise<void>((resolve) => (ask = resolve));
+    const first = pool.open(job({ signal: stop.signal, agree: () => (ask(), new Promise((answer) => stop.signal.addEventListener("abort", () => answer(false)))) }))(question);
+    await isAsked;
+    const second = pool.open(job({ agree: async () => true }))(question);
+    setTimeout(() => stop.abort(), 50);
+    await assert.rejects(first, { name: "AbortError" });
+    assert.equal(said(await second), "Done.");
+  });
+
+  test("an AI that doesn't learn comes before one that may, whatever comes first", async (t) => {
+    const [learner, other] = [await service(t, () => ({ say: "Learned." })), await service(t, () => ({ say: "Done." }))];
+    const { pool, job } = openPoolWith(t, [free("learner", learner.url, { models: async () => [{ id: "one", room: 64_000, learns: true }] }), free("other", other.url)]);
+    await pool.putFirst("learner");
+    assert.equal(said(await pool.open(job())(question)), "Done.");
+    assert.equal(learner.asked.length, 0);
+  });
+
+  test("a conversation that is too long for one loses old answers of tools, and nothing else", async (t) => {
+    const { url, asked } = await service(t, () => ({ say: "Done." }));
+    const { pool, job } = openPoolWith(t, [free("one", url, { most: 8000 })]);
+    const steps = [0, 1, 2, 3, 4].flatMap((step) => [
+      { type: "function_call", call_id: `c${step}`, name: "exec_command", arguments: "{}" },
+      { type: "function_call_output", call_id: `c${step}`, output: `${step}`.repeat(6000) },
+    ]);
+    await pool.open(job())({ ...question, input: [...question.input, ...steps] });
+    const { messages } = asked[0]!.body;
+    assert.equal(messages[0].content, "Do it");
+    const lengths = messages.filter(({ role }: Message) => role === "tool").map(({ content }: { content: string }) => content.length);
+    assert.equal(lengths.length, 5);
+    assert.ok(lengths[0] < 400 && lengths[4] === 6000, lengths.join(" "));
+  });
+
+  test("stop ends a question at once", async (t) => {
+    const stop = new AbortController();
+    const { url } = await service(t, () => (stop.abort(), { status: 429, headers: { "retry-after": "60" } }));
+    const { pool, job } = openPoolWith(t, [free("one", url)]);
+    await assert.rejects(pool.open(job({ signal: stop.signal }))(question), { name: "AbortError" });
+  });
+});
+
+describe("free pool: what the person sets up", { concurrency: true, timeout: 60_000 }, () => {
+  test("a key goes to the keychain and to its own service, and into no file", async (t) => {
+    const { url } = await service(t, () => ({ say: "Hi." }));
+    const { home } = setup(t);
+    const folder = join(home, ".teletraan");
+    const keys = memoryKeys();
+    let seen: string | undefined;
+    const source = free("one", url, { models: async ({ key }) => ((seen = key), [{ id: "one", room: 64_000 }]) });
+    const pool = new Pool({ folder, keys, sources: [source] });
+    assert.deepEqual(await pool.names(), []);
+    await assert.rejects(pool.add("one"), /needs a key/);
+    for (const key of ["short", "a key with spaces", 'evil"key$(rm)', "line\nbreak-in-it"]) await assert.rejects(pool.add("one", { key }), /doesn't look like a key/);
+    await pool.add("one", { key: "sk-test-123456" });
+    assert.deepEqual([seen, keys.kept.one], ["sk-test-123456", "sk-test-123456"]);
+    assert.ok(!readFileSync(join(folder, "pool.json"), "utf8").includes("sk-test"));
+    if (process.platform !== "win32") assert.equal(statSync(folder).mode & 0o077, 0);
+    assert.deepEqual(await pool.names(), ["ONE"]);
+    await pool.remove("one");
+    assert.deepEqual([keys.kept, await pool.names()], [{}, []]);
+  });
+
+  test("a key that doesn't work is not kept", async (t) => {
+    const { home } = setup(t);
+    const folder = join(home, ".teletraan");
+    const keys = memoryKeys();
+    const source = free("one", "https://example.com", { models: async () => { throw new NoAnswer(401, {}, '{"error":{"message":"No such key"}}'); } });
+    await assert.rejects(new Pool({ folder, keys, sources: [source] }).add("one", { key: "sk-test-123456" }), /ONE doesn't take this key: No such key/);
+    assert.deepEqual([keys.kept, existsSync(join(folder, "pool.json"))], [{}, false]);
+  });
+
+  test("any service can join by its address, and one on the internet only gets a job by name", async (t) => {
+    const { url } = await service(t, () => ({ say: "Hi." }));
+    const { pool } = openPoolWith(t, []);
+    await pool.add("attic", { url });
+    assert.deepEqual(await pool.names(), ["attic"]);
+    assert.equal((await pool.about("attic")).kind, "here");
+    for (const [id, address, why] of [["cloud", "http://api.example.com/v1", /not safe/], ["x y", url, /short name/], ["cloud", "ftp://example.com", /not an address/], ["cloud", "https://me:secret@example.com/v1", /not an address/]] as const) {
+      await assert.rejects(pool.add(id, { url: address }), why);
+    }
+    assert.deepEqual([isNear("http://192.168.1.5:8000/v1"), isNear("http://localhost:1/v1"), isNear("https://10.example.com/v1"), isNear("https://api.example.com/v1"), isNear("http://[fd00::1]:80/v1"), isNear("http://[2a00::1]/v1")], [true, true, false, false, true, false]);
+  });
+
+  test("the list says for each one what happens to what somebody sends", async (t) => {
+    const { pool } = openPoolWith(t, []);
+    const { home } = setup(t);
+    const text = describePool(await new Pool({ folder: home, keys: memoryKeys(), sources: knownSources.map((source) => ({ ...source, models: async () => { throw new NoAnswer(0, {}, "off"); } })) }).view(), (text) => text);
+    assert.match(text, /There is nothing in the free pool yet/);
+    assert.match(text, /openrouter +Not connected\.\n.*Asks you before an AI that may learn/);
+    assert.match(text, /groq +Not connected\.\n.*Doesn't learn from what you send/);
+    assert.match(text, /only if you name it[^]*google/);
+    assert.deepEqual(await pool.view(), []);
+  });
+
+  test("damaged settings are not overwritten", async (t) => {
+    const { pool, folder } = openPoolWith(t, []);
+    putFiles(folder, { "pool.json": "{ broken" });
+    await assert.rejects(pool.add("attic", { url: "http://127.0.0.1:1/v1" }), /Mend that file/);
+    assert.equal(readFileSync(join(folder, "pool.json"), "utf8"), "{ broken");
+  });
+
+  test("every service that we name has what a person must know", () => {
+    for (const { id, kind, url, about, terms, keyPage, gives, learns } of knownSources) {
+      if (kind === "here") assert.ok(new URL(url).hostname === "127.0.0.1" && learns === "no", id);
+      else assert.ok(url.startsWith("https://") && keyPage?.startsWith("https://") && about, id);
+      if (kind === "free") assert.ok(gives && terms?.startsWith("https://"), id);
+      if (kind === "free") assert.notEqual(learns, "maybe", `${id} would learn without a question`);
+    }
+  });
+});
+
+describe("free pool: why an AI says no", () => {
+  const now = Date.UTC(2026, 11, 24, 10, 0, 0);
+  const no = (status: number, body = "", headers = {}, source = "x", tries = 0) => judge(new NoAnswer(status, headers, body), source, tries, now);
+
+  test("each service says it in its own way", () => {
+    assert.deepEqual(no(429, "", { "retry-after": "30" }), { kind: "used up", until: now + 30_000, isAll: false });
+    assert.deepEqual(no(429, '{"error":{"message":"Rate limit exceeded: free-models-per-day","metadata":{}}}', { "x-ratelimit-reset": String(now + 3_600_000) }, "openrouter"), { kind: "used up", until: now + 3_600_000, isAll: true });
+    assert.equal((no(429, '{"error":{"message":"Provider returned error","metadata":{"provider_name":"X"}}}', {}, "openrouter") as any).isAll, false, "somebody behind it is busy");
+    assert.deepEqual(no(429, '{"errors":[{"code":3036,"message":"used up daily free allocation"}]}', {}, "cloudflare"), { kind: "used up", until: Date.UTC(2026, 11, 25, 0, 1, 0), isAll: true });
+    assert.equal(no(429, '{"errors":[{"code":3040}]}', {}, "cloudflare").kind, "trouble");
+    assert.equal(no(413).kind, "too long");
+    assert.equal(no(400, '{"error":"request (6043 tokens) exceeds the available context size (4096 tokens)"}').kind, "too long");
+    assert.deepEqual([401, 403, 404, 500, 0, 422].map((status) => no(status).kind), ["key", "gone", "gone", "trouble", "trouble", "odd"]);
+  });
+
+  test("without a time, each rest is longer than the last, and none is endless", () => {
+    const rests = [0, 1, 2, 9].map((tries) => (no(429, "", {}, "x", tries) as any).until - now);
+    assert.deepEqual(rests, [60_000, 120_000, 240_000, 3_600_000]);
+    assert.ok((no(429, "", { "retry-after": "99999999" }) as any).until - now <= 25 * 3_600_000);
+  });
+
+  test("it reads lengths of time, and knows midnight elsewhere", () => {
+    assert.deepEqual(["7.66s", "2m59.56s", "1h2m", "120ms", "soon"].map(lengthOf), [7660, 179_560, 3_720_000, 120, undefined]);
+    assert.equal(midnight("America/Los_Angeles", now), Date.UTC(2026, 11, 25, 8, 1, 0));
+  });
+});
+
+describe("free pool: between Codex and other AIs", () => {
+  const files: Record<string, string> = { "a.txt": "one\ntwo\nthree\n", "win.txt": "one\r\ntwo\r\n" };
+  const read = (path: string) => files[path];
+  const patch = (name: string, given: object) => toPatch(name, JSON.stringify(given), read);
+
+  test("a change to a file becomes a patch, and comes back as the same change", () => {
+    const edit = patch("edit_file", { path: "a.txt", old_text: "wo", new_text: "ea" });
+    assert.equal(edit, "*** Begin Patch\n*** Update File: a.txt\n@@\n-two\n+tea\n*** End Patch");
+    assert.deepEqual(fromPatch(edit), { name: "edit_file", given: JSON.stringify({ path: "a.txt", old_text: "two", new_text: "tea" }) });
+    assert.match(patch("edit_file", { path: "win.txt", old_text: "one\ntwo", new_text: "1" }), /-one\n-two\n\+1\n/);
+    const fresh = patch("write_file", { path: "b.txt", content: "+ plus\n\n*** stars\n" });
+    assert.equal(fresh, "*** Begin Patch\n*** Add File: b.txt\n++ plus\n+\n+*** stars\n*** End Patch");
+    assert.deepEqual(fromPatch(fresh), { name: "write_file", given: JSON.stringify({ path: "b.txt", content: "+ plus\n\n*** stars\n" }) });
+  });
+
+  test("a change that can't be made never becomes a patch, and the AI reads why", () => {
+    const wrong: [object, RegExp][] = [
+      [{ path: "a.txt", old_text: "four", new_text: "" }, /not in a\.txt/], [{ path: "a.txt", old_text: "o", new_text: "" }, /2 times/], [{ path: "c.txt", old_text: "o", new_text: "" }, /no file/],
+      [{ old_text: "o", new_text: "" }, /path is missing/], [{ path: "a\n*** Delete File: b", old_text: "o", new_text: "" }, /path is missing/],
+    ];
+    for (const [given, why] of wrong) {
+      const made = patch("edit_file", given);
+      assert.ok(!made.startsWith("***"));
+      assert.match(fromPatch(made).problem!, why);
+      const messages = messagesFor([{ type: "custom_tool_call", call_id: "a", name: "apply_patch", input: made }, { type: "custom_tool_call_output", call_id: "a", output: "invalid patch" }], { route: "x", sees: false });
+      assert.match(messages[1]!.content as string, why);
+    }
+  });
+
+  test("each call gets its answer, also one that was stopped, and only the beginning is an order", () => {
+    const messages = messagesFor([
+      { type: "message", role: "developer", content: [{ type: "input_text", text: "Rules" }] }, { type: "message", role: "user", content: [{ type: "input_text", text: "Go" }] },
+      { type: "function_call", call_id: "a", name: "f", arguments: "{}" }, { type: "function_call", call_id: "b", name: "f", arguments: "{}" }, { type: "function_call_output", call_id: "a", output: "A" },
+      { type: "message", role: "developer", content: [{ type: "input_text", text: "Later" }] },
+    ], { route: "x", sees: false });
+    assert.deepEqual(messages.map(({ role }) => role), ["system", "user", "assistant", "tool", "tool", "user"]);
+    assert.equal(messages[2]!.tool_calls!.length, 2);
+    assert.deepEqual(messages.slice(3, 5).map(({ tool_call_id }) => tool_call_id), messages[2]!.tool_calls!.map(({ id }) => id));
+  });
+
+  test("a picture reaches only an AI that can see", () => {
+    const input = [{ type: "function_call", call_id: "a", name: "look", arguments: "{}" }, { type: "function_call_output", call_id: "a", output: [{ type: "input_text", text: "A square." }, { type: "input_image", image_url: "data:image/png;base64,AA" }] }];
+    assert.match(JSON.stringify(messagesFor(input, { route: "x", sees: true })), /"image_url":\{"url":"data:image\/png;base64,AA"\}/);
+    const blind = JSON.stringify(messagesFor(input, { route: "x", sees: false }));
+    assert.ok(!blind.includes("base64") && blind.includes("which you can't see"));
+  });
+
+  test("an AI gets its own thoughts back while it works on one thing, and nobody else does", () => {
+    const call = { id: "1", type: "function" as const, function: { name: "f", arguments: "{}" }, extra_content: { google: { thought_signature: "S" } } };
+    const items = itemsFor({ text: "", calls: [call], own: { reasoning_content: "Hm" } }, "one/a", read);
+    const input = [{ type: "message", role: "user", content: "Go" }, ...items, { type: "function_call_output", call_id: items[1]!.call_id, output: "ok" }];
+    const [, own] = messagesFor(input, { route: "one/a", sees: false });
+    assert.deepEqual([own!.reasoning_content, (own!.tool_calls![0]!.extra_content as any).google.thought_signature], ["Hm", "S"]);
+    assert.ok(!/Hm|thought_signature/.test(JSON.stringify(messagesFor(input, { route: "two/b", sees: false }))));
+    assert.ok(!/Hm/.test(JSON.stringify(messagesFor([...input, { type: "message", role: "user", content: "Next" }], { route: "one/a", sees: false }))));
+    assert.match(JSON.stringify(withMarks(messagesFor(input, { route: "two/b", sees: false }))), /skip_thought_signature_validator/);
+  });
+
+  const tool: Tool = { type: "function", function: { name: "exec_command", description: "", parameters: {} } };
+  test("a call that ended up in the text is still a call", () => {
+    const find = (text: string) => rescued({ text, calls: [], own: {} }, [tool]);
+    for (const text of ['Look.\n<tool_call>\n{"name": "exec_command", "arguments": {"cmd": "ls"}}\n</tool_call>', 'Look.[TOOL_CALLS]exec_command{"cmd": "ls"}', 'Look.[TOOL_CALLS] [{"name": "exec_command", "arguments": {"cmd": "ls"}}]', 'Look.[TOOL_CALLS]exec_command[ARGS]{"cmd":"ls"}']) {
+      const { text: words, calls } = find(text)!;
+      assert.deepEqual([words, calls.map(({ function: { name, arguments: given } }) => [name, JSON.parse(given)])], ["Look.", [["exec_command", { cmd: "ls" }]]], text);
+    }
+    assert.equal(find('<tool_call>{"name": "exec_command", "argu'), undefined, "nobody can tell what this wants");
+    assert.equal(find('<tool_call>{"name": "format_disk", "arguments": {}}</tool_call>'), undefined);
+    assert.deepEqual(find("All done."), { text: "All done.", calls: [], own: {} });
+  });
+
+  test("a command only leaves the sandbox with a reason", () => {
+    const ask = (given: object) => JSON.parse(itemsFor({ text: "", own: {}, calls: [{ id: "", type: "function", function: { name: "exec_command", arguments: JSON.stringify(given) } }] }, "x", read)[0]!.arguments as string);
+    assert.deepEqual(ask({ cmd: "ls", sandbox_permissions: "require_escalated" }), { cmd: "ls" });
+    assert.deepEqual(ask({ cmd: "ls", sandbox_permissions: "require_escalated", justification: "Needs the network" }), { cmd: "ls", sandbox_permissions: "require_escalated", justification: "Needs the network" });
+  });
+
+  test("tools are the same for every AI, without what some refuse", () => {
+    const tools = toolsFor([{ type: "custom", name: "apply_patch" }, { type: "function", name: "view_image", parameters: {} }, { type: "web_search" }, { type: "function", name: "remember", description: "Notes", parameters: { $schema: "x", type: "object", additionalProperties: false, properties: { additionalProperties: { type: "string" } } } }], false);
+    assert.deepEqual(tools.map(({ function: { name } }) => name), ["write_file", "edit_file", "remember"]);
+    assert.deepEqual(tools[2]!.function.parameters, { type: "object", properties: { additionalProperties: { type: "string" } } });
+  });
+
+  test("better models come first, and those that may learn come last", () => {
+    const models = ["qwen3.5:4b", "tiny", "qwen3.8:27b", "mimo-v2.6:9b"].map((id) => ({ id, room: 1 }));
+    assert.deepEqual(ranked([{ id: "qwen9", room: 1, learns: true }, ...models], [/^qwen3\.8/, /^mimo/, /^qwen/]).map(({ id }) => id), ["qwen3.8:27b", "mimo-v2.6:9b", "qwen3.5:4b", "tiny", "qwen9"]);
+  });
+
+  test("what still doesn't fit is not cut in the middle", () => {
+    assert.equal(shorten([{ role: "user", content: "x".repeat(50_000) }], 1000, new Set()), undefined);
+  });
+});
+
+test("free pool: only Codex can ask the switchboard, and only one thing", { timeout: 20_000 }, async () => {
+  const board = await openSwitchboard(async () => ({ items: [], used: { input: 1, output: 1 } }), () => {});
+  try {
+    const ask = (path: string, token: string | undefined, method = "POST") => fetch(`${board.url}${path}`, { method, headers: token === undefined ? {} : { authorization: `Bearer ${token}` }, ...(method === "POST" && { body: "{}" }) }).then(({ status }) => status);
+    assert.deepEqual([await ask("/responses", undefined), await ask("/responses", "wrong"), await ask("/responses", board.token.slice(1))], [401, 401, 401]);
+    assert.deepEqual([await ask("/models", board.token, "GET"), await ask("/chat/completions", board.token), await ask("/responses", board.token)], [404, 404, 200]);
+    assert.match(board.url, /^http:\/\/127\.0\.0\.1:/);
+  } finally {
+    await board.close();
+  }
+});

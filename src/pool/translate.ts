@@ -75,7 +75,7 @@ const fileTools: Tool[] = [
 ];
 
 const [begin, end] = ["*** Begin Patch", "*** End Patch"];
-const [add, update, remove] = ["*** Add File: ", "*** Update File: ", "*** Delete File: "];
+const [add, update] = ["*** Add File: ", "*** Update File: "];
 const marked = (sign: string, lines: string) => lines.split("\n").map((line) => `${sign}${line}\n`).join("");
 const withoutLast = (lines: string) => lines.replace(/\n$/, "");
 
@@ -115,8 +115,8 @@ export function toPatch(name: string, given: string, read: ReadFile): string {
   const file = read(path)?.replaceAll("\r\n", "\n");
   if (name === "write_file") {
     if (typeof content !== "string") return failed("content is missing.");
-    const body = `${add}${path}\n${marked("+", withoutLast(content.replaceAll("\r\n", "\n")))}`;
-    return `${begin}\n${file === undefined ? "" : `${remove}${path}\n`}${body}${end}`;
+    // It also takes the place of a file that is there already.
+    return `${begin}\n${add}${path}\n${marked("+", withoutLast(content.replaceAll("\r\n", "\n")))}${end}`;
   }
   if (typeof old !== "string" || typeof fresh !== "string") return failed("old_text or new_text is missing.");
   if (file === undefined) return failed(`There is no file ${path}. To create it, use write_file.`);
