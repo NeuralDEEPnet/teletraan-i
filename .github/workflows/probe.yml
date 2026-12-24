@@ -6,13 +6,13 @@ concurrency:
   group: probe-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  live:
+  narrow:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, windows-11-arm]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+        shell: [pwsh, powershell]
+    runs-on: windows-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -20,44 +20,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: npm ci --omit=optional
-      - run: npm install --global @anthropic-ai/claude-code@2.1.354
-      - name: The version from before
+      - name: From PowerShell 7
+        if: matrix.shell == 'pwsh'
+        shell: pwsh
+        run: node probe/install.mjs
+      - name: From the PowerShell of Windows
+        if: matrix.shell == 'powershell'
         shell: powershell
-        run: |
-          Invoke-WebRequest "https://github.com/NeuralDEEPnet/teletraan-i/archive/d0dfa7d3a731565a81f51401fa60e3ec2237060f.tar.gz" -OutFile old.tar.gz -UseBasicParsing
-          $env:TELETRAAN_FROM = "old.tar.gz"
-          Invoke-WebRequest "https://raw.githubusercontent.com/NeuralDEEPnet/teletraan-i/d0dfa7d3a731565a81f51401fa60e3ec2237060f/install.ps1" -OutFile old.ps1 -UseBasicParsing
-          Get-Content old.ps1 -Raw | Invoke-Expression
-          Add-Content $env:GITHUB_PATH "$env:APPDATA\npm"
-      - name: Update it
-        shell: powershell
-        run: teletraan update
-      - name: Tools in the terminal
-        shell: powershell
-        run: |
-          mkdir "$HOME\plain" | Out-Null
-          cd "$HOME\plain"
-          teletraan tools
-      - name: The app
-        run: node probe/live.mjs
-      - name: Tools in the terminal, afterwards
-        if: always()
-        shell: powershell
-        run: |
-          cd "$HOME\plain"
-          teletraan tools
-          & "$env:LOCALAPPDATA\agy\bin\agy.exe" --version
-          Get-ChildItem "$env:LOCALAPPDATA\perplexity\cli" | Select-Object Name
-      - name: The newest Antigravity, which a person gets today
-        if: always()
-        shell: bash
-        run: |
-          export PATH="$(cygpath "$LOCALAPPDATA")/agy/bin:$PATH"
-          agy --version
-          node --test --test-timeout=300000 test/gemini.test.ts test/perplexity.test.ts test/toolbox.test.ts
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: shots-${{ matrix.os }}
-          path: shots
+        run: node probe/install.mjs
