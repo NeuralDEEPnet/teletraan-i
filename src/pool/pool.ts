@@ -735,7 +735,9 @@ export class Pool {
           const now = Date.now();
           const tries = this.#noes([route.id, source.id], start);
           const verdict = judge(error, source.id, tries);
-          const said = `${nameOf(route)} ${error.status === 0 ? "doesn't answer" : "says"}: ${error.message.replace(/[.:]?$/, ".")}`;
+          // Somebody closed it, or it crashed. The words for that in Node help nobody.
+          const isClosed = source.kind === "here" && error.status === 0 && /hang up|aborted|ECONN(REFUSED|RESET)/i.test(error.message);
+          const said = isClosed ? `${nameOf(route)} doesn't answer. Is ${source.name} still open?` : `${nameOf(route)} ${error.status === 0 ? "doesn't answer" : "says"}: ${error.message.replace(/[.:]?$/, ".")}`;
           const before = failed.get(route.id) ?? { times: 0, took: 0 };
           const count = { times: before.times + 1, took: before.took + now - start };
           failed.set(route.id, count);
