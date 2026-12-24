@@ -16,7 +16,7 @@ describe("race", { concurrency: 4, timeout: 120_000 }, () => {
     const puppets = tools.map((id) => ({ id, ...puppet() }));
     const log: Entry[] = [];
     const room = new ControlRoom({
-      providers: puppets.map(({ id, provider }) => ({ ...provider, id, ...(id === "helper" && { helperOnly: true }) })), record: (entry) => log.push(entry), attended: true, worktrees, ...options,
+      providers: puppets.map(({ id, provider }) => ({ ...provider, id, ...(id === "helper" && { helperOnly: true }), ...(id === "free" && { isLast: true }) })), record: (entry) => log.push(entry), attended: true, worktrees, ...options,
     });
     /** The first run that nobody asked for yet and that began with something like this. */
     const taken = new Set<unknown>();
@@ -184,12 +184,12 @@ describe("race", { concurrency: 4, timeout: 120_000 }, () => {
     assert.equal(room.standing(coordinator), "finished", "what it called off itself is no news to it");
   });
 
-  test("a tool that only helps doesn't race", async (t) => {
-    const { room, next, say } = open(t, {}, ["one", "helper", "two"]);
+  test("a tool that only helps doesn't race, and free AIs only do if the coordinator names them", async (t) => {
+    const { room, next, say } = open(t, {}, ["one", "helper", "free", "two"]);
     say("Renew the page");
     const lead = await next(/^Renew the page$/);
     const racers = (name: string) => lead.options.tools!.find((tool) => tool.name === name)!.input;
-    assert.deepEqual([z.object(racers("start_race")).safeParse({ task: "x", tools: ["one", "helper"] }).success, z.object(racers("start_agent")).safeParse({ task: "x", tool: "helper" }).success], [false, true]);
+    assert.deepEqual([z.object(racers("start_race")).safeParse({ task: "x", tools: ["one", "helper"] }).success, z.object(racers("start_race")).safeParse({ task: "x", tools: ["one", "free"] }).success, z.object(racers("start_agent")).safeParse({ task: "x", tool: "helper" }).success], [false, true, true]);
     await lead.use("start_race", { task: "Renew the page now" });
     assert.deepEqual(room.race!.lanes.map(({ racer }) => racer.provider).sort(), ["one", "two"]);
   });

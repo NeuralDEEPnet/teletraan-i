@@ -267,6 +267,13 @@ describe("console", { concurrency: 4, timeout: 120_000 }, () => {
     assert.deepEqual(list({ tools: withHelper("not installed", "ready") }), ["Install One"]);
     assert.deepEqual(list({ tools: withHelper("signed out", "signed out") }), ["Sign in to One"]);
     assert.deepEqual(list({ tools: withHelper("ready", "signed out") }), ["Look around, and suggest what to do", "Sign in to Two"]);
+
+    // Somebody without a subscription can start with free AIs. Nobody else is sent there.
+    const withPool = (one: State, pool: State): Situation["tools"] => tools(one, pool).map((tool) => (tool.id === "two" ? { ...tool, setUp: "pool" } : tool));
+    assert.deepEqual(nextSteps({ tools: withPool("signed out", "signed out"), leads: [] }).map(({ does }) => does), [{ command: ["login", "one"] }, { command: ["pool"] }]);
+    assert.deepEqual(list({ tools: withPool("not installed", "not installed") }), ["Install One", "Get what it takes to work with free AIs"]);
+    assert.deepEqual(list({ tools: withPool("ready", "signed out") }), ["Look around, and suggest what to do"]);
+    assert.deepEqual(list({ tools: withPool("signed out", "ready") }), ["Look around, and suggest what to do", "Sign in to One"]);
   });
 
   test("a tool that can only help is never the coordinator", async (t) => {
@@ -354,8 +361,8 @@ describe("console", { concurrency: 4, timeout: 120_000 }, () => {
   });
 
   test("a line is a command when it can't be anything else", () => {
-    for (const [line, ...command] of [["/quit", "quit"], ["exit", "quit"], ["/exit --yes", "quit", "--yes"], ["help", "help"], [" approve 2 ", "approve", "2"]]) assert.deepEqual(readLine(line!), { command });
-    for (const line of ["exit the full screen with Esc", "help me with the login page", "approve the plan"]) assert.deepEqual(readLine(line), { message: line });
+    for (const [line, ...command] of [["/quit", "quit"], ["exit", "quit"], ["/exit --yes", "quit", "--yes"], ["help", "help"], [" approve 2 ", "approve", "2"], ["pool add groq", "pool", "add", "groq"], ["Pool add groq gsk_1", "pool", "add", "groq", "gsk_1"]]) assert.deepEqual(readLine(line!), { command });
+    for (const line of ["exit the full screen with Esc", "help me with the login page", "approve the plan", "pool all the free AIs", "pool add() leaks a connection", "pool add needs a timeout, because it can wait forever"]) assert.deepEqual(readLine(line), { message: line });
   });
 
   test("a race starts with a goal, and shows who does what and who won", async (t) => {

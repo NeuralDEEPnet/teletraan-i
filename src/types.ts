@@ -20,9 +20,9 @@ export type Outcome = "completed" | "stopped" | "failed";
 
 /**
  * The agent is told the reason for a no. A yes can count every time that the same command comes up. A command that
- * Teletraan I itself wrote needs no person.
+ * Teletraan I itself wrote needs no person. With `isAbsent`, nobody was there to say no, so another job can ask again.
  */
-export type Answer = { allow: true; as?: "every time" | "our own" } | { allow: false; reason?: string };
+export type Answer = { allow: true; as?: "every time" | "our own" } | { allow: false; reason?: string; isAbsent?: true };
 
 export interface ApprovalRequest {
   /** "command", "file change", "copy of your files", or the name of another tool. */
@@ -106,6 +106,8 @@ export interface Readiness {
   state: "ready" | "signed out" | "not in this plan" | "not installed";
   /** What kind of account it uses, or what went wrong. */
   detail?: string;
+  /** What it can still use if somebody names one of these as the model, although it is not ready for any other job. */
+  byName?: string[];
 }
 
 /** One of the limits of the person's plan with a tool. */
@@ -133,12 +135,16 @@ export interface Provider {
   commands?: "ask" | "elsewhere";
   /** Set when it can work for the coordinator, but can't be it. */
   helperOnly?: true;
+  /** Set when others go first, wherever Teletraan I chooses a tool by itself. */
+  isLast?: true;
   /** Where the person gets the provider's own program. */
   website: string;
   /** The maker's own installer, as one line for the shell of each system. */
   installer?: { posix: string; windows: string };
   /** What to pass to that program to sign in. The sign-in itself never passes through Teletraan I. */
   signIn: string[];
+  /** Our own command that sets it up, for one without a sign-in. */
+  setUp?: string;
   check(env?: NodeJS.ProcessEnv): Promise<Readiness>;
   /** Whether each command asks first, because the tool can't hold commands in a sandbox on this computer. If it doesn't say, it can. */
   asksFirst?(env?: NodeJS.ProcessEnv): Promise<boolean>;

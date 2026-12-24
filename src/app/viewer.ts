@@ -104,6 +104,8 @@ class Notes {
   waiting = 0;
   /** When something last came. */
   moved = Date.now();
+  /** How often the page went on to another one. */
+  moves = 0;
   readonly missing = new Set<string>();
   readonly refused = new Set<string>();
   readonly said: string[] = [];
@@ -120,17 +122,41 @@ class Notes {
 }
 
 const quiet = 300;
-/** Waits until nothing more comes, all letters have their shape, and the page had time to draw. But not for ever. */
-async function settle(window: BrowserWindow, notes: Notes): Promise<void> {
+/** Waits until nothing more comes, all letters have their shape, and the page had time to draw. But not for ever. Tells whether it drew. */
+async function settle(window: BrowserWindow, notes: Notes): Promise<boolean> {
   const deadline = Date.now() + 8000;
   notes.moved = Date.now();
-  while (Date.now() < deadline && (notes.waiting > 0 || Date.now() - notes.moved < quiet)) await sleep(50);
-  await inPage(window, "document.fonts.ready.then(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))))");
+  for (;;) {
+    const { moves } = notes;
+    while (Date.now() < deadline && (notes.waiting > 0 || Date.now() - notes.moved < quiet)) await sleep(50);
+    const isDrawn = (await inPage(window, "document.fonts.ready.then(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true)))))")) === true;
+    // At the last moment, another page can have begun, and it isn't there yet.
+    if (Date.now() >= deadline || (notes.waiting === 0 && notes.moves === moves)) return isDrawn;
+  }
 }
 
 /** Runs this next to the page's own code, which can't change what it does. */
-const inPage = (window: BrowserWindow, code: string): Promise<any> =>
-  Promise.race([window.webContents.executeJavaScriptInIsolatedWorld(999, [{ code }]), sleep(5000, undefined, { ref: false })]);
+function inPage(window: BrowserWindow, code: string): Promise<any> {
+  const run = (tries: number): Promise<any> => window.webContents.executeJavaScriptInIsolatedWorld(999, [{ code }]).catch(async (error: Error) => {
+    // At this very moment, the page went on to another one. So the next one gets the question.
+    if (tries === 0 || !/removed before script could run|frame was disposed/.test(error.message)) throw error;
+    await sleep(50);
+    return run(tries - 1);
+  });
+  return Promise.race([run(5), sleep(5000, undefined, { ref: false })]);
+}
+
+/** The window shows nothing, whatever the page does. */
+class NeverDraws extends Error {}
+/**
+ * Once in a while, above all on a busy computer, Chromium never begins to draw a window. The page itself works, but nobody
+ * ever gets a picture of it. A page that keeps itself busy doesn't answer at all, and is another matter.
+ */
+async function mustDraw(window: BrowserWindow): Promise<void> {
+  // It looks twice, because a page can also have been busy, and then it draws after that.
+  for (let looks = 0; looks < 2; looks++) if ((await inPage(window, "new Promise((done) => requestAnimationFrame(() => done(true)))")) || !(await inPage(window, "true"))) return;
+  throw new NeverDraws("This page can't be drawn on this computer right now.");
+}
 
 /** Finds something on the page by what a person would call it, and brings it into view. */
 const find = (on: string, isField: boolean) => `(() => {
@@ -189,10 +215,23 @@ async function doStep(window: BrowserWindow, step: Step): Promise<void> {
 }
 
 let count = 0;
+const patienceHere = 40_000;
 const levels: Record<string, string> = { error: "Error on the page: ", warning: "Warning on the page: " };
 
+/** Looks at a page, with a new window if the first one never draws. All of that together has one time limit. */
 async function look(what: Look): Promise<Seen> {
-  const { page, site, width, height, isWhole, steps = [], patience = 40_000 } = what;
+  const end = Date.now() + (what.patience ?? patienceHere);
+  for (let tries = 1; ; tries++) {
+    try {
+      return await lookOnce(what, end);
+    } catch (error) {
+      if (!(error instanceof NeverDraws) || tries === 3) throw error;
+    }
+  }
+}
+
+async function lookOnce(what: Look, end: number): Promise<Seen> {
+  const { page, site, width, height, isWhole, steps = [], patience = patienceHere } = what;
   // The place where all of its links have been followed, because that is what a file is compared with.
   const copy = await realpath(what.copy);
   const folder = await folderFor({ ...what, copy });
@@ -207,6 +246,10 @@ async function look(what: Look): Promise<Seen> {
     webPreferences: { session: own, offscreen: true, sandbox: true, contextIsolation: true, nodeIntegration: false, disableDialogs: true, backgroundThrottling: false, spellcheck: false },
   });
   const { webContents } = window;
+  /** What it does now, for whoever wonders why it takes so long. */
+  let doing = "opening a window";
+  /** Who waits for the page to go on to another one. */
+  let onMove = () => {};
   try {
     webContents.setAudioMuted(true);
     webContents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
@@ -217,13 +260,14 @@ async function look(what: Look): Promise<Seen> {
       event.preventDefault();
       notes.said.push(`It wanted to go to ${event.url.slice(0, 200)}`);
     });
+    webContents.on("did-navigate", () => (notes.moves++, onMove()));
     webContents.on("console-message", ({ level, message }) => {
       const kind = levels[level];
       if (kind && !message.includes("Electron Security Warning")) notes.said.push(kind + message.slice(0, 400));
     });
     const gone = new Promise<never>((_, reject) => {
       webContents.on("render-process-gone", (_event, { reason }) => reject(new Error(`The page ended by itself (${reason}).`)));
-      setTimeout(() => reject(new Error(`The page took more than ${patience / 1000} seconds.`)), patience).unref();
+      setTimeout(() => reject(new Error(`The page took more than ${patience / 1000} seconds. That was while ${doing}.`)), Math.max(0, end - Date.now())).unref();
     });
     gone.catch(() => {});
     return await Promise.race([gone, photograph()]);
@@ -243,33 +287,57 @@ async function look(what: Look): Promise<Seen> {
     await measure(height);
     // So that nothing is caught halfway in.
     await command("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+    doing = "loading the page";
     await webContents.loadURL(address.href).catch((error: Error) => {
       // One that goes on to another page at once is no fault.
       if (!/ERR_ABORTED/.test(error.message)) throw error;
     });
     if (notes.missing.has(address.pathname)) throw new Error(await nothingAt(address.pathname, folder, site));
-    await settle(window, notes);
+    doing = "waiting until the page was quiet";
+    if (!(await settle(window, notes))) await mustDraw(window);
     for (const [index, step] of steps.entries()) {
+      doing = `doing step ${index + 1}`;
       await doStep(window, step).catch((error: Error) => {
         throw new Error(`Step ${index + 1} did not work. ${error.message}`);
       });
       await settle(window, notes);
     }
-    const { cssContentSize } = await command("Page.getLayoutMetrics");
-    const shown = isWhole ? Math.min(6000, Math.max(height, Math.ceil(cssContentSize.height))) : height;
-    if (shown !== height) {
+    doing = "taking the picture";
+    let shown = height;
+    for (let round = 1; ; round++) {
+      const url = webContents.getURL();
+      const nextMove = () => new Promise<undefined>((resolve) => (onMove = () => resolve(undefined)));
+      let [before, moved] = [notes.moves, nextMove()];
+      /** If the page goes on to another one meanwhile, most of these never come to an end. Then it is undefined. */
+      const unlessMoved = async (name: string, params?: object): Promise<any> =>
+        notes.moves === before ? Promise.race([command(name, params), moved]).catch((error: Error) => {
+          // The other one is just about to come.
+          if (!/Not attached to an active page/.test(error.message)) throw error;
+        }) : undefined;
+      const length = isWhole && (await unlessMoved("Page.getLayoutMetrics"))?.cssContentSize.height;
+      const wanted = isWhole ? Math.min(6000, Math.max(shown, Math.ceil(length || 0))) : height;
+      if (wanted !== shown) {
+        await measure((shown = wanted));
+        await settle(window, notes);
+        // Some load themselves again when their size changes. That is over now, and would happen each time. Any other page can
+        // be the one that the first one led to, and then it has a size of its own. But if it is so again, it also comes from this.
+        if (round > 1 || webContents.getURL() === url) [before, moved] = [notes.moves, nextMove()];
+      }
+      const capture = async (params: object): Promise<Buffer | undefined> => {
+        const taken = await unlessMoved("Page.captureScreenshot", params);
+        return taken && Buffer.from(taken.data, "base64");
+      };
+      const area = { x: 0, y: 0, width, height: shown };
+      // More than this, no model looks at.
+      const scale = Math.min(1, 1568 / Math.max(width, shown)) / 2;
+      const [sharp, small] = [await capture({ format: "webp", quality: 88 }), await capture({ format: "jpeg", quality: 85, clip: { ...area, scale } })];
+      if (sharp && small && notes.moves === before) return { title: webContents.getTitle(), notes: notes.read(), width, height: shown, sharp, small };
+      // That other one is what somebody would see now, and it can be shorter. From then on, the size stays, because some pages
+      // answer each change of it. It is said again because a picture that never came to an end can have left its own behind.
+      if (round === 1) shown = height;
       await measure(shown);
       await settle(window, notes);
     }
-    const area = { x: 0, y: 0, width, height: shown };
-    const capture = async (params: object): Promise<Buffer> => Buffer.from((await command("Page.captureScreenshot", params)).data, "base64");
-    // More than this, no model looks at.
-    const scale = Math.min(1, 1568 / Math.max(width, shown)) / 2;
-    return {
-      title: webContents.getTitle(), notes: notes.read(), width, height: shown,
-      sharp: await capture({ format: "webp", quality: 88 }),
-      small: await capture({ format: "jpeg", quality: 85, clip: { ...area, scale } }),
-    };
   }
 }
 

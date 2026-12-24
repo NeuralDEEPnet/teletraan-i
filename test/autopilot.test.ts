@@ -19,7 +19,7 @@ describe("autopilot", { concurrency: 4, timeout: 120_000 }, () => {
       autopilot.hear(entry);
     };
     // It must never go on with a tool that can only help.
-    const others = [{ ...provider, id: "helper", name: "Helper", helperOnly: true as const }, { ...provider, id: "second", name: "Second" }];
+    const others = [{ ...provider, id: "helper", name: "Helper", helperOnly: true as const }, { ...provider, id: "second", name: "Second" }, { ...provider, id: "free", name: "Free", isLast: true as const }];
     const room = new ControlRoom({ providers: [provider, ...others], record, attended: true, worktrees });
     const autopilot = new Autopilot(room, { pause: 0, ...options });
     const say = (text: string) => room.direct(text, { provider: "puppet", repo });
@@ -155,6 +155,30 @@ describe("autopilot", { concurrency: 4, timeout: 120_000 }, () => {
     assert.deepEqual(autopilot.plan, { title: "Go on with Puppet", at: Date.parse(soon) + 60_000 });
     assert.equal(notices()[0], "Autopilot goes on with Second.");
     assert.match(notices()[1]!, /^Autopilot goes on with Puppet at .*\d.*, when there is something left in that plan\.$/);
+  });
+
+  test("when nobody knows when there is more, weaker tools take over last", async (t) => {
+    const { autopilot, say, run, notices } = open(t);
+    autopilot.start(5);
+    const lead = say("Renew the page");
+    for (const [index, tool] of ["puppet", "second", "free"].entries()) {
+      const { finish } = await run(index + 1);
+      assert.equal(lead.provider, tool);
+      finish("failed", "You've hit your limit", {});
+    }
+    await until(() => !autopilot.isOn);
+    assert.deepEqual(notices(), ["Autopilot goes on with Second.", "Autopilot goes on with Free.", "Autopilot is off. Teletraan is stuck."]);
+  });
+
+  test("it waits for a tool that is back at a known time, and doesn't give the work to a weaker one", async (t) => {
+    const { autopilot, say, run, runs } = open(t);
+    autopilot.start(5);
+    say("Renew the page");
+    const back = new Date(Date.now() + 3_600_000).toISOString();
+    (await run(1)).finish("failed", "You've hit your limit", { until: back });
+    (await run(2)).finish("failed", "You've hit your limit", {});
+    await until(() => autopilot.plan);
+    assert.deepEqual([autopilot.plan, runs.length], [{ title: "Go on with Puppet", at: Date.parse(back) + 60_000 }, 2]);
   });
 
   test("when something else goes wrong, it tries again, then tries another tool, and then leaves it to the person", async (t) => {

@@ -18,7 +18,9 @@ export function distance({ standing, changes }: AgentView): number {
 
 /** The part of the circle that each tool gets: the angle of its middle, and how wide it is. */
 export function sectors(tools: ToolView[], agents: AgentView[]): { tool: ToolView; middle: number; width: number }[] {
-  const shown = tools.filter(({ id, state }) => state !== "not installed" || agents.some(({ provider }) => provider === id));
+  // Nobody misses the free pool before it is set up.
+  const isThere = ({ state, setUp }: ToolView) => state !== "not installed" && !(setUp && state === "signed out");
+  const shown = tools.filter((tool) => isThere(tool) || agents.some(({ provider }) => provider === tool.id));
   const width = turn / Math.max(1, shown.length);
   // They start at the top and go around to the left.
   return shown.map((tool, index) => ({ tool, middle: -turn / 4 - width * (index + 0.5), width }));

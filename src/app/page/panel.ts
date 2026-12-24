@@ -74,7 +74,7 @@ export function refuse(request: RequestView, said = ""): void {
   change({ armed: undefined });
 }
 
-const wants: Record<string, string> = { "command": "wants to run a command", "file change": "wants to change a file outside its copy", "copy of your files": "wants a copy of your files", "plan": "has a plan, and waits for your word" };
+const wants: Record<string, string> = { "command": "wants to run a command", "file change": "wants to change a file outside its copy", "copy of your files": "wants a copy of your files", "plan": "has a plan, and waits for your word", "AI that may learn from this project": "wants to use an AI that may learn from this project" };
 
 /** Letters that can pass for Latin ones. The odd parts after a split are these letters. */
 const lookAlikes = /([\p{Script=Cyrillic}\p{Script=Greek}]+)/u;

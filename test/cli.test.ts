@@ -1,14 +1,16 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { createServer, type AddressInfo } from "node:net";
+import { delimiter, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { text } from "node:stream/consumers";
 import { describe, test, type TestContext } from "node:test";
 import { hasCamera } from "../src/app/camera.ts";
 import { newParts, newSince } from "../src/whats-new.ts";
-import { fakeAnthropic } from "./fake-models.ts";
-import { cleanEnv, putFiles, setup } from "./setup.ts";
+import { fakeAnthropic, fakeChat } from "./fake-models.ts";
+import { realKeychain } from "./keychain.ts";
+import { cleanEnv, emptyPool, putFiles, setup } from "./setup.ts";
 
 describe("command line, without a terminal", { concurrency: 4, timeout: 60_000 }, () => {
   const run = async (t: TestContext, args: string[], extra: NodeJS.ProcessEnv = {}) => {
@@ -137,4 +139,61 @@ void inTurn("here", async () => {
   const [out, err] = await Promise.all([text(child.stdout), text(child.stderr)]);
   assert.equal(out.trim(), "0", err);
   assert.equal(readFileSync(file, "utf8"), "all of it");
+});
+
+/** Types lines into a program in a terminal, each once it has said what comes before it, and tells everything that was on the screen. */
+const typeInto = `
+import json, os, pty, signal, sys
+steps = json.loads(sys.argv[1])
+pid, window = pty.fork()
+if pid == 0: os.execv(sys.argv[2], sys.argv[2:])
+said, at = b"", 0
+def late(*_):
+    os.kill(pid, signal.SIGKILL)
+    sys.stdout.buffer.write(said)
+    sys.exit("it never said: " + steps[0][0])
+signal.signal(signal.SIGALRM, late)
+signal.alarm(45)
+while True:
+    try: more = os.read(window, 65536)
+    except OSError: break
+    if not more: break
+    said += more
+    while steps and steps[0][0].encode() in said[at:]:
+        wanted, line = steps.pop(0)
+        at = said.index(wanted.encode(), at) + len(wanted)
+        os.write(window, line.encode() + b"\\r")
+sys.stdout.buffer.write(said)`;
+
+const keychain = process.platform === "linux" ? await realKeychain() : undefined;
+test("a key that somebody types never shows, and goes to its own service alone", { skip: (!hasWindows || !keychain) && "it needs Linux with a keychain", timeout: 60_000 }, async (t) => {
+  const { repo, home } = setup(t, { "page.txt": "old\n" });
+  putFiles(home, emptyPool);
+  const [secret, pasted] = ["sk-typed-0123456789", "gsk_pasted_0123456789"];
+  const chat = await fakeChat({ run: "echo hi" });
+  // It takes a question, and never says a word.
+  const silent = createServer();
+  await new Promise<void>((ready) => silent.listen(0, "127.0.0.1", ready));
+  t.after(() => (chat.close(), silent.close(), keychain!.keys.remove("attic")));
+  const [up, ctrlC] = ["\x1b[A", "\x03"];
+  const steps = [
+    // The command and the key were pasted at once.
+    ["/help", `Pool add groq\r${pasted}`], ["Key: ", ctrlC], ["went nowhere", ""], ["Nothing was connected.", up],
+    ["Key: ", ctrlC], ["Nothing was connected.", `/pool add slow http://127.0.0.1:${(silent.address() as AddressInfo).port}/v1`], ["Key: ", ""], ["One moment", ctrlC],
+    ["Nothing was connected.", "/pool add nobody"], ["no AI service called nobody", "/pool add groq gsk_123456789"], ["has no place in that line", `/pool add attic ${chat.url}/v1`],
+    // Pasted with an empty line before it, and with more after it.
+    ["Key: ", `\r${secret}\rand these words`], ["attic is connected", "/launch --tool pool Look"], ["is finished", "/log Look"], ["Heron", "/login pool"],
+    ["Ready with fake-1", "/pool remove attic"], ["attic is out, and so is its key", "/quit"],
+  ];
+  const child = spawn("python3", ["-c", typeInto, JSON.stringify(steps), process.execPath, "--no-warnings", resolve("src/cli.ts"), "--repo", repo], {
+    env: { ...cleanEnv(home), PATH: [resolve("node_modules/.bin"), process.env.PATH].join(delimiter), TERM: "xterm", DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS }, stdio: ["ignore", "pipe", "pipe"],
+  });
+  const [out, err] = await Promise.all([text(child.stdout), text(child.stderr)]);
+  assert.equal(err, "", out);
+  assert.match(out, /1 {2}attic +Ready with fake-1/);
+  assert.ok(!out.includes("sk-typed") && !out.includes("these words"), out);
+  assert.equal(await keychain!.keys.get("attic", true), undefined);
+  assert.ok(chat.keys.length > 0 && chat.keys.every((key) => key === `Bearer ${secret}`), chat.keys.join());
+  for (const name of ["audit.jsonl", "pool.json"]) assert.doesNotMatch(readFileSync(join(home, ".teletraan", name), "utf8"), /sk-typed|gsk_/, name);
+  assert.doesNotMatch(chat.requests.join(), /gsk_/);
 });

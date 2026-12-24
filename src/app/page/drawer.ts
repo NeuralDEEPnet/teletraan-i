@@ -1,4 +1,5 @@
 import { h } from "preact";
+import { showPool } from "./pool.ts";
 import { call, change, ui, view } from "./state.ts";
 
 // What comes up above the desk: the log, or the command line.
@@ -18,14 +19,26 @@ async function type(event: Event): Promise<void> {
   const line = box.value.trim();
   if (!line) return;
   box.value = "";
-  typedBefore.push(line);
+  // A key has no place in a line that stays on the screen.
+  const isConnecting = /^(?:\/pool\s+add(?=\s|$)|pool\s+add(?:\s+\S+){0,3}$)/i.test(line);
+  const [name = "", address = "", ...rest] = isConnecting ? line.split(/\s+/).slice(2) : [];
+  const [isName, isAddress] = [/^(?!.*[a-z0-9]{20})[a-z][a-z0-9-]{0,40}$/.test(name), /^https?:/i.test(address)];
+  const isKey = (name !== "" && !isName) || (address !== "" && !isAddress) || rest.length > 0;
+  const shown = isKey ? ["/pool add", isName && name, isAddress && address].filter(Boolean).join(" ") : line;
+  typedBefore.push(shown);
   back = 0;
-  change({ lines: [...ui.lines, { typed: true, text: line }] });
+  change({ lines: [...ui.lines, { typed: true, text: shown }] });
+  if (isConnecting || /^\/?pool$/.test(line)) {
+    showPool();
+    if (isKey) change({ note: "A key only belongs in the box for it, which opens with Connect. If you just typed one, delete it in your account there, and make a new one." });
+    return;
+  }
   const login = line.match(/^\/?login\b\s*(\S*)/);
   if (login) {
+    if (view.tools.some(({ id, setUp }) => id === login[1] && setUp)) return showPool();
     const isGitHub = login[1] === "github";
     if (isGitHub) void call("signIn", "github");
-    else view.tools.filter(({ id, state }) => (login[1] ? id === login[1] : state === "signed out")).forEach(({ id }) => void call("signIn", id));
+    else view.tools.filter(({ id, state, setUp }) => (login[1] ? id === login[1] : state === "signed out" && !setUp)).forEach(({ id }) => void call("signIn", id));
     return change({ lines: [...ui.lines, { typed: false, text: isGitHub ? "The code for GitHub is on the screen called Builds." : "Finish signing in, in your browser." }] });
   }
   const text = (await call("type", line)) ?? "";

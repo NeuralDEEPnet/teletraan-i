@@ -16,6 +16,7 @@ This is what makes several agents at once useful: they don't stop for every smal
 | --- | --- |
 | Claude Code and Codex behind one plug-in contract | Works |
 | Gemini and Perplexity, on the person's own plan | Works for the coordinator, but can't be it. See [subscriptions](subscriptions.md) |
+| Free AIs in one pool: on the person's own computer, and free allowances of services | Works through Codex's program. See [the free pool](free-ais.md) |
 | Several agents at once, with limits on how many and for how long | Works |
 | Public packages without a question | Works, but not yet for Codex on Windows |
 | One approval queue for all agents and their subagents | Works |
@@ -42,6 +43,7 @@ The tests drive the real app, Claude Code 2.1.354, Codex 0.179.0 and Antigravity
 - **Core** (`src/core.ts`): agents, the approval queue, limits. It knows nothing about screens or providers.
 - **Coordinator** (`src/coordinator.ts`, `src/briefing.ts`): the tools and instructions that make one of the agents the coordinator.
 - **Providers** (`src/providers`): one plug-in per tool. Each one starts a run, reports events, asks for approval and stops. `acp.ts` is shared by tools that speak the Agent Client Protocol.
+- **Free pool** (`src/pool`, `src/providers/pool.ts`): which AIs there are, who takes a job, and a switchboard through which Codex asks them. Keys are in the system's keychain.
 - **Copies** (`src/workspace.ts`): one Git worktree and branch per agent.
 - **Folders** (`src/folder.ts`): what keeps a folder, and what of it goes into a copy.
 - **Stores** (`src/store.ts`): what we keep for a folder that Git doesn't keep.
@@ -72,7 +74,7 @@ TypeScript on Node, because the official ways to run both tools work well from i
 - **The page can't reach the system.** It runs in Chromium's sandbox, loads only files from its own folder, and talks to the rest of the app through one short list of calls. It can't open a page on the web, and it draws text from agents as plain text or simple formatting, never as HTML.
 - **An approval needs a look and a press.** The end of the request must have been on screen, and presses right after it appears don't count. What can't be undone takes a second press.
 - **Agents can't press its keys.** Their sandbox can't reach the screen on Linux. On macOS that has not been tested yet.
-- **It contacts nobody by itself.** Chromium's own background traffic is turned off. How much is left of a plan comes from the provider's own program, and builds come from GitHub's own program.
+- **It contacts nobody by itself.** Chromium's own background traffic is turned off. How much is left of a plan comes from the provider's own program, and builds come from GitHub's own program. It looks for AIs on this computer, and asks a service only after the person connected it.
 - **It can use the microphone and nothing else of that kind**, and only the page of ours can. Every other permission is refused.
 - **A small window still shows everything.** The page is made for at least 1120 by 700, and gets smaller as a whole in less room.
 - **It opens like any other app.** The installer puts it into the Start menu, the Applications folder or the list of apps. On a Mac, that is a copy of Electron with our name and icon, and it loads everything else from the one place that an update renews. An app that opens from an icon doesn't get what the person set up for their terminal, such as their `PATH` or a proxy, so it asks their shell for that when it starts.
@@ -234,13 +236,16 @@ Other kinds of packages, such as Maven or NuGet, still ask. Gemini gets no gate 
 - **Our own commands don't ask.** A report tells the coordinator how to read and take over an agent's changes. Where every command asks, these run at once if they come back word for word, in the coordinator's own copy.
 - **Two steps for what can't be undone.** Requests that look like they publish, delete or cost money need a second yes. Spotting them is a hint for the person, never a reason to skip a request.
 - **No answer means no.** A crash, a stop or an unknown request is a refusal.
-- **Sign-ins stay with the provider.** Teletraan I does not ask for, read or store them.
+- **Sign-ins stay with the provider.** Teletraan I does not ask for, read or store them. The one exception are keys for the free pool, which a person gives it. They go into the system's keychain, and from there only to their own service.
+- **Nothing is learned from a project without a yes.** Before an AI of the pool gets anything that its makers may learn from, the person is asked, once for each project. It also asks when nobody knows whether they do.
+- **A key belongs to one address.** When a service in the pool gets another address, its old key never goes there.
 - **The log stays on the user's computer.** There is no telemetry.
 
 ## Decisions
 
 - **Build fresh.** [Orca](https://github.com/stablyai/orca) (MIT) also runs many agents side by side. Its default is to skip approvals, which is the part we most want to get right, and it has more than 4 million lines under `src`. The cost is that we build our own terminal and diff screens.
 - **One sign-in per provider, in that provider's program.** Providers don't allow other apps to offer their subscription sign-in. Teletraan I shows what is signed in, and starts the provider's own sign-in when something isn't.
+- **One agent for all free AIs.** The pool runs the unmodified Codex with other models behind it, and not an agent loop of ours. So its sandbox, its approvals and its fixes count for every AI, and a weak model can't do more harm than a strong one. The cost is that we translate between Codex's language and the one that most services speak.
 
 ## Next
 

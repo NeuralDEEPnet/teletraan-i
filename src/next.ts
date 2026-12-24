@@ -20,7 +20,7 @@ export interface Situation {
   /** Whether this is a plain folder, which Git doesn't keep. */
   isPlain?: boolean;
   /** An extra one is of use, but no agent runs on it. */
-  tools: { id: string; name: string; state: Readiness["state"]; canInstall?: boolean; helperOnly?: boolean; isExtra?: boolean }[];
+  tools: { id: string; name: string; state: Readiness["state"]; canInstall?: boolean; helperOnly?: boolean; isExtra?: boolean; setUp?: string }[];
   leads: Lead[];
   /** What the last run here was about, if it left something to carry on with. */
   lastTime?: string;
@@ -43,10 +43,12 @@ const lookAround: Step = {
 export function nextSteps({ isPlain, tools, leads, lastTime, branch = "your branch", pushesTo, hasSeenPush, broken }: Situation): Step[] {
   // Teletraan can't run on a tool that only helps, so that is nothing to start with or to go on with.
   const main = tools.filter(({ helperOnly }) => !helperOnly);
-  const signIns = (from: Situation["tools"]) => from.filter(({ state }) => state === "signed out").map(({ id, name, isExtra }): Step => ({ title: `Sign in to ${name}${isExtra ? ", to see your builds" : ""}`, does: { command: ["login", id] } }));
+  const signIns = (from: Situation["tools"]) => from.filter(({ state, setUp }) => state === "signed out" && !setUp).map(({ id, name, isExtra }): Step => ({ title: `Sign in to ${name}${isExtra ? ", to see your builds" : ""}`, does: { command: ["login", id] } }));
   const ready = main.filter(({ state }) => state === "ready");
-  const installs = main.filter(({ state, canInstall }) => state === "not installed" && canInstall).map(({ id, name }): Step => ({ title: `Install ${name}`, does: { command: ["install", id] } }));
-  if (ready.length === 0) return [...signIns(main), ...installs];
+  const installs = main.filter(({ state, canInstall }) => state === "not installed" && canInstall).map(({ id, name, setUp }): Step => ({ title: setUp ? "Get what it takes to work with free AIs" : `Install ${name}`, does: { command: ["install", id] } }));
+  // For somebody without a subscription. Everybody else finds this among the tools.
+  const setUps = main.flatMap(({ state, setUp }): Step[] => (state === "signed out" && setUp ? [{ title: "Work with free AIs", does: { command: [setUp] } }] : []));
+  if (ready.length === 0) return [...signIns(main), ...setUps, ...installs];
   // Going ahead takes a look at what goes out first.
   const push: Step = hasSeenPush ? { title: `Yes, push it to ${pushesTo}`, does: { command: ["push", "--yes"] } } : { title: `Push ${branch} to ${pushesTo}`, does: { command: ["push"] } };
   const repairs: Step[] = broken ? [{ title: `Fix what failed: ${broken}`, does: { command: ["fix"] } }] : [];

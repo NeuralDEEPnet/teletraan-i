@@ -9,9 +9,9 @@ import { _electron, type ElectronApplication, type Locator, type Page } from "pl
 import { terminalMark } from "../src/app/terminal.ts";
 import { newParts } from "../src/whats-new.ts";
 import { FakeGitHub, putOnGitHub } from "./fake-github.ts";
-import { fakeAnthropic, fakeOpenAI, type Script } from "./fake-models.ts";
+import { fakeAnthropic, fakeChat, fakeOpenAI, type Script } from "./fake-models.ts";
 import { putSpeech } from "./fake-speech.ts";
-import { cleanEnv, git, putFiles, setup, until } from "./setup.ts";
+import { cleanEnv, emptyPool, git, putFiles, setup, until } from "./setup.ts";
 
 const isLinux = process.platform === "linux";
 const skip = isLinux && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY && "It needs a screen. Without one, run: xvfb-run npm test";
@@ -439,7 +439,8 @@ describe("app", { concurrency: 2, timeout: 300_000, skip }, () => {
     const have = async (order: string) => {
       await say(page, order);
       await page.locator(".you", { hasText: order }).waitFor();
-      await page.locator(".said").nth((await page.locator(".you").count()) - 1).waitFor();
+      // The camera itself may take longer than others wait here.
+      await page.locator(".said").nth((await page.locator(".you").count()) - 1).waitFor({ timeout: 90_000 });
       await isOver.waitFor();
     };
     await have("Make a shop");
@@ -536,6 +537,77 @@ describe("app", { concurrency: 2, timeout: 300_000, skip }, () => {
     await page.keyboard.press(" ");
     await page.locator("dialog", { hasText: "Your voice never leaves this computer." }).getByRole("button", { name: "Not now" }).click();
     await page.locator("dialog").waitFor({ state: "detached" });
+  });
+
+  test("an AI joins the free pool, and works", async (t) => {
+    const { start, home, repo, anthropic } = await open(t, "hang");
+    const chat = await fakeChat({ write: "page.txt", content: "from the pool" }, [{ id: "small-1", context_length: 64_000 }, { id: "small-2", context_length: 64_000 }]);
+    t.after(() => chat.close());
+    putFiles(home, emptyPool);
+    const { page } = await start(repo);
+    await page.locator(".logins").click();
+    await page.locator("dialog li", { hasText: "Free pool" }).getByRole("button", { name: "Set it up" }).click();
+    const pool = page.locator("dialog");
+    await pool.getByRole("heading", { name: "Nothing is in the pool yet" }).waitFor();
+    // What happens to somebody's files stands there before they connect anything.
+    await pool.locator("li", { hasText: "OpenRouter" }).getByText("Asks you before an AI that may learn from what you send").waitFor();
+    await pool.locator("li", { hasText: "Groq" }).getByRole("button", { name: "Connect" }).click();
+    await pool.getByText("It says that it doesn't train on what you send.").waitFor();
+    assert.equal(await pool.getByLabel("Your own key for Groq").getAttribute("type"), "password");
+    await pool.getByLabel("Your own key for Groq").fill("no");
+    await pool.locator("form").getByRole("button", { name: "Connect" }).click();
+    await pool.getByText("That doesn't look like a key.").waitFor();
+    await pool.getByRole("button", { name: "Cancel" }).click();
+
+    await pool.getByRole("button", { name: "Connect another service" }).click();
+    await pool.getByLabel("A short name for it").fill("attic");
+    await pool.getByLabel("Its address").fill(`${chat.url}/v1`);
+    await pool.locator("form").getByRole("button", { name: "Connect" }).click();
+    const attic = pool.locator("ol li", { hasText: "attic" });
+    await attic.getByText("Stays in your own network").waitFor();
+    await attic.getByRole("combobox").selectOption("small-2");
+    await attic.getByText("Ready with small-2, and 1 more.").waitFor();
+    await pool.getByRole("button", { name: "Close" }).click();
+
+    await page.keyboard.press("l");
+    await page.getByLabel("What should it do?").fill("Renew the page");
+    await page.getByLabel("Which tool?").selectOption("pool");
+    await page.locator("dialog").getByRole("button", { name: "Launch" }).click();
+    const log = () => readFileSync(join(home, ".teletraan", "audit.jsonl"), "utf8");
+    await until(() => /"type":"finished"/.test(log()), "the end of the job").catch((error: Error) => assert.fail(`${error.message}\n${log()}`));
+    assert.match(log(), /"outcome":"completed"/, log());
+    // It is finished, and once its changes are counted, the person should look them over.
+    await page.getByRole("button", { name: /Heron.*Look it over/s }).first().click();
+    await page.getByRole("tab", { name: "Activity" }).click();
+    await page.getByText("Works with small-2 on this computer, in attic.").waitFor();
+    assert.equal(JSON.parse(chat.requests[0]!).model, "small-2");
+    // This file was there already, and an AI can replace the whole of it.
+    assert.match(chat.requests[1]!, /Success/);
+    assert.equal(anthropic.requests.length, 0);
+
+    // Somebody who types a key where it stays on the screen hears what to do, and it goes nowhere.
+    await page.keyboard.press("c");
+    const command = page.getByRole("textbox", { name: "Command" });
+    for (const [typed, shown] of [["/pool add gsk_typed_0123456789", "/pool add"], ["Pool add sk-0123456789abcdef0123456789abcdef", "/pool add"], ["pool add attic http://127.0.0.1:1/v1 gsk_typed_1", "/pool add attic http://127.0.0.1:1/v1"], ["/pool add groq gsk_typed_0123456789", "/pool add groq"]] as const) {
+      await command.fill(typed);
+      await command.press("Enter");
+      await page.getByText(shown, { exact: true }).first().waitFor();
+      await pool.getByRole("button", { name: "Close" }).click();
+      await pool.waitFor({ state: "detached" });
+    }
+    await command.fill("/pool add groq gsk_typed_0123456789");
+    await command.press("Enter");
+    await page.getByText("A key only belongs in the box for it").waitFor();
+    assert.ok(!(await page.content()).includes("gsk_typed"));
+    await pool.getByRole("button", { name: "Close" }).click();
+    await pool.waitFor({ state: "detached" });
+    await command.press("ArrowUp");
+    assert.equal(await command.inputValue(), "/pool add groq");
+    await command.fill("/login pool");
+    await command.press("Enter");
+    await pool.locator("ol li", { hasText: "attic" }).getByRole("button", { name: "Take out" }).click();
+    await pool.getByRole("heading", { name: "Nothing is in the pool yet" }).waitFor();
+    assert.ok(!log().includes("gsk_typed"));
   });
 
   test("after an update, it shows once what is new", async (t) => {
