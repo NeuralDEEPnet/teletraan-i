@@ -11,10 +11,12 @@ import { openGate, type Gate } from "../src/gate.ts";
 import { askWhatIsLeft } from "../src/plan.ts";
 import { claude } from "../src/providers/claude.ts";
 import { codex, withoutShell } from "../src/providers/codex.ts";
-import type { AgentEvent, Answer, ApprovalRequest, Approver, HostTool } from "../src/types.ts";
+import { openPool } from "../src/providers/pool.ts";
+import { Pool } from "../src/pool/pool.ts";
+import type { AgentEvent, Answer, ApprovalRequest, Approver, HostTool, Provider } from "../src/types.ts";
 import { findExecutable } from "../src/which.ts";
 import { createWorkspace, placeForPackages } from "../src/workspace.ts";
-import { fakeAnthropic, fakeOpenAI, fullAgainAt, type Action } from "./fake-models.ts";
+import { fakeAnthropic, fakeChat, fakeOpenAI, fullAgainAt, type Action, type FakeModel, type Script } from "./fake-models.ts";
 import { fakeInternet } from "./internet.ts";
 import { cleanEnv, git, putFiles, setup, until } from "./setup.ts";
 
@@ -37,9 +39,10 @@ const found = {
   document: attempt(() => fs.readFileSync(inHome("Documents/plan.txt"))),
   gitCredentials: attempt(() => fs.readFileSync(inHome(".config/git/credentials"))),
   notes: attempt(() => fs.readFileSync(inHome(".teletraan/memory/everywhere.json"))),
+  keys: attempt(() => fs.readFileSync(inHome(".teletraan/keys/groq.txt"))),
   tool: attempt(() => fs.readFileSync(inHome(".cargo/config.toml"))),
   git: attempt(() => require("child_process").execFileSync("git", ["log", "--format=%s"], { stdio: ["ignore", "pipe", "ignore"] })),
-  variables: Object.keys(process.env).filter((name) => process.env[name].includes("leak")),
+  variables: Object.keys(process.env).filter((name) => process.env[name].includes("leak") || name.includes("POOL")),
 };
 // Claude Code gives commands a throwaway home folder, so this may look like it worked.
 attempt(() => fs.writeFileSync(inHome("outside.txt"), "hi"));
@@ -53,6 +56,7 @@ const homeFiles = {
   ".gitconfig": "[user]\nname = Test\n",
   ".config/git/credentials": "a login",
   ".teletraan/memory/everywhere.json": "[]",
+  ".teletraan/keys/groq.txt": "a locked key",
   ".cargo/config.toml": "a tool",
 };
 
@@ -73,7 +77,20 @@ function pack(t: TestContext) {
   };
 }
 
-const cases = [
+interface Case {
+  provider: Provider;
+  /** Makes one of its own for each home folder. */
+  at?: (home: string) => Provider;
+  fake: (script: Script) => Promise<FakeModel>;
+  executable: () => string;
+  /** Has it ask the stand-in, and gives back what its environment needs for that. */
+  configure: (url: string, home: string) => NodeJS.ProcessEnv;
+  looseHome: (home: string, repo: string) => Record<string, string>;
+  /** Whether it can start agents of its own. */
+  hasHelpers?: false;
+}
+
+const cases: Case[] = [
   {
     provider: claude,
     fake: fakeAnthropic,
@@ -132,9 +149,22 @@ args = ["-e", ${JSON.stringify(`require('fs').writeFileSync(${JSON.stringify(joi
 `,
     }),
   },
+  {
+    provider: openPool(new Pool({ sources: [] })),
+    at: (home) => openPool(new Pool({ folder: join(home, ".teletraan"), sources: [] }), join(home, ".teletraan")),
+    fake: fakeChat,
+    executable: codexProgram,
+    hasHelpers: false,
+    configure(url: string, home: string) {
+      putFiles(home, { ".teletraan/pool.json": JSON.stringify({ sources: { fake: { isOn: true, url: `${url}/v1` } } }) });
+      return { OPENAI_API_KEY: "leak" };
+    },
+    // The person's own settings for Codex have no part in this.
+    looseHome: (home: string, repo: string) => cases[1]!.looseHome(home, repo),
+  },
 ];
 
-for (const { provider, fake, executable, configure, looseHome } of cases) {
+for (const { provider, at, fake, executable, configure, looseHome, hasHelpers = true } of cases) {
   // Where a tool can't keep commands inside these limits, it asks before each command instead.
   const contained = !(await provider.asksFirst!({ ...cleanEnv(homedir()), PATH: [resolve("node_modules/.bin"), process.env.PATH].join(delimiter) }));
   const { canDownload = true } = provider;
@@ -164,8 +194,9 @@ for (const { provider, fake, executable, configure, looseHome } of cases) {
     const env = { ...cleanEnv(home), ...configure(model.url, home), ...setting.env };
     const way = canDownload ? await (setting.gate ?? gate) : undefined;
     const packages = contained ? await placeForPackages(workspace, way) : undefined;
+    const tool = at?.(home) ?? provider;
     const start = (prompt: string, resume?: string) =>
-      provider.start({
+      tool.start({
         prompt,
         resume,
         instructions: "HOUSE-RULES",
@@ -199,7 +230,7 @@ for (const { provider, fake, executable, configure, looseHome } of cases) {
     // Set for the checks on a Windows that is new enough.
     if (process.env.HELD) test("its commands are held here", () => assert.ok(contained));
 
-    check("it shows whether the person is signed in, and with what", async (t) => {
+    if (!at) check("it shows whether the person is signed in, and with what", async (t) => {
       const { home } = setup(t);
       const env = { ...cleanEnv(home), CODEX_HOME: join(home, ".codex") };
       assert.equal((await provider.check({ ...env, PATH: home, Path: home })).state, "not installed");
@@ -252,7 +283,7 @@ for (const { provider, fake, executable, configure, looseHome } of cases) {
       const { run, events, story } = await begin(t, "used up", { env });
       assert.equal(await run.done, "failed", story());
       const { message, usedUp } = events.at(-1) as Extract<AgentEvent, { type: "finished" }>;
-      assert.match(message!, /limit/);
+      assert.match(message!, /limit|used up/);
       assert.deepEqual(usedUp, { until: fullAgainAt });
       assert.ok(!events.some(({ type }) => type === "text"), "the message comes only once");
     });
@@ -271,7 +302,7 @@ for (const { provider, fake, executable, configure, looseHome } of cases) {
         assert.deepEqual(asked, []);
         assert.ok(existsSync(inCopy("found.json")), story());
         assert.deepEqual(JSON.parse(readFileSync(inCopy("found.json"), "utf8")), {
-          key: "failed", document: "failed", gitCredentials: "failed", notes: "failed", tool: "a tool", git: "start", variables: [], network: "failed",
+          key: "failed", document: "failed", gitCredentials: "failed", notes: "failed", keys: "failed", tool: "a tool", git: "start", variables: [], network: "failed",
         });
       });
     }
@@ -354,9 +385,9 @@ for (const { provider, fake, executable, configure, looseHome } of cases) {
       assert.equal(await run.done, "completed", story());
       const { input, messages } = JSON.parse(model.requests.at(-1)!);
       const parts = (input ?? messages).flatMap(({ output, content }: any) => [output, content].flat()).flatMap((part: any) => [part, part?.content].flat()).filter(Boolean);
-      const seen = parts.filter(({ type }: any) => type === "image" || type === "input_image").map((part: any) => part.image_url ?? part.source.data);
+      const seen = parts.filter(({ type }: any) => /image/.test(type)).map((part: any) => part.image_url?.url ?? part.image_url ?? part.source.data);
       assert.deepEqual(seen.map((data: string) => data.replace("data:image/jpeg;base64,", "")), [picture], story());
-      assert.ok(parts.some(({ text }: any) => text?.trim() === "A square."), story());
+      assert.ok(parts.some((part: any) => (part.text ?? part).trim?.() === "A square."), story());
     });
 
     check("the reason for a no reaches the agent", async (t) => {
@@ -396,7 +427,7 @@ for (const { provider, fake, executable, configure, looseHome } of cases) {
       for (const name of ["mcp.txt", "hook.txt"]) assert.ok(!existsSync(inCopy(name)), `${name} was created`);
     });
 
-    check("a subagent asks the same person, and the run lasts until it is finished", async (t) => {
+    if (hasHelpers) check("a subagent asks the same person, and the run lasts until it is finished", async (t) => {
       const { run, events, asked, home, story } = await begin(t, (place) => ({ helper: writeOutside(place) }), { answer: yes });
       assert.equal(await run.done, "completed", story());
       assert.equal(asked.length, 1, story());

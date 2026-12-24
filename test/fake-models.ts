@@ -40,7 +40,7 @@ export interface FakeModel {
 
 type Reply = (body: any, response: ServerResponse) => void;
 
-async function serve(path: RegExp, reply: Reply): Promise<FakeModel> {
+async function serve(path: RegExp, reply: Reply, models?: object[]): Promise<FakeModel> {
   let markCalled!: () => void;
   const called = new Promise<void>((resolve) => (markCalled = resolve));
   const requests: string[] = [];
@@ -48,6 +48,7 @@ async function serve(path: RegExp, reply: Reply): Promise<FakeModel> {
   const server = createServer(async (request: IncomingMessage, response) => {
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(chunk as Buffer);
+    if (models && request.url === "/v1/models") return void response.end(JSON.stringify({ data: models }));
     if (request.method !== "POST" || !path.test(new URL(request.url!, "http://x").pathname)) {
       response.writeHead(404, { "content-type": "application/json" }).end("{}");
       return;
@@ -196,6 +197,38 @@ export function fakeOpenAI(script: Script) {
     response.end();
   });
 }
+
+/** What any other AI would send to take an action, with the tools that the free pool gives it. */
+function chatTool(action: Doing): [name: string, args: object] {
+  if ("helper" in action) throw new Error("It has no helpers");
+  if ("use" in action) return [action.use, action.with];
+  if ("write" in action) return ["write_file", { path: action.write, content: action.content }];
+  const command = "read" in action ? `cat ${action.read}` : "find" in action ? `grep -r ${action.find} ${action.below}` : action.run;
+  return ["exec_command", { cmd: command, ...("run" in action && action.leave && { sandbox_permissions: "require_escalated", justification: action.leave }) }];
+}
+
+/** Speaks as almost all services do. */
+export const fakeChat = (script: Script, models: object[] = [{ id: "fake-1", context_length: 64_000, supports_vision: true }]) =>
+  serve(/^\/v1\/chat\/completions$/, (body, response) => {
+    const textOf = ({ content }: any): string => (typeof content === "string" ? content : content.map((part: any) => part.text ?? "").join("\n"));
+    // Neither the reason for a no nor a picture from a tool is a new task.
+    const isPrompt = (message: any) => message.role === "user" && !/^(The person said no|This is the picture)/.test(textOf(message));
+    const sincePrompt = body.messages.slice(body.messages.findLastIndex(isPrompt));
+    const action = typeof script === "function" ? script(textOf(sincePrompt[0])) : script;
+    if (action === "used up") return refuse(response, { "x-ratelimit-reset": String(fullAgain * 1000) }, { code: 429, message: "Rate limit exceeded: free-models-per-day" });
+    const say = (piece: object, finish_reason: string | null = null) => response.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: piece, finish_reason }] })}\n\n`);
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    say({ role: "assistant", content: "" });
+    if (action === "hang") return;
+    if (sincePrompt.some(({ role }: any) => role === "tool")) say({ content: "All done." }, "stop");
+    else {
+      const [name, args] = chatTool(action);
+      const given = JSON.stringify(args);
+      say({ tool_calls: [{ index: 0, id: "call_0", type: "function", function: { name, arguments: given.slice(0, 5) } }] });
+      say({ tool_calls: [{ index: 0, function: { arguments: given.slice(5) } }] }, "tool_calls");
+    }
+    response.end("data: [DONE]\n\n");
+  }, models);
 
 /** What Antigravity's model would send to take an action. */
 function googleTool(action: Doing): [name: string, args: object] {
