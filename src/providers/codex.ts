@@ -298,7 +298,8 @@ export function runCodex(options: RunOptions, others?: OtherModels): AgentRun {
     } else if (method === "item/started" && item.type === "fileChange") {
       const detail = item.changes
         .map(({ kind, path, diff }: any) => {
-          const gone = kind.type === "add" ? goesAway(resolve(options.cwd, path)) : undefined;
+          // In its own copy, nothing is lost, and nobody is asked.
+          const gone = kind.type === "add" && !isOwn(options.cwd, path) ? goesAway(resolve(options.cwd, path)) : undefined;
           return `${gone ? "replace" : kind.type} ${showPath(path)}\n${gone ? `${gone} This takes its place:\n` : ""}${diff}${kind.move_path ? `\nmoves to ${showPath(kind.move_path)}` : ""}`;
         })
         .join("\n");

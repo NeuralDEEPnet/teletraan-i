@@ -11,6 +11,7 @@ import { judge } from "../src/pool/rest.ts";
 import { knownSources, ownSource } from "../src/pool/sources.ts";
 import { messagesFor, rescued, type Message, type Tool } from "../src/pool/translate.ts";
 import { changePool } from "../src/pool/words.ts";
+import { codex } from "../src/providers/codex.ts";
 import { openPool } from "../src/providers/pool.ts";
 import { risks } from "../src/risk.ts";
 import { fakeChat } from "./fake-models.ts";
@@ -310,7 +311,7 @@ describe("free pool: what fits, and what an AI says", { concurrency: true, timeo
 });
 
 describe("free pool: the files of an agent", { concurrency: true, timeout: 90_000 }, () => {
-  test("every change of an answer counts for the next one, and Windows keeps its line ends", async (t) => {
+  test("every change of an answer counts for the next one, and files keep the line ends of Windows", async (t) => {
     const { url, asked } = await service(t, (_, count) => (count > 1 ? { say: "Done." } : { calls: [
       ["edit_file", { path: "a.js", old_text: "a,", new_text: "A," }], ["edit_file", { path: "./a.js", old_text: "b)", new_text: "B)" }],
       ["write_file", { path: "new.txt", content: "one\ntwo\n" }], ["edit_file", { path: "new.txt", old_text: "two", new_text: "three" }],
@@ -319,7 +320,9 @@ describe("free pool: the files of an agent", { concurrency: true, timeout: 90_00
     const { outcome, cwd, last } = await work(openPoolWith(t, [free("one", url)]), { "a.js": "f(a, b);\n", "win.bat": "1\r\n2\r\n3\r\n4\r\n", "old.txt": "old\n" });
     assert.equal(outcome, "completed", last);
     const contents = ["a.js", "new.txt", "win.bat", "old.txt"].map((name) => readFileSync(join(cwd, name), "utf8"));
-    assert.deepEqual(contents, ["f(A, B);\n", "one\nthree\n", "1\r\n2\r\n5\r\n", "fresh\n"], JSON.stringify(asked.at(-1)!.body.messages));
+    // An older Windows only takes whole files, and Codex writes those with the line ends of all others.
+    const end = (await codex.asksFirst!()) ? "\n" : "\r\n";
+    assert.deepEqual(contents, ["f(A, B);\n", "one\nthree\n", ["1", "2", "5", ""].join(end), "fresh\n"], JSON.stringify(asked.at(-1)!.body.messages));
     assert.deepEqual(asked[1]!.body.messages.find(({ tool_calls }: Message) => tool_calls).tool_calls.map(({ function: { name } }: any) => name), ["edit_file", "edit_file", "write_file", "edit_file", "write_file", "write_file"]);
   });
 

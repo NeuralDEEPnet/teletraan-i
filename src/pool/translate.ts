@@ -40,6 +40,7 @@ export interface Listener {
   route: string;
   /** Whether it can look at pictures. */
   sees: boolean;
+  asked?: Asked;
 }
 
 const text = (content: unknown): string =>
@@ -52,7 +53,8 @@ export const shortId = (id: string): string => createHash("sha256").update(id).d
 // ---------- Files ----------
 
 // Codex changes files with a patch in a format of its own, which only its own models know well. Others get two plain
-// tools, and what they ask for becomes such a patch. The way back works from the patch alone.
+// tools, and what they ask for becomes such a patch. The way back works from the patch alone, for a job that goes on after
+// Teletraan was closed. Until then, we know better what the AI said.
 
 const fileTools: Tool[] = [
   {
@@ -94,6 +96,17 @@ interface Failed {
 /** Reads a file of the agent's copy, if it is there. */
 export type ReadFile = (path: string) => string | undefined;
 
+/** How AIs asked for changes, by the ids of their calls. */
+export type Asked = Map<string, { name: string; given: string }>;
+
+/** The files of an agent. */
+export interface Files {
+  read: ReadFile;
+  /** On an older Windows, Codex can write files, but it has no safe way to read one. So it gets each file whole. */
+  onlyWhole?: boolean;
+  asked?: Asked;
+}
+
 /** The whole lines around a text, because a patch knows only those. */
 function wholeLines(file: string, old: string, fresh: string): { old: string; fresh: string } | undefined {
   const start = file.indexOf(old);
@@ -106,7 +119,7 @@ function wholeLines(file: string, old: string, fresh: string): { old: string; fr
   return { old: withoutLast(before + old + after), fresh: withoutLast(before + fresh + after) };
 }
 
-interface Making {
+interface Making extends Pick<Files, "onlyWhole"> {
   /** Whether the end of the answer is missing. */
   isCut?: boolean;
   /** Hears what will be in the file. */
@@ -114,7 +127,7 @@ interface Making {
 }
 
 /** Turns a call of our two tools into a patch. */
-export function toPatch(name: string, given: string, read: ReadFile, { isCut, wrote }: Making = {}): string {
+export function toPatch(name: string, given: string, read: ReadFile, { isCut, wrote, onlyWhole }: Making = {}): string {
   const failed = (problem: string) => JSON.stringify({ name, given, problem } satisfies Failed);
   let input: Record<string, unknown>;
   try {
@@ -127,14 +140,15 @@ export function toPatch(name: string, given: string, read: ReadFile, { isCut, wr
   if (isElsewhere(path)) return failed("Give the path from your own folder on, such as src/page.txt.");
   const there = read(path);
   const file = there?.replaceAll("\r\n", "\n");
+  /** This also takes the place of a file that is there already. */
+  const whole = (content: string) => `${begin}\n${add}${path}\n${marked("+", withoutLast(content))}${end}`;
   if (name === "write_file") {
     if (typeof content !== "string") return failed("content is missing.");
     const wanted = content.replaceAll("\r\n", "\n");
     wrote?.(path, wanted);
     // Codex only keeps the line ends of Windows in a file that it changes, and not in one that it writes anew.
-    if (file && there!.includes("\r\n")) return `${begin}\n${update}${path}\n@@\n${marked("-", withoutLast(file))}${marked("+", withoutLast(wanted))}${toTheEnd}${end}`;
-    // This also takes the place of a file that is there already.
-    return `${begin}\n${add}${path}\n${marked("+", withoutLast(wanted))}${end}`;
+    if (file && there!.includes("\r\n") && !onlyWhole) return `${begin}\n${update}${path}\n@@\n${marked("-", withoutLast(file))}${marked("+", withoutLast(wanted))}${toTheEnd}${end}`;
+    return whole(wanted);
   }
   if (typeof old !== "string" || typeof fresh !== "string") return failed("old_text or new_text is missing.");
   if (file === undefined) return failed(`There is no file ${path}. To create it, use write_file.`);
@@ -143,8 +157,10 @@ export function toPatch(name: string, given: string, read: ReadFile, { isCut, wr
   const times = file.split(wanted).length - 1;
   if (times === 0) return failed(`old_text is not in ${path}. Read the file again, and copy the text exactly, with its spaces.`);
   if (times > 1) return failed(`old_text is in ${path} ${times} times. Add more of the lines around it, so that it is there once.`);
+  const result = file.replace(wanted, () => better);
+  wrote?.(path, result);
+  if (onlyWhole) return whole(result);
   const lines = wholeLines(file, wanted, better)!;
-  wrote?.(path, file.replace(wanted, () => better));
   return `${begin}\n${update}${path}\n@@\n${marked("-", lines.old)}${lines.fresh || better ? marked("+", lines.fresh) : ""}${end}`;
 }
 
@@ -234,7 +250,7 @@ function asObject(given: string): string {
 }
 
 /** Turns the conversation that Codex sends into messages. */
-export function messagesFor(input: any[], { route, sees }: Listener): Message[] {
+export function messagesFor(input: any[], { route, sees, asked }: Listener): Message[] {
   const messages: Message[] = [];
   /** Pictures that tools answered with. Only the person can show one, and only after all answers. */
   let seen: string[] = [];
@@ -296,7 +312,7 @@ export function messagesFor(input: any[], { route, sees }: Listener): Message[] 
       calls.add(item.call_id);
       call(item.call_id, item.name, item.arguments || "{}");
     } else if (item.type === "custom_tool_call") {
-      const { name, given, problem } = fromPatch(item.input);
+      const { name, given, problem } = { ...fromPatch(item.input), ...asked?.get(item.call_id) };
       calls.add(item.call_id);
       if (problem) problems.set(item.call_id, problem);
       call(item.call_id, name, given);
@@ -370,11 +386,11 @@ function withReason(name: string, given: string): string {
 }
 
 /** Turns an answer into what Codex expects. */
-export function itemsFor({ text: words, calls, own, isCut }: Answer, route: string, read: ReadFile): Record<string, unknown>[] {
+export function itemsFor({ text: words, calls, own, isCut }: Answer, route: string, { read, onlyWhole, asked }: Files): Record<string, unknown>[] {
   // Codex carries out all calls one after the other, so each has to count with what those before it change.
   const changed = new Map<string, string>();
   const readNow: ReadFile = (path) => changed.get(normalize(path)) ?? read(path);
-  const making = (isLast: boolean): Making => ({ isCut: isCut === true && isLast, wrote: (path, content) => void changed.set(normalize(path), content) });
+  const making = (isLast: boolean): Making => ({ isCut: isCut === true && isLast, onlyWhole, wrote: (path, content) => void changed.set(normalize(path), content) });
   const additions = calls.map(({ id, type, function: called, ...extra }) => extra);
   const hasOwn = Object.keys(own).length > 0 || additions.some((extra) => Object.keys(extra).length > 0);
   const made = (kind: string) => `${kind}_${crypto.randomUUID().replaceAll("-", "")}`;
@@ -386,9 +402,10 @@ export function itemsFor({ text: words, calls, own, isCut }: Answer, route: stri
       const name = nameIn(call.function.name);
       // Two calls must not have the same id, and some AIs count from zero each time.
       const ids = { id: made("fc"), call_id: made("call") };
-      return name === "write_file" || name === "edit_file"
-        ? { type: "custom_tool_call", ...ids, name: "apply_patch", input: toPatch(name, call.function.arguments, readNow, making(index === calls.length - 1)) }
-        : { type: "function_call", ...ids, name, arguments: withReason(name, call.function.arguments || "{}") };
+      const given = call.function.arguments || "{}";
+      if (name !== "write_file" && name !== "edit_file") return { type: "function_call", ...ids, name, arguments: withReason(name, given) };
+      asked?.set(ids.call_id, { name, given });
+      return { type: "custom_tool_call", ...ids, name: "apply_patch", input: toPatch(name, given, readNow, making(index === calls.length - 1)) };
     }),
   ];
 }

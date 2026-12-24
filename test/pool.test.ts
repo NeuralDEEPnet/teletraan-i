@@ -284,6 +284,15 @@ describe("free pool: between Codex and other AIs", () => {
     }
   });
 
+  test("where Codex can't read files, it gets them whole, and the AI still sees what it said", () => {
+    const calls = [["edit_file", { path: "a.txt", old_text: "two", new_text: "tea" }], ["edit_file", { path: "a.txt", old_text: "tea", new_text: "$&" }]].map(([name, given]) => ({ id: "", type: "function" as const, function: { name: name as string, arguments: JSON.stringify(given) } }));
+    const asked = new Map();
+    const items = itemsFor({ text: "", own: {}, calls }, "x", { read: () => "one\r\ntwo\r\n", onlyWhole: true, asked });
+    assert.deepEqual(items.map(({ input }) => input), ["tea", "$&"].map((word) => `*** Begin Patch\n*** Add File: a.txt\n+one\n+${word}\n*** End Patch`));
+    const [said] = messagesFor(items, { route: "x", sees: false, asked });
+    assert.deepEqual(said!.tool_calls!.map((call) => call.function), calls.map((call) => call.function));
+  });
+
   test("each call gets its answer, also one that was stopped, and only the beginning is an order", () => {
     const messages = messagesFor([
       { type: "message", role: "developer", content: [{ type: "input_text", text: "Rules" }] }, { type: "message", role: "user", content: [{ type: "input_text", text: "Go" }] },
@@ -304,7 +313,7 @@ describe("free pool: between Codex and other AIs", () => {
 
   test("an AI gets its own thoughts back while it works on one thing, and nobody else does", () => {
     const call = { id: "1", type: "function" as const, function: { name: "f", arguments: "{}" }, extra_content: { google: { thought_signature: "S" } } };
-    const items = itemsFor({ text: "", calls: [call], own: { reasoning_content: "Hm" } }, "one/a", read);
+    const items = itemsFor({ text: "", calls: [call], own: { reasoning_content: "Hm" } }, "one/a", { read });
     const input = [{ type: "message", role: "user", content: "Go" }, ...items, { type: "function_call_output", call_id: items[1]!.call_id, output: "ok" }];
     const [, own] = messagesFor(input, { route: "one/a", sees: false });
     assert.deepEqual([own!.reasoning_content, (own!.tool_calls![0]!.extra_content as any).google.thought_signature], ["Hm", "S"]);
@@ -326,7 +335,7 @@ describe("free pool: between Codex and other AIs", () => {
   });
 
   test("a command only leaves the sandbox with a reason", () => {
-    const ask = (given: object) => JSON.parse(itemsFor({ text: "", own: {}, calls: [{ id: "", type: "function", function: { name: "exec_command", arguments: JSON.stringify(given) } }] }, "x", read)[0]!.arguments as string);
+    const ask = (given: object) => JSON.parse(itemsFor({ text: "", own: {}, calls: [{ id: "", type: "function", function: { name: "exec_command", arguments: JSON.stringify(given) } }] }, "x", { read })[0]!.arguments as string);
     assert.deepEqual(ask({ cmd: "ls", sandbox_permissions: "require_escalated" }), { cmd: "ls" });
     assert.deepEqual(ask({ cmd: "ls", sandbox_permissions: "require_escalated", justification: "Needs the network" }), { cmd: "ls", sandbox_permissions: "require_escalated", justification: "Needs the network" });
   });

@@ -73,7 +73,7 @@ jobs:
         run: |
           Import-Module PSReadLine
           Get-Content windows-sandbox.ps1 -Raw | Invoke-Expression
-      - run: node --test --test-timeout=400000 test/providers.test.ts test/reach.test.ts test/tunnel.test.ts test/folder.test.ts test/bring.test.ts test/disturbed.test.ts
+      - run: node --test --test-timeout=400000 test/providers.test.ts test/pool-trouble.test.ts test/reach.test.ts test/tunnel.test.ts test/folder.test.ts test/bring.test.ts test/disturbed.test.ts
         env:
           HELD: "yes"
 

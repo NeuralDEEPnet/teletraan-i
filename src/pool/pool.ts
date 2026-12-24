@@ -8,7 +8,7 @@ import { askChat, askOllama, NoAnswer } from "./ask.ts";
 import { isKey, openKeys, type Keys } from "./keys.ts";
 import { judge } from "./rest.ts";
 import { isHere, isNear, knownSources, ownSource, ranked, type Model, type Setup, type Source } from "./sources.ts";
-import { itemsFor, messagesFor, rescued, shortId, toolsFor, type Answer, type Message, type Part, type ReadFile } from "./translate.ts";
+import { itemsFor, messagesFor, rescued, shortId, toolsFor, type Answer, type Asked, type Files, type Message, type Part } from "./translate.ts";
 
 // The free pool: every AI that the person can use for nothing, in one place. A job goes to the first one that can take
 // it, and on to the next when that one is used up. Each service gets one account, which is the person's own.
@@ -62,11 +62,10 @@ export interface SourceView extends Pick<Source, "id" | "name" | "kind" | "gives
 }
 
 /** The project that wants an answer, and what the person said about it. */
-export interface Job {
+export interface Job extends Omit<Files, "asked"> {
   project: string;
   /** What the person asked for: a service, or one of its models such as openrouter/z-ai/glm-5.3:free. */
   wish?: string;
-  read: ReadFile;
   /** Asks the person whether AIs of this service may learn from the project. */
   agree(source: Source): Promise<boolean>;
   tell(text: string): void;
@@ -457,6 +456,7 @@ export class Pool {
   /** Puts a new job in line, and gives back what answers its questions one after the other. */
   open(job: Job): (question: AskedFor) => Promise<Answered> {
     let current: { id: string; since: number } | undefined;
+    const asked: Asked = new Map();
     /** Services whose lost key the person heard of. */
     const told = new Set<string>();
     /** Why it left the last one. */
@@ -485,7 +485,7 @@ export class Pool {
       const { signal } = job;
       if (source.kind === "here" && model.room < 8000) throw new NoAnswer(413, {}, `It can only hold ${model.room.toLocaleString("en")} tokens now, which is too little for an agent. Load it again with a larger context, such as ${(32_768).toLocaleString("en")}`);
       const offered = toolsFor(tools, model.sees === true);
-      const spoken = messagesFor(input, { route: plain.has(id) ? "" : id, sees: model.sees === true });
+      const spoken = messagesFor(input, { route: plain.has(id) ? "" : id, sees: model.sees === true, asked });
       const messages = source.adapt?.(spoken) ?? spoken;
       /** What goes there, and how much of the room for its work is full. */
       const fit = () => {
@@ -578,7 +578,7 @@ export class Pool {
         const isNew = route.id !== current?.id;
         // Otherwise, nobody could tell this from an agent that is stuck.
         const slow = isNew && source.kind === "here" ? setTimeout(() => job.tell(`Waits for ${nameOf(route)}. The first answer can take some minutes, above all without a graphics card.`), 10_000) : undefined;
-        const asked = Date.now();
+        const start = Date.now();
         try {
           const { answer, fullness } = await askOne(route, question, isTight);
           this.#rests.delete(route.id);
@@ -589,16 +589,16 @@ export class Pool {
           // Codex sums up a conversation when it fills nine tenths of what it believes to have. It doesn't know which AI
           // is there now, and what is left out for that one. So it hears how full that one is, and sums up in time. The
           // task itself doesn't count, because it stays: otherwise, a long one would be summed up again after every step.
-          return { items: itemsFor(answer, route.id, job.read), filled: Math.round(Math.min(1, fullness * 1.25) * job.room) };
+          return { items: itemsFor(answer, route.id, { ...job, asked }), filled: Math.round(Math.min(1, fullness * 1.25) * job.room) };
         } catch (error) {
           job.signal.throwIfAborted();
           if (!(error instanceof NoAnswer)) throw error;
           const now = Date.now();
-          const tries = this.#noes([route.id, source.id], asked);
+          const tries = this.#noes([route.id, source.id], start);
           const verdict = judge(error, source.id, tries);
           const said = `${nameOf(route)} ${error.status === 0 ? "doesn't answer" : "says"}: ${error.message.replace(/[.:]?$/, ".")}`;
           const before = failed.get(route.id) ?? { times: 0, took: 0 };
-          const count = { times: before.times + 1, took: before.took + now - asked };
+          const count = { times: before.times + 1, took: before.took + now - start };
           failed.set(route.id, count);
           reason = said;
           if (verdict.kind === "used up") {
@@ -613,7 +613,7 @@ export class Pool {
             // The person can start one on this computer again at any time.
             this.#letRest(route.id, { until: now + Math.min(15_000 * 2 ** tries, source.kind === "here" ? minutes : 10 * minutes), why: "trouble", said }, tries);
             if (count.times >= 4 || count.took > 4 * minutes) skipped.set(route.id, said);
-            if (now - asked > minutes) {
+            if (now - start > minutes) {
               job.tell(said);
               reason = "";
             }

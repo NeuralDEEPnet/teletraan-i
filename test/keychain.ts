@@ -35,7 +35,7 @@ export async function realKeychain(): Promise<RealKeychain | undefined> {
     };
   }
   if (process.platform === "darwin") {
-    const security = (...args: string[]) => execFileSync("/usr/bin/security", args, { stdio: "ignore" });
+    const security = (...args: string[]) => execFileSync("/usr/bin/security", args, { stdio: ["ignore", "ignore", "pipe"], timeout: 20_000 });
     return {
       keys: openKeys(folder),
       async hide(home, name, key) {
