@@ -26,6 +26,6 @@ jobs:
           $env:OLLAMA_NUM_PARALLEL = "1"; $env:OLLAMA_MAX_LOADED_MODELS = "1"; $env:OLLAMA_MODELS = "C:\models"
           Start-Process C:\ollama\ollama.exe -ArgumentList serve -WindowStyle Hidden
           Start-Sleep 5
-          C:\ollama\ollama.exe pull qwen3.5:4b 2>&1 | Select-Object -Last 1
+          cmd /c "C:\ollama\ollama.exe pull qwen3.5:4b >nul 2>nul"; "pull ended with $LASTEXITCODE"
           (Invoke-RestMethod http://127.0.0.1:11434/api/tags).models.name
           ./probe/person.ps1
