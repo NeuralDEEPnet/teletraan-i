@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { _electron } from "playwright-core";
 
-const program = join(homedir(), ".teletraan", "program");
+const program = process.env.PROGRAM ?? join(homedir(), ".teletraan", "program");
 const folder = join(homedir(), "try-it");
 const data = join(homedir(), "app-data");
 mkdirSync(folder, { recursive: true });
@@ -13,7 +13,7 @@ mkdirSync("shots", { recursive: true });
 writeFileSync(join(folder, "notes.txt"), "hello\n");
 writeFileSync(join(data, "settings.json"), JSON.stringify({ recent: [folder], seen: ["talk", "race", "pictures", "memory"] }));
 const executablePath = join(program, "node_modules", "electron", "dist", readFileSync(join(program, "node_modules", "electron", "path.txt"), "utf8"));
-const app = await _electron.launch({ executablePath, args: [`--user-data-dir=${data}`, program, folder], env: { ...process.env, ANTHROPIC_API_KEY: "test-only" } });
+const app = await _electron.launch({ executablePath, args: [...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), `--user-data-dir=${data}`, program, folder], env: { ...process.env, ANTHROPIC_API_KEY: "test-only" } });
 await app.evaluate(({ dialog, shell }) => {
   dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false });
   globalThis.opened = [];
@@ -23,7 +23,7 @@ const page = await app.firstWindow();
 page.setDefaultTimeout(60_000);
 let n = 0;
 const shot = async (name) => { await page.waitForTimeout(700); await page.screenshot({ path: `shots/${++n}-${name}.png` }); };
-const row = (name) => page.locator(".tools-list li.tool", { hasText: name });
+const row = (name) => page.getByRole("dialog").locator(".tools-list li.tool", { hasText: name });
 const said = async (name) => `${name}: ${(await row(name).locator("p").allInnerTexts()).join(" | ")}`;
 let failed = false;
 try {

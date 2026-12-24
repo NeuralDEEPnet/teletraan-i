@@ -49,6 +49,13 @@ jobs:
           teletraan tools
           & "$env:LOCALAPPDATA\agy\bin\agy.exe" --version
           Get-ChildItem "$env:LOCALAPPDATA\perplexity\cli" | Select-Object Name
+      - name: The newest Antigravity, which a person gets today
+        if: always()
+        shell: bash
+        run: |
+          export PATH="$(cygpath "$LOCALAPPDATA")/agy/bin:$PATH"
+          agy --version
+          node --test --test-timeout=300000 test/gemini.test.ts test/perplexity.test.ts test/toolbox.test.ts
       - uses: actions/upload-artifact@v4
         if: always()
         with:
