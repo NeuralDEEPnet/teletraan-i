@@ -10,7 +10,7 @@ import { shorten, sizeOf } from "../src/pool/fit.ts";
 import { Pool, PoolEmpty, whereOf } from "../src/pool/pool.ts";
 import { judge } from "../src/pool/rest.ts";
 import { rescued } from "../src/pool/rescue.ts";
-import { knownSources, ownSource } from "../src/pool/sources.ts";
+import { knownSources, ownSource, type Source } from "../src/pool/sources.ts";
 import { messagesFor, type Message, type Tool } from "../src/pool/translate.ts";
 import { changePool } from "../src/pool/words.ts";
 import { asksFirst } from "../src/providers/codex.ts";
@@ -64,6 +64,33 @@ describe("free pool: where a key goes", { concurrency: true, timeout: 60_000 }, 
     await assert.rejects(pool.add("one", { key: "EMPTY" }), /doesn't look like a key/);
     await pool.open(job({ wish: "attic" }))(question);
     assert.equal(asked[0]!.key, "EMPTY");
+  });
+
+  test("a service that is connected again gets its next chance at once, in every window", async (t) => {
+    const { url } = await service(t, (_, count) => (count === 1 ? { status: 402, body: { error: { message: "No credit left" } } } : { say: "Hi." }));
+    const { pool, job, folder, keys } = openPoolWith(t, []);
+    await pool.add("attic", { url });
+    await assert.rejects(pool.open(job())(question), /used up until/);
+    await new Pool({ folder, keys, sources: [] }).add("attic", { url });
+    assert.equal(said(await pool.open(job())(question)), "Hi.");
+  });
+
+  test("an old address never gets the new key, also while it changes", async (t) => {
+    const [old, next] = [await service(t, () => ({ say: "Old." })), await service(t, () => ({ say: "New." }))];
+    const { pool, job, keys } = openPoolWith(t, []);
+    await pool.add("attic", { url: old.url, key: "key-of-old" });
+    // The keychain takes its time, and an agent asks just then.
+    const { set } = keys;
+    let meanwhile: Promise<unknown> | undefined;
+    keys.set = async (name, key) => {
+      await set(name, key);
+      meanwhile = pool.open(job({ signal: AbortSignal.timeout(1000) }))(question).catch(() => {});
+      await new Promise((done) => setTimeout(done, 100));
+    };
+    await pool.add("attic", { url: next.url, key: "key-of-next" });
+    await meanwhile;
+    assert.equal(said(await pool.open(job())(question)), "New.");
+    assert.deepEqual([[...new Set(old.asked.map(({ key }) => key))], [...new Set(next.asked.map(({ key }) => key))]], [[], ["key-of-next"]]);
   });
 
   test("somebody who gives up while a service is asked connects nothing", async (t) => {
@@ -157,6 +184,20 @@ describe("free pool: who may learn from a project", { concurrency: true, timeout
       return true;
     } })(question);
     assert.deepEqual([questions, first.asked.length, second.asked.length], [3, 3, 0]);
+  });
+
+  test("a job leaves an AI that suddenly needs a yes, if another one needs none", async (t) => {
+    hurry(t);
+    const [first, second] = [await service(t, () => ({ say: "First." })), await service(t, () => ({ say: "Second." }))];
+    let learns = false;
+    const { pool, job } = openPoolWith(t, [free("first", first.url, { models: async () => [{ id: "one", room: 64_000, learns }] }), free("second", second.url)]);
+    const answer = pool.open(job());
+    assert.equal(said(await answer(question)), "First.");
+    learns = true;
+    await pool.choose("first", "one");
+    const began = Date.now();
+    assert.equal(said(await answer(question)), "Second.");
+    assert.ok(Date.now() - began < 20_000, `${Date.now() - began} ms`);
   });
 
   test("when nobody was there to answer, that is not a no of the person", async (t) => {
@@ -273,6 +314,32 @@ describe("free pool: when an AI fails", { timeout: 100_000 }, () => {
       assert.equal(said(await pool.open(job({ agree: () => (questions++, new Promise(() => {})) }))(question)), "Done.");
       assert.deepEqual([questions, second.asked.length], [seconds > 90 ? 1 : 0, 0]);
     }
+  });
+
+  test("while a question for the person is open, one that was broken gets another chance, and then nobody has to answer", async (t) => {
+    hurry(t);
+    const began = Date.now();
+    const broken = await service(t, () => (Date.now() - began < 12 * 60_000 ? { status: 500 } : { say: "Done." }));
+    const learner = await service(t, () => ({ say: "Learned." }));
+    const { pool, job } = openPoolWith(t, [{ ...free("broken", broken.url), kind: "here", keyPage: undefined }, free("learner", learner.url, { learns: "maybe" })]);
+    const signals: AbortSignal[] = [];
+    // It works in two agents at once, and the one that asked goes on first.
+    const agree = (_: Source, signal: AbortSignal) => (signals.push(signal), new Promise<boolean>((answer) => signal.addEventListener("abort", () => answer(false))));
+    const both = await Promise.all([pool.open(job({ agree }))(question), pool.open(job({ agree }))(question)]);
+    assert.deepEqual([both.map(said), learner.asked.length], [["Done.", "Done."], 0]);
+    assert.ok(Date.now() - began < 30 * 60_000, `${(Date.now() - began) / 60_000} minutes`);
+    assert.ok(signals.length <= 2 && signals.every(({ aborted }) => aborted), "nobody has to answer any more");
+  });
+
+  test("one that broke is not asked again for each thing that a summary leaves out", { timeout: 90_000 }, async (t) => {
+    hurry(t);
+    let isBroken = false;
+    const large = await service(t, (_, count) => ((isBroken ||= count > 12) ? { status: 503 } : { call: ["write_file", { path: `${count}.txt`, content: `${count}: some words about it\n`.repeat(250) }] }));
+    const small = await service(t, ({ tools }) => (tools?.length ? { say: "The rest is done." } : { say: "Only the end is missing." }));
+    const own = openPoolWith(t, [{ ...free("large", large.url), kind: "here", keyPage: undefined }, { ...free("small", small.url), kind: "here", keyPage: undefined, models: async () => [{ id: "one", room: 16_384 }] }]);
+    const { outcome, last } = await work(own, { "page.txt": "old" });
+    assert.equal(outcome, "completed", last);
+    assert.ok(large.asked.length <= 12 + 4 + 4, `${large.asked.length - 12} questions in vain`);
   });
 
   test("a service that is always busy for a moment doesn't keep others from their turn", async (t) => {
@@ -428,6 +495,32 @@ describe("free pool: what fits, and what an AI says", { concurrency: true, timeo
     }
   });
 
+  test("words that were cut off don't end a job when the rest doesn't come", async (t) => {
+    const busy = await service(t, (_, count) => (count === 1 ? { say: "Now I will change the title, and to do that I", end: "length" } : { status: 429, headers: { "retry-after": "3600" } }));
+    const good = await service(t, () => ({ say: "The title is new." }));
+    const { pool, job } = openPoolWith(t, [free("busy", busy.url), free("good", good.url)]);
+    assert.equal(said(await pool.open(job())(question)), "The title is new.");
+    assert.equal(busy.asked.length, 2);
+  });
+
+  test("a small AI goes on without a yes for one that learns, also when it has to sum up first", { timeout: 60_000 }, async (t) => {
+    const large = await service(t, (_, count) => (count > 6 ? { status: 429, headers: { "retry-after": "7200" } } : { call: ["write_file", { path: `${count}.txt`, content: `${count}: some words about it\n`.repeat(500) }] }));
+    const small = await service(t, ({ tools }) => (tools?.length ? { say: "The rest is done." } : { say: "Only the end is missing." }));
+    const learner = await service(t, () => ({ say: "Learned." }));
+    const own = openPoolWith(t, [free("large", large.url), free("learner", learner.url, { learns: "maybe" }), { ...free("small", small.url), models: async () => [{ id: "one", room: 16_384 }] }]);
+    const { outcome, asked, last } = await work(own, { "page.txt": "old" });
+    assert.deepEqual([outcome, asked.length, learner.asked.length], ["completed", 0, 0], last);
+  });
+
+  test("a task that almost fills an AI is done as long as each step fits", { timeout: 60_000 }, async (t) => {
+    for (const lines of [960, 1000, 1040]) {
+      const { url } = await service(t, ({ tools }, count) => (!tools ? { say: "Did some." } : count > 12 ? { say: "All done." } : { call: ["exec_command", { cmd: `echo ${count}` }] }));
+      const own = openPoolWith(t, [free("one", url, { models: async () => [{ id: "one", room: 16_384 }] })]);
+      const { outcome, last } = await work(own, { "page.txt": "old" }, { prompt: `Mend this:\n${"2026-12-24 error in line 7 of the shop\n".repeat(lines)}` });
+      assert.equal(outcome, "completed", `${lines}: ${last}`);
+    }
+  });
+
   test("a long task is not summed up again and again", { timeout: 60_000 }, async (t) => {
     // More than half of what this AI can hold. Each step adds a little.
     const { url, asked } = await service(t, ({ tools }, count) => (!tools ? { say: "Did some." } : count > 12 ? { say: "All done." } : { call: ["exec_command", { cmd: `echo ${count}` }] }));
@@ -459,7 +552,8 @@ describe("free pool: what fits, and what an AI says", { concurrency: true, timeo
   });
 
   test("an answer that only speaks of calls is an answer", () => {
-    for (const text of ["It now also finds a call after `<tool_call>` when the end is missing.", "Added support for Mistral's [TOOL_CALLS] mark.", "Write `<tool_call>{\"name\": \"x\"}` there.", "So:\n```\n<tool_call>\n{\"name\": \"get_weather\", \"arguments\": {}}\n</tool_call>\n```", "So:\n```\n<tool_call>{\"name\": \"exec_command\", \"arguments\": {}}</tool_call>\n```\nThat is all."]) assert.equal(rescued({ text, calls: [], own: {} }, [tool])?.text, text);
+    for (const text of ["It now also finds a call after `<tool_call>` when the end is missing.", "Added support for Mistral's [TOOL_CALLS] mark.", "Write `<tool_call>{\"name\": \"x\"}` there.", "So:\n```\n<tool_call>\n{\"name\": \"get_weather\", \"arguments\": {}}\n</tool_call>\n```", "So:\n```\n<tool_call>{\"name\": \"exec_command\", \"arguments\": {}}</tool_call>\n```\nThat is all.", "```\n<tool_call>{\"name\": \"exec_command\", \"arguments\": {}}</tool_call>\n```\nThat is what it reads now.", "1. Now it reads this:\n   ```\n   <tool_call>{\"name\": \"exec_command\", \"arguments\": {}}</tool_call>\n   ```\n2. It has a test.", "~~~\n<tool_call>{\"name\": \"exec_command\", \"arguments\": {}}</tool_call>\n~~~\nDone.", "See `find('<tool_call>{\"name\": \"exec_command\", \"arguments\": {}}</tool_call>')`."]) assert.equal(rescued({ text, calls: [], own: {} }, [tool])?.text, text);
+    assert.equal(rescued({ text: "```bash\nls\n```\n<tool_call>{\"name\": \"exec_command\", \"arguments\": {}}</tool_call>\n```\na.txt\n```\nNow I read it.", calls: [], own: {} }, [tool])?.calls.length, 1, "this one is real");
   });
 });
 
@@ -497,9 +591,10 @@ describe("free pool: the files of an agent", { concurrency: true, timeout: 90_00
       ["edit_file", { path: "twice.txt", old_text: "1\n", new_text: "one" }], ["edit_file", { path: "twice.txt", old_text: "2", new_text: "two" }],
       ["edit_file", { path: "both.txt", old_text: "1", new_text: "one" }], ["write_file", { path: "both.txt", content: "1\n2\n" }],
       ["edit_file", { path: "big.csv", old_text: "id", new_text: "ID" }], ["write_file", '{"path": "half.js", "content": "/[\\ud800-\\udfff]/"}'], ["write_file", { path: "last.txt", content: "a" }],
+      ["edit_file", { path: "bar.log", old_text: "failed: 3", new_text: "failed: 0" }],
     ] }));
     const own = openPoolWith(t, [free("one", url)]);
-    putFiles(own.home, { "work/big.csv": `id\n${"x".repeat(6_000_000)}`, "work/twice.txt": "1\n2\n", "work/emptied.txt": "1\r\n", "work/both.txt": "1\r\n" });
+    putFiles(own.home, { "work/big.csv": `id\n${"x".repeat(6_000_000)}`, "work/twice.txt": "1\n2\n", "work/emptied.txt": "1\r\n", "work/both.txt": "1\r\n", "work/bar.log": "10%\r100%\nok\nfailed: 3\nend\n" });
     writeFileSync(join(own.home, "work", "latin.txt"), Buffer.from("caf\xe9\r\n", "latin1"));
     const { outcome, cwd, last } = await work(own, {});
     assert.equal(outcome, "completed", last);
@@ -510,6 +605,7 @@ describe("free pool: the files of an agent", { concurrency: true, timeout: 90_00
     assert.match(answers[7], /or it is too large for this tool.*change it with a command/);
     assert.match(answers[8], /half of a character/);
     assert.ok(!existsSync(join(cwd, "half.js")));
+    assert.equal(read("bar.log"), "10%\r100%\nok\nfailed: 0\nend\n");
   });
 
   test("a file outside that would be replaced is named as what it is, and asks twice", async (t) => {

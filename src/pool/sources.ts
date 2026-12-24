@@ -28,6 +28,8 @@ export interface Setup {
   url?: string;
   /** When the person gave its key, if it has one. By this, another window knows that there is a new one. */
   keyAt?: string;
+  /** When the person last connected it. */
+  addedAt?: string;
   /** The model that the person wants from it. */
   model?: string;
 }

@@ -20,9 +20,9 @@ async function type(event: Event): Promise<void> {
   if (!line) return;
   box.value = "";
   // A key has no place in a line that stays on the screen.
-  const isConnecting = /^\/?pool\s+add\b/.test(line);
+  const isConnecting = /^(?:\/pool\s+add(?=\s|$)|pool\s+add(?:\s+\S+){0,3}$)/i.test(line);
   const [name = "", address = "", ...rest] = isConnecting ? line.split(/\s+/).slice(2) : [];
-  const [isName, isAddress] = [/^[a-z][a-z0-9-]{0,40}$/.test(name), /^https?:/i.test(address)];
+  const [isName, isAddress] = [/^(?!.*[a-z0-9]{20})[a-z][a-z0-9-]{0,40}$/.test(name), /^https?:/i.test(address)];
   const isKey = (name !== "" && !isName) || (address !== "" && !isAddress) || rest.length > 0;
   const shown = isKey ? ["/pool add", isName && name, isAddress && address].filter(Boolean).join(" ") : line;
   typedBefore.push(shown);

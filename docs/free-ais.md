@@ -35,7 +35,7 @@ Read in their own terms and documentation on 24 December 2026. This is not legal
 
 Each step of an agent is one request. So a service alone is quickly used up, and an AI on your own computer is what the pool can always go on with.
 
-When an AI is used up in the middle of a job, the next one gets the whole conversation. If that is too much for it, it first sums up what happened, and goes on from there. So a small AI on your computer can end what a large one began, but it knows less about it.
+When an AI is used up in the middle of a job, the next one gets the whole conversation. If that is too much for it, it first sums up what happened, and goes on from there. So a small AI on your computer can end what a large one began, but it knows less about it. If only an AI that may learn from your project is left, the job waits for your yes, and goes on without it as soon as another one is back.
 
 **Your own account, and only one.** Teletraan I doesn't share accounts or keys between people, doesn't switch between several accounts of one service, and doesn't work through anybody's website.
 

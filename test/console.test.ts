@@ -361,8 +361,8 @@ describe("console", { concurrency: 4, timeout: 120_000 }, () => {
   });
 
   test("a line is a command when it can't be anything else", () => {
-    for (const [line, ...command] of [["/quit", "quit"], ["exit", "quit"], ["/exit --yes", "quit", "--yes"], ["help", "help"], [" approve 2 ", "approve", "2"], ["pool add groq", "pool", "add", "groq"]]) assert.deepEqual(readLine(line!), { command });
-    for (const line of ["exit the full screen with Esc", "help me with the login page", "approve the plan", "pool all the free AIs"]) assert.deepEqual(readLine(line), { message: line });
+    for (const [line, ...command] of [["/quit", "quit"], ["exit", "quit"], ["/exit --yes", "quit", "--yes"], ["help", "help"], [" approve 2 ", "approve", "2"], ["pool add groq", "pool", "add", "groq"], ["Pool add groq gsk_1", "pool", "add", "groq", "gsk_1"]]) assert.deepEqual(readLine(line!), { command });
+    for (const line of ["exit the full screen with Esc", "help me with the login page", "approve the plan", "pool all the free AIs", "pool add() leaks a connection", "pool add needs a timeout, because it can wait forever"]) assert.deepEqual(readLine(line), { message: line });
   });
 
   test("a race starts with a goal, and shows who does what and who won", async (t) => {

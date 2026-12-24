@@ -574,8 +574,9 @@ describe("app", { concurrency: 2, timeout: 300_000, skip }, () => {
     await page.locator("dialog").getByRole("button", { name: "Launch" }).click();
     const log = () => readFileSync(join(home, ".teletraan", "audit.jsonl"), "utf8");
     await until(() => /"type":"finished"/.test(log()), "the end of the job").catch((error: Error) => assert.fail(`${error.message}\n${log()}`));
-    await page.getByRole("button", { name: /Heron.*Finished/s }).first().click();
-    // It opens on its changes, once they are counted.
+    assert.match(log(), /"outcome":"completed"/, log());
+    // It is finished, and once its changes are counted, the person should look them over.
+    await page.getByRole("button", { name: /Heron.*Look it over/s }).first().click();
     await page.getByRole("tab", { name: "Activity" }).click();
     await page.getByText("Works with small-2 on this computer, in attic.").waitFor();
     assert.equal(JSON.parse(chat.requests[0]!).model, "small-2");
@@ -586,7 +587,7 @@ describe("app", { concurrency: 2, timeout: 300_000, skip }, () => {
     // Somebody who types a key where it stays on the screen hears what to do, and it goes nowhere.
     await page.keyboard.press("c");
     const command = page.getByRole("textbox", { name: "Command" });
-    for (const [typed, shown] of [["/pool add gsk_typed_0123456789", "/pool add"], ["pool add attic http://127.0.0.1:1/v1 gsk_typed_1", "/pool add attic http://127.0.0.1:1/v1"], ["/pool add groq gsk_typed_0123456789", "/pool add groq"]] as const) {
+    for (const [typed, shown] of [["/pool add gsk_typed_0123456789", "/pool add"], ["Pool add sk-0123456789abcdef0123456789abcdef", "/pool add"], ["pool add attic http://127.0.0.1:1/v1 gsk_typed_1", "/pool add attic http://127.0.0.1:1/v1"], ["/pool add groq gsk_typed_0123456789", "/pool add groq"]] as const) {
       await command.fill(typed);
       await command.press("Enter");
       await page.getByText(shown, { exact: true }).first().waitFor();

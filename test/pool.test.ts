@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { NoAnswer } from "../src/pool/ask.ts";
@@ -293,6 +294,17 @@ describe("free pool: between Codex and other AIs", () => {
     assert.deepEqual(items.map(({ input }) => input), ["tea", "$&"].map((word) => `*** Begin Patch\n*** Add File: a.txt\n+one\n+${word}\n*** End Patch`));
     const [said] = messagesFor(items, { route: "x", sees: false, asked });
     assert.deepEqual(said!.tool_calls!.map((call) => call.function), calls.map((call) => call.function));
+    // Codex would write the file as it is now, and undo what the command does to it before that.
+    const command = { id: "", type: "function" as const, function: { name: "exec_command", arguments: '{"cmd": "npm run format"}' } };
+    const [, late] = itemsFor({ text: "", own: {}, calls: [command, calls[0]!] }, "x", { read: () => "one\ntwo\n", onlyWhole: true });
+    assert.match(messagesFor([late, { type: "custom_tool_call_output", call_id: late!.call_id, output: "invalid patch" }], { route: "x", sees: false })[1]!.content as string, /^Nothing was changed, because a command came before this/);
+    assert.match(itemsFor({ text: "", own: {}, calls: [command, calls[0]!] }, "x", { read: () => "one\ntwo\n" })[1]!.input as string, /Update File/);
+  });
+
+  test("a file is the same one, whatever way its path is written", () => {
+    const calls = [["edit_file", { path: join(tmpdir(), "a.txt"), old_text: "1", new_text: "one" }], ["edit_file", { path: "a.txt", old_text: "2", new_text: "two" }]].map(([name, given]) => ({ id: "", type: "function" as const, function: { name: name as string, arguments: JSON.stringify(given) } }));
+    const items = itemsFor({ text: "", own: {}, calls }, "x", { read: () => "1\n2\n", folder: tmpdir(), onlyWhole: true });
+    assert.match(items[1]!.input as string, /\+one\n\+two\n/);
   });
 
   test("each call gets its answer, also one that was stopped, and only the beginning is an order", () => {
@@ -335,6 +347,10 @@ describe("free pool: between Codex and other AIs", () => {
     const tags = "<tool_call>\n<function=exec_command>\n<parameter=cmd>\necho 1 > a.txt\n</parameter>\n<parameter=wait>\n500\n</parameter>\n</function>\n</tool_call>";
     assert.deepEqual(JSON.parse(find(tags)!.calls[0]!.function.arguments), { cmd: "echo 1 > a.txt", wait: 500 });
     assert.equal(find(tags.slice(0, -60)), undefined, "its end is missing");
+    // GLM, Mistral and Llama have their own ways.
+    const others = ["<tool_call>exec_command\n<arg_key>cmd</arg_key>\n<arg_value>ls</arg_value>\n<arg_key>wait</arg_key>\n<arg_value>5</arg_value>\n</tool_call>", '[TOOL_CALLS]exec_command[CALL_ID]abc123def[ARGS]{"cmd": "ls", "wait": 5}', '<function=exec_command>{"cmd": "ls", "wait": 5}</function>'];
+    for (const text of others) assert.deepEqual(find(text)?.calls.map(({ function: { arguments: given } }) => JSON.parse(given)), [{ cmd: "ls", wait: 5 }], text);
+    for (const text of [others[0]!.replace("</arg_value>\n<arg_key>", ""), others[2]!.replace("5}", "")]) assert.equal(find(text), undefined, text);
     const call = '<tool_call>\n{"name": "exec_command", "arguments": {"cmd": "ls"}}\n</tool_call>';
     for (const text of [`${call}\nThen I will read it.`, `${call}\n<tool_response>\na.txt\n</tool_response>`, `Look.\n\`\`\`\n${call}\n\`\`\``, call.replace("{", "```json\n{").replace("}}", "}}\n```")]) assert.equal(find(text)?.calls.length, 1, text);
     assert.equal(find(`${call}\nand\n${call}`)?.calls.length, 2);

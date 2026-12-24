@@ -178,7 +178,7 @@ test("a key that somebody types never shows, and goes to its own service alone",
   const [up, ctrlC] = ["\x1b[A", "\x03"];
   const steps = [
     // The command and the key were pasted at once.
-    ["/help", `pool add groq\r${pasted}`], ["Key: ", ctrlC], ["went nowhere", ""], ["Nothing was connected.", up],
+    ["/help", `Pool add groq\r${pasted}`], ["Key: ", ctrlC], ["went nowhere", ""], ["Nothing was connected.", up],
     ["Key: ", ctrlC], ["Nothing was connected.", `/pool add slow http://127.0.0.1:${(silent.address() as AddressInfo).port}/v1`], ["Key: ", ""], ["One moment", ctrlC],
     ["Nothing was connected.", "/pool add nobody"], ["no AI service called nobody", "/pool add groq gsk_123456789"], ["has no place in that line", `/pool add attic ${chat.url}/v1`],
     // Pasted with an empty line before it, and with more after it.

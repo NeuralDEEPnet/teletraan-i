@@ -18,8 +18,8 @@ export interface Keys {
 }
 
 const service = "Teletraan I";
-/** The names of services, and nothing that a program could take for something else. */
-export const isServiceName = (name: string) => /^[a-z][a-z0-9-]{0,40}$/.test(name);
+/** The names of services, and nothing that a program could take for something else. Some keys look almost the same, but they have a long part without any word in it. */
+export const isServiceName = (name: string) => /^(?!.*[a-z0-9]{20})[a-z][a-z0-9-]{0,40}$/.test(name);
 /** What a key can hold. No key of a service we know has anything else, and none of these means anything to those programs. */
 export const isKey = (key: string): boolean => /^[\w.~+/=:-]{1,1000}$/.test(key);
 

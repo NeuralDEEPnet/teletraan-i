@@ -116,14 +116,15 @@ export function openPool(pool = new Pool(), folder = join(homedir(), ".teletraan
         const usedUp = reason?.until === undefined ? undefined : { until: new Date(reason.until).toISOString() };
         options.onEvent(reason && event.outcome === "failed" ? { ...event, message: reason.message, usedUp } : event);
       };
-      const agree = async (source: Source) => {
+      const agree = async (source: Source, signal: AbortSignal) => {
         const request = {
           action: "AI that may learn from this project",
           detail: `Use AIs from ${source.name} that may learn from this project.`,
           reason: `Whoever runs them may use what this agent sends to train AI: your task, the files that it reads, and the notes that Teletraan I keeps for this project and for all of your projects. You are asked once for this project.`,
           cwd: options.origin ?? options.cwd,
         };
-        const answer = await ask(options, request, abort.signal);
+        const onEvent = (event: AgentEvent) => options.onEvent(event.type === "approval" && signal.aborted && !abort.signal.aborted ? { ...event, answer: { allow: false, reason: "It is no longer needed, because the job went on with another AI." } } : event);
+        const answer = await ask({ approve: options.approve, onEvent }, request, signal);
         return !answer.allow && answer.isAbsent ? undefined : answer.allow;
       };
 
@@ -132,7 +133,7 @@ export function openPool(pool = new Pool(), folder = join(homedir(), ".teletraan
         const room = await pool.room(wish, abort.signal);
         // It asks before each command where it has no sandbox, and there it can't read files either.
         const isOpen = await asksFirst(options.env, options.executable);
-        const answer = pool.open({ room, project: options.origin ?? options.cwd, wish, read: (path) => readInside(options.cwd, path), onlyWhole: isOpen, agree, tell: (text) => options.onEvent({ type: "notice", text }), signal: abort.signal });
+        const answer = pool.open({ room, project: options.origin ?? options.cwd, wish, read: (path) => readInside(options.cwd, path), folder: options.cwd, onlyWhole: isOpen, agree, tell: (text) => options.onEvent({ type: "notice", text }), signal: abort.signal });
         const board = await openSwitchboard((question) => {
           reason = undefined;
           return answer(question);

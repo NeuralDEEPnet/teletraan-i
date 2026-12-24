@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { normalize } from "node:path";
+import { resolve } from "node:path";
 import { isElsewhere } from "../reach.ts";
 import { nameIn } from "./rescue.ts";
 
@@ -105,6 +105,8 @@ export interface Files {
   read: ReadFile;
   /** On an older Windows, Codex can write files, but it has no safe way to read one. So it gets each file whole. */
   onlyWhole?: boolean;
+  /** Where the paths begin. */
+  folder?: string;
   asked?: Asked;
 }
 
@@ -172,6 +174,8 @@ export function toPatch(name: string, given: string, read: ReadFile, { isCut, wr
   if (onlyWhole && file.includes("\ufffd")) return failed(`${path} has characters that this tool can't read. Change it with a command.`);
   remember(result);
   if (onlyWhole) return whole(result);
+  // Codex takes the first line end of a file for all of them, and this one belongs to an old Mac or a progress bar.
+  if (/^[^\r\n]*\r(?!\n)/.test(there!)) return there!.includes("\r\n") ? failed(`${path} has line ends of several kinds. Change it with a command.`) : whole(result);
   return `${begin}\n${update}${path}\n@@\n${marked("-", lines.old)}${plus}${end}`;
 }
 
@@ -372,11 +376,11 @@ function withReason(name: string, given: string): string {
 }
 
 /** Turns an answer into what Codex expects. */
-export function itemsFor({ text: words, calls, own, isCut }: Answer, route: string, { read, onlyWhole, asked }: Files): Record<string, unknown>[] {
+export function itemsFor({ text: words, calls, own, isCut }: Answer, route: string, { read, onlyWhole, folder = "", asked }: Files): Record<string, unknown>[] {
   // Codex carries out all calls one after the other, so each has to count with what those before it change.
   const changed = new Map<string, string>();
-  const readNow: ReadFile = (path) => changed.get(normalize(path)) ?? read(path);
-  const making = (isLast: boolean): Making => ({ isCut: isCut === true && isLast, onlyWhole, wrote: (path, content) => void changed.set(normalize(path), content) });
+  const readNow: ReadFile = (path) => changed.get(resolve(folder, path)) ?? read(path);
+  const making = (isLast: boolean): Making => ({ isCut: isCut === true && isLast, onlyWhole, wrote: (path, content) => void changed.set(resolve(folder, path), content) });
   const additions = calls.map(({ id, type, function: called, ...extra }) => extra);
   const hasOwn = Object.keys(own).length > 0 || additions.some((extra) => Object.keys(extra).length > 0);
   const made = (kind: string) => `${kind}_${crypto.randomUUID().replaceAll("-", "")}`;
@@ -391,6 +395,9 @@ export function itemsFor({ text: words, calls, own, isCut }: Answer, route: stri
       const given = (call.function.arguments || "{}").toWellFormed();
       if (name !== "write_file" && name !== "edit_file") return { type: "function_call", ...ids, name, arguments: withReason(name, given) };
       asked?.set(ids.call_id, { name, given });
+      // It would write the file as it is now, and undo what the command does to it.
+      if (onlyWhole && name === "edit_file" && calls.slice(0, index).some((earlier) => !/^(?:write|edit)_file$/.test(nameIn(earlier.function.name))))
+        return { type: "custom_tool_call", ...ids, name: "apply_patch", input: JSON.stringify({ name, given, problem: "Nothing was changed, because a command came before this in the same answer, and it can change the file too. Do this again now, alone." } satisfies Failed) };
       return { type: "custom_tool_call", ...ids, name: "apply_patch", input: toPatch(name, given, readNow, making(index === calls.length - 1)) };
     }),
   ];

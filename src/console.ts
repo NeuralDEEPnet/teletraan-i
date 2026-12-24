@@ -630,8 +630,8 @@ export const words = help.split("\n").flatMap((line) => line.match(/^\/(\w+)/)?.
 /** Reads a typed line. A command starts with a slash. Anything else is a message for the coordinator. */
 export function readLine(line: string): { command: string[] } | { message: string } {
   // Many programs end with this word, so people type it out of habit.
-  const text = line.trim().replace(/^\/?exit(?=$|\s+--yes$)/, "/quit");
+  const text = line.trim().replace(/^\/?exit(?=$|\s+--yes$)/, "/quit").replace(/^(?:\/pool\s+add(?=\s|$)|pool\s+add(?=(?:\s+\S+){0,3}$))/i, "/pool add");
   // The slash is easy to forget, and these can't be meant as a message.
-  const isCommand = text.startsWith("/") || words.includes(text) || /^(approve|refuse)\s+#?\d+\b|^pool\s+add\b/.test(text);
+  const isCommand = text.startsWith("/") || words.includes(text) || /^(approve|refuse)\s+#?\d+\b/.test(text);
   return isCommand ? { command: splitWords(text.replace(/^\//, "")) } : { message: text };
 }
