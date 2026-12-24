@@ -103,8 +103,6 @@ export type Asked = Map<string, { name: string; given: string }>;
 /** The files of an agent. */
 export interface Files {
   read: ReadFile;
-  /** On an older Windows, Codex can write files, but it has no safe way to read one. So it gets each file whole. */
-  onlyWhole?: boolean;
   /** Where the paths begin. */
   folder?: string;
   asked?: Asked;
@@ -122,7 +120,7 @@ function wholeLines(file: string, old: string, fresh: string): { from: number; o
   return { from, old: withoutLast(before + old + after), fresh: withoutLast(before + fresh + after) };
 }
 
-interface Making extends Pick<Files, "onlyWhole"> {
+interface Making {
   /** Whether the end of the answer is missing. */
   isCut?: boolean;
   /** Hears what will be in the file. */
@@ -130,7 +128,7 @@ interface Making extends Pick<Files, "onlyWhole"> {
 }
 
 /** Turns a call of our two tools into a patch. */
-export function toPatch(name: string, given: string, read: ReadFile, { isCut, wrote, onlyWhole }: Making = {}): string {
+export function toPatch(name: string, given: string, read: ReadFile, { isCut, wrote }: Making = {}): string {
   const failed = (problem: string) => JSON.stringify({ name, given, problem } satisfies Failed);
   let input: Record<string, unknown>;
   try {
@@ -157,11 +155,11 @@ export function toPatch(name: string, given: string, read: ReadFile, { isCut, wr
     remember(wanted);
     // Codex only keeps the line ends of Windows in a file that it changes, and not in one that it writes anew. It can't
     // change one that has other characters than UTF-8, or a line end of old Macs.
-    if (file && there!.includes("\r\n") && !onlyWhole && !/[\r\ufffd]/.test(file)) return `${begin}\n${update}${path}\n@@\n${lined("-", file)}${lined("+", wanted)}${toTheEnd}${end}`;
+    if (file && there!.includes("\r\n") && !/[\r\ufffd]/.test(file)) return `${begin}\n${update}${path}\n@@\n${lined("-", file)}${lined("+", wanted)}${toTheEnd}${end}`;
     return whole(wanted);
   }
   if (typeof old !== "string" || typeof fresh !== "string") return failed("old_text or new_text is missing.");
-  if (file === undefined) return failed(`There is no file ${path} in your folder, or it is too large for this tool. Look with a command. If it is there, change it with a command too. If it isn't, create it with write_file.`);
+  if (file === undefined) return failed(`There is no file ${path} in your folder, or it is too large for this tool. Look whether it is there. If so, change it with a command. If it isn't, create it with write_file.`);
   if (!old) return failed("old_text is empty. To replace the whole file, use write_file.");
   const [wanted, better] = [old, fresh].map((lines) => lines.replaceAll("\r\n", "\n")) as [string, string];
   const times = file.split(wanted).length - 1;
@@ -171,9 +169,7 @@ export function toPatch(name: string, given: string, read: ReadFile, { isCut, wr
   const plus = lines.fresh || better ? marked("+", lines.fresh) : "";
   // What Codex makes of that patch.
   const result = `${file.slice(0, lines.from)}${plus && `${lines.fresh}\n`}${file.slice(lines.from + lines.old.length + 1)}`;
-  if (onlyWhole && file.includes("\ufffd")) return failed(`${path} has characters that this tool can't read. Change it with a command.`);
   remember(result);
-  if (onlyWhole) return whole(result);
   // Codex takes the first line end of a file for all of them, and this one belongs to an old Mac or a progress bar.
   if (/^[^\r\n]*\r(?!\n)/.test(there!)) return there!.includes("\r\n") ? failed(`${path} has line ends of several kinds. Change it with a command.`) : whole(result);
   return `${begin}\n${update}${path}\n@@\n${marked("-", lines.old)}${plus}${end}`;
@@ -376,11 +372,11 @@ function withReason(name: string, given: string): string {
 }
 
 /** Turns an answer into what Codex expects. */
-export function itemsFor({ text: words, calls, own, isCut }: Answer, route: string, { read, onlyWhole, folder = "", asked }: Files): Record<string, unknown>[] {
+export function itemsFor({ text: words, calls, own, isCut }: Answer, route: string, { read, folder = "", asked }: Files): Record<string, unknown>[] {
   // Codex carries out all calls one after the other, so each has to count with what those before it change.
   const changed = new Map<string, string>();
   const readNow: ReadFile = (path) => changed.get(resolve(folder, path)) ?? read(path);
-  const making = (isLast: boolean): Making => ({ isCut: isCut === true && isLast, onlyWhole, wrote: (path, content) => void changed.set(resolve(folder, path), content) });
+  const making = (isLast: boolean): Making => ({ isCut: isCut === true && isLast, wrote: (path, content) => void changed.set(resolve(folder, path), content) });
   const additions = calls.map(({ id, type, function: called, ...extra }) => extra);
   const hasOwn = Object.keys(own).length > 0 || additions.some((extra) => Object.keys(extra).length > 0);
   const made = (kind: string) => `${kind}_${crypto.randomUUID().replaceAll("-", "")}`;
@@ -395,9 +391,6 @@ export function itemsFor({ text: words, calls, own, isCut }: Answer, route: stri
       const given = (call.function.arguments || "{}").toWellFormed();
       if (name !== "write_file" && name !== "edit_file") return { type: "function_call", ...ids, name, arguments: withReason(name, given) };
       asked?.set(ids.call_id, { name, given });
-      // It would write the file as it is now, and undo what the command does to it.
-      if (onlyWhole && name === "edit_file" && calls.slice(0, index).some((earlier) => !/^(?:write|edit)_file$/.test(nameIn(earlier.function.name))))
-        return { type: "custom_tool_call", ...ids, name: "apply_patch", input: JSON.stringify({ name, given, problem: "Nothing was changed, because a command came before this in the same answer, and it can change the file too. Do this again now, alone." } satisfies Failed) };
       return { type: "custom_tool_call", ...ids, name: "apply_patch", input: toPatch(name, given, readNow, making(index === calls.length - 1)) };
     }),
   ];

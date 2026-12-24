@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { describe, test } from "node:test";
 import { askChat, NoAnswer } from "../src/pool/ask.ts";
 import { shorten, sizeOf } from "../src/pool/fit.ts";
@@ -13,10 +13,8 @@ import { rescued } from "../src/pool/rescue.ts";
 import { knownSources, ownSource, type Source } from "../src/pool/sources.ts";
 import { messagesFor, type Message, type Tool } from "../src/pool/translate.ts";
 import { changePool } from "../src/pool/words.ts";
-import { asksFirst } from "../src/providers/codex.ts";
 import { openPool } from "../src/providers/pool.ts";
 import { risks } from "../src/risk.ts";
-import { findExecutable } from "../src/which.ts";
 import { fakeChat } from "./fake-models.ts";
 import { free, hurry, memoryKeys, once, openPoolWith, pass, question, said, service, work, type Reply } from "./fake-services.ts";
 import { putFiles, setup } from "./setup.ts";
@@ -639,9 +637,7 @@ describe("free pool: the files of an agent", { concurrency: true, timeout: 90_00
     const { outcome, cwd, last } = await work(openPoolWith(t, [free("one", url)]), { "a.js": "f(a, b);\n", "win.bat": "1\r\n2\r\n3\r\n4\r\n", "old.txt": "old\n" });
     assert.equal(outcome, "completed", last);
     const contents = ["a.js", "new.txt", "win.bat", "old.txt"].map((name) => readFileSync(join(cwd, name), "utf8"));
-    // An older Windows only takes whole files, and Codex writes those with the line ends of all others.
-    const end = (await asksFirst(process.env, findExecutable("codex", resolve("node_modules/.bin")))) ? "\n" : "\r\n";
-    assert.deepEqual(contents, ["f(A, B);\n", "one\nthree\n", ["1", "2", "5", ""].join(end), "fresh\n"], JSON.stringify(asked.at(-1)!.body.messages));
+    assert.deepEqual(contents, ["f(A, B);\n", "one\nthree\n", "1\r\n2\r\n5\r\n", "fresh\n"], JSON.stringify(asked.at(-1)!.body.messages));
     assert.deepEqual(asked[1]!.body.messages.find(({ tool_calls }: Message) => tool_calls).tool_calls.map(({ function: { name } }: any) => name), ["edit_file", "edit_file", "write_file", "edit_file", "write_file", "write_file"]);
   });
 
@@ -661,7 +657,7 @@ describe("free pool: the files of an agent", { concurrency: true, timeout: 90_00
     const read = (name: string) => readFileSync(join(cwd, name), "utf8");
     const answers = asked.at(-1)!.body.messages.filter(({ role }: Message) => role === "tool").map(({ content }: Message) => content);
     assert.deepEqual(["latin.txt", "empty.txt", "emptied.txt", "twice.txt", "last.txt"].map(read), ["new\n", "", "", "one\ntwo\n", "a\n"], JSON.stringify(answers));
-    assert.match(read("both.txt"), /^1\r?\n2\r?\n$/);
+    assert.equal(read("both.txt"), "1\r\n2\r\n");
     assert.match(answers[7], /or it is too large for this tool.*change it with a command/);
     assert.match(answers[8], /half of a character/);
     assert.ok(!existsSync(join(cwd, "half.js")));

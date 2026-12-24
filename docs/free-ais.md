@@ -63,7 +63,7 @@ Codex, in its sandbox  →  a switchboard on this computer  →  the first AI th
 - **Your keys** are in the keychain of macOS or Linux, or in a file that Windows locks to your account. Teletraan I puts one into the request to its own service, and nowhere else. A key belongs to one address: when you add a service again with another address, it needs its key again. When you take a service out, its key goes too. Agents and their commands never see one, and none is ever in the log.
 - **Codex gets a home of its own**, in `~/.teletraan/codex`. Your own account and settings for Codex have no part in this.
 - **Little about you goes along.** Codex usually tells the model a list of folders on your computer. That is switched off here.
-- **On an older Windows**, where Codex has no sandbox, each command asks you first, as with Codex itself. Files that an AI changes there get the line ends of other systems (LF).
+- **On an older Windows**, where Codex has no sandbox, each command asks you first, as with Codex itself. To look at the files in its copy and to change them, an AI needs no command.
 - **It says who does the work**: "Works with qwen3.5:4b on this computer, in Ollama." You see each change to another AI, and why.
 - **A free service sees what the agent reads**, as any AI does. It also gets the notes that Teletraan I keeps, for this project and for all of your projects. The question before an AI may learn from a project says so. For work that must stay with you, take the services out of the pool and leave the AIs on your own computer in it.
 

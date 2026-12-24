@@ -20,7 +20,7 @@ const tokenName = "TELETRAAN_POOL_TOKEN";
 const instructions = (isOpen: boolean) => `You are a coding agent. You work in a copy of the person's project, which is your current folder, and you go on until the task is done.
 
 You act through tools, and only what you do with them counts:
-- exec_command runs a command in your folder. Use it to look around, to read files, and to run tests.
+${isOpen ? "- list_files, read_file and search_files show what is in your folder.\n- exec_command runs a command there, such as the tests." : "- exec_command runs a command in your folder. Use it to look around, to read files, and to run tests."}
 - write_file creates a file, or replaces all of it. edit_file changes a part of one.
 
 How to work:
@@ -31,7 +31,7 @@ How to work:
 
 Do one step at a time, and wait for its answer. If something fails, read the error and try another way. Don't ask the person for what you can find out yourself.
 
-${isOpen ? "The person is asked before each command runs. So run only what the task needs, and use write_file and edit_file to change files, because that asks nobody." : "Commands run in a sandbox. They can change files in your folder, but they can't change anything else, and most of the network is closed. You don't need a permission for work in your folder."}`;
+${isOpen ? "The person is asked before each command runs. So run only what the task needs, and use the other tools to look at files and to change them, because those ask nobody." : "Commands run in a sandbox. They can change files in your folder, but they can't change anything else, and most of the network is closed. You don't need a permission for work in your folder."}`;
 
 /** Where it is. What Codex says about this itself is long, and it lists folders of the person that no service needs to know of. */
 const whereabouts = (cwd: string) =>
@@ -86,6 +86,7 @@ export function openPool(pool = new Pool(), folder = join(homedir(), ".teletraan
     about: "free AIs that the person connected. They cost nothing, but most are weaker and slower than the others. Give it small, clear tasks",
     canDownload: codex.canDownload,
     asksFirst: codex.asksFirst,
+    looksWithCommands: codex.looksWithCommands,
     isLast: true,
 
     async check(from = process.env): Promise<Readiness> {
@@ -131,9 +132,9 @@ export function openPool(pool = new Pool(), folder = join(homedir(), ".teletraan
       const work = async (): Promise<Outcome> => {
         const wish = options.model;
         const room = await pool.room(wish, abort.signal);
-        // It asks before each command where it has no sandbox, and there it can't read files either.
+        // It asks before each command where it has no sandbox.
         const isOpen = await asksFirst(options.env, options.executable);
-        const answer = pool.open({ room, project: options.origin ?? options.cwd, wish, read: (path) => readInside(options.cwd, path), folder: options.cwd, onlyWhole: isOpen, agree, tell: (text) => options.onEvent({ type: "notice", text }), signal: abort.signal });
+        const answer = pool.open({ room, project: options.origin ?? options.cwd, wish, read: (path) => readInside(options.cwd, path), folder: options.cwd, agree, tell: (text) => options.onEvent({ type: "notice", text }), signal: abort.signal });
         const board = await openSwitchboard((question) => {
           reason = undefined;
           return answer(question);

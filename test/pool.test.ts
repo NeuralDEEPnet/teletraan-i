@@ -329,24 +329,19 @@ describe("free pool: between Codex and other AIs", () => {
     }
   });
 
-  test("where Codex can't read files, it gets them whole, and the AI still sees what it said", () => {
+  test("a change counts for the next one, and the AI still sees what it said", () => {
     const calls = [["edit_file", { path: "a.txt", old_text: "two", new_text: "tea" }], ["edit_file", { path: "a.txt", old_text: "tea", new_text: "$&" }]].map(([name, given]) => ({ id: "", type: "function" as const, function: { name: name as string, arguments: JSON.stringify(given) } }));
     const asked = new Map();
-    const items = itemsFor({ text: "", own: {}, calls }, "x", { read: () => "one\r\ntwo\r\n", onlyWhole: true, asked });
-    assert.deepEqual(items.map(({ input }) => input), ["tea", "$&"].map((word) => `*** Begin Patch\n*** Add File: a.txt\n+one\n+${word}\n*** End Patch`));
+    const items = itemsFor({ text: "", own: {}, calls }, "x", { read: () => "one\r\ntwo\r\n", asked });
+    assert.deepEqual(items.map(({ input }) => input), [["two", "tea"], ["tea", "$&"]].map(([old, fresh]) => `*** Begin Patch\n*** Update File: a.txt\n@@\n-${old}\n+${fresh}\n*** End Patch`));
     const [said] = messagesFor(items, { route: "x", sees: false, asked });
     assert.deepEqual(said!.tool_calls!.map((call) => call.function), calls.map((call) => call.function));
-    // Codex would write the file as it is now, and undo what the command does to it before that.
-    const command = { id: "", type: "function" as const, function: { name: "exec_command", arguments: '{"cmd": "npm run format"}' } };
-    const [, late] = itemsFor({ text: "", own: {}, calls: [command, calls[0]!] }, "x", { read: () => "one\ntwo\n", onlyWhole: true });
-    assert.match(messagesFor([late, { type: "custom_tool_call_output", call_id: late!.call_id, output: "invalid patch" }], { route: "x", sees: false })[1]!.content as string, /^Nothing was changed, because a command came before this/);
-    assert.match(itemsFor({ text: "", own: {}, calls: [command, calls[0]!] }, "x", { read: () => "one\ntwo\n" })[1]!.input as string, /Update File/);
   });
 
   test("a file is the same one, whatever way its path is written", () => {
-    const calls = [["edit_file", { path: join(tmpdir(), "a.txt"), old_text: "1", new_text: "one" }], ["edit_file", { path: "a.txt", old_text: "2", new_text: "two" }]].map(([name, given]) => ({ id: "", type: "function" as const, function: { name: name as string, arguments: JSON.stringify(given) } }));
-    const items = itemsFor({ text: "", own: {}, calls }, "x", { read: () => "1\n2\n", folder: tmpdir(), onlyWhole: true });
-    assert.match(items[1]!.input as string, /\+one\n\+two\n/);
+    const calls = [["edit_file", { path: join(tmpdir(), "a.txt"), old_text: "1", new_text: "one" }], ["edit_file", { path: "a.txt", old_text: "one", new_text: "two" }]].map(([name, given]) => ({ id: "", type: "function" as const, function: { name: name as string, arguments: JSON.stringify(given) } }));
+    const items = itemsFor({ text: "", own: {}, calls }, "x", { read: () => "1\n2\n", folder: tmpdir() });
+    assert.match(items[1]!.input as string, /-one\n\+two\n/);
   });
 
   test("each call gets its answer, also one that was stopped, and only the beginning is an order", () => {
