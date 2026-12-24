@@ -39,7 +39,8 @@ export function installWith({ posix, windows }: { posix: string; windows: string
 /** Also looks where the makers' own installers put their tools. What was open before such an installer ran doesn't know these places. */
 export function lookInNewPlaces(): void {
   const { PATH = "", LOCALAPPDATA } = process.env;
-  const places = [join(homedir(), ".local", "bin"), ...(LOCALAPPDATA ? [join(LOCALAPPDATA, "Programs", "OpenAI", "Codex", "bin")] : [])];
+  const onWindows = [["Programs", "OpenAI", "Codex", "bin"], ["agy", "bin"], ["perplexity", "cli", "current"]];
+  const places = [join(homedir(), ".local", "bin"), ...(LOCALAPPDATA ? onWindows.map((steps) => join(LOCALAPPDATA, ...steps)) : [])];
   process.env.PATH = [...new Set([...PATH.split(delimiter), ...places])].join(delimiter);
 }
 

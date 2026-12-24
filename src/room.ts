@@ -11,11 +11,13 @@ import { openMemory, type Memory } from "./memory.ts";
 import { outputOf } from "./process.ts";
 import { claude } from "./providers/claude.ts";
 import { codex } from "./providers/codex.ts";
+import { gemini } from "./providers/gemini.ts";
+import { perplexity } from "./providers/perplexity.ts";
 import { isOpen, markOpen, readRecords, saveRecord, type EarlierRoom } from "./records.ts";
 import type { Provider } from "./types.ts";
 import { commonDirsOf } from "./workspace.ts";
 
-export const providers: Provider[] = [claude, codex];
+export const providers: Provider[] = [claude, codex, gemini, perplexity];
 
 /** What Teletraan I keeps on this computer. */
 export const folder = join(homedir(), ".teletraan");

@@ -10,6 +10,7 @@ const ways: Partial<Record<NewPart["id"], [label: string, open: () => void]>> = 
   talk: ["Try it", () => change({ dialog: "talk" })],
   race: ["Start one", () => change({ dialog: "launch", isRace: true })],
   memory: ["Open it", showMemory],
+  plans: ["Show them", () => change({ dialog: "tools" })],
 };
 
 const row = ({ id, title, text }: NewPart) => {

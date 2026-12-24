@@ -1,6 +1,8 @@
 import { nothingLeft } from "./folder.ts";
-import type { Outcome } from "./types.ts";
+import type { Outcome, Provider } from "./types.ts";
 import type { Workspace } from "./workspace.ts";
+
+type Tool = Pick<Provider, "commands">;
 
 // On a Mac, some programs check certificates with the system, which doesn't know our gate for packages.
 const onMac = `

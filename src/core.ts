@@ -77,6 +77,8 @@ const sameness = ({ workspace }: Agent, { detail, cwd }: ApprovalRequest) => JSO
 /** The last thing that an agent said. */
 const lastWords = ({ agent, talk }: Job) => talk.findLast(({ from }) => from === agent.name)?.text;
 
+const idsOf = (providers: Provider[]) => providers.map(({ id }) => id);
+
 /** Whether it has work to do, now or when there is room. */
 export const isBusy = (agent: Agent): boolean => agent.state === "waiting" || agent.state === "working";
 
@@ -91,10 +93,13 @@ export interface Tool {
   asksFirst?: boolean;
 }
 
+/** Whether each of its commands asks first on this computer. */
+const asksFirstHere = async ({ commands, asksFirst }: Provider): Promise<boolean> => commands === "ask" || ((await asksFirst?.()) ?? false);
+
 export const lookAt = (providers: Provider[]): Promise<Tool[]> =>
   Promise.all(providers.map(async (provider) => {
     const readiness = await provider.check();
-    return { provider, readiness, asksFirst: readiness.state === "not installed" ? undefined : ((await provider.asksFirst?.()) ?? false) };
+    return { provider, readiness, asksFirst: readiness.state === "not installed" ? undefined : await asksFirstHere(provider) };
   }));
 
 let gate: Promise<Gate> | undefined;
@@ -202,6 +207,8 @@ interface Job extends Saved, Manner {
   ignored?: Set<string>;
 }
 
+export const cannotLead = ({ id, name }: Provider): string => `${name} can work for Teletraan, but can't run it. To give it one task yourself, type: /launch --tool ${id} <task>`;
+
 /** Runs the agents, holds their requests in one queue, and records everything. Knows nothing about screens. */
 export class ControlRoom {
   readonly #options: RoomOptions;
@@ -243,6 +250,11 @@ export class ControlRoom {
     return lookAt(this.#options.providers);
   }
 
+  /** Whether an agent sees only names in a folder that is too big for a copy, and can ask for parts of it. A tool that only helps has no way to. */
+  seesNames({ provider, onTeam, workspace }: Agent): boolean {
+    return workspace?.parts?.includes(".") === false && !onTeam && !this.#provider(provider).helperOnly;
+  }
+
   get coordinator(): Agent | undefined {
     return this.agents.find((agent) => agent.coordinates);
   }
@@ -269,6 +281,8 @@ export class ControlRoom {
       this.tell(this.coordinator, text, { title, isSpoken, isRace });
       return this.coordinator;
     }
+    const provider = this.#provider(options.provider);
+    if (provider.helperOnly) throw new Error(cannotLead(provider));
     const job = this.#add(title ?? text, { ...options, coordinates: true, isSpoken, isRace });
     if (title) this.#tell(job, text);
     return job.agent;
@@ -302,7 +316,8 @@ export class ControlRoom {
   /** Has an agent work on another tool from its next message on. It keeps its copy, and reads what was said so far. */
   move(agent: Agent, provider: string): void {
     if (agent.state === "working") throw new Error(`${agent.name} is working. Wait until it is finished, or stop it first.`);
-    this.#provider(provider);
+    const target = this.#provider(provider);
+    if (agent.coordinates && target.helperOnly) throw new Error(cannotLead(target));
     // Sessions and models belong to one tool.
     Object.assign(agent, { provider, sessionId: undefined, model: undefined, usedUp: undefined });
     this.#save(this.#job(agent));
@@ -476,9 +491,10 @@ export class ControlRoom {
       const { path, branch, commonDir } = agent.workspace!;
       this.#record(job, { type: "working", path, branch });
       const provider = this.#provider(agent.provider);
-      const asksFirst = (agent.asksFirst = (await provider.asksFirst?.()) ?? false);
+      const asksFirst = (agent.asksFirst = await asksFirstHere(provider));
       const { canDownload = true } = provider;
-      const packages = asksFirst ? undefined : await packagesFor(agent.workspace!, canDownload);
+      // Only a sandbox keeps commands from going around the gate.
+      const packages = asksFirst || provider.commands ? undefined : await packagesFor(agent.workspace!, canDownload);
       const origin = await topOf(agent.repo);
       clock = this.#limit(job);
       do {
@@ -537,13 +553,14 @@ export class ControlRoom {
       if (news) this.#record(job, { type: "notice", text: news });
     };
     await passOn();
-    if (agent.onTeam) return [];
+    // A tool that works elsewhere gets nothing of what is in there.
+    if (agent.onTeam || this.#provider(agent.provider).commands === "elsewhere") return [];
     const teamIsBusy = agent.coordinates && this.busyTeam.length > 0;
     const { base, parts, left, outgrown } = agent.workspace;
     const isBehind = !isNew && job.catchUp && !teamIsBusy;
     const { moved, takenBack, hasMore }: News = (isBehind && (await catchUp(agent.workspace, agent.repo).catch(() => undefined))) || { moved: false, takenBack: [], hasMore: false };
     await passOn();
-    if (agent.workspace.outgrown && !outgrown) this.#record(job, { type: "notice", text: `${agent.repo} is too big to copy by now. ${agent.name} keeps what it has, and asks you for anything else that the work needs.` });
+    if (agent.workspace.outgrown && !outgrown) this.#record(job, { type: "notice", text: `${agent.repo} is too big to copy by now. ${agent.name} keeps what it has${this.seesNames(agent) ? ", and asks you for anything else that the work needs" : ""}.` });
     const latest = (job.title ?? job.inbox.at(-1) ?? "").trim();
     // What came before is merged, so this is something new. Unless it is only a word or two, such as "yes, please".
     if (agent.workspace.base !== base && latest.split(/\s+/).length > 2) {
@@ -552,7 +569,9 @@ export class ControlRoom {
     }
     job.catchUp = false;
     if (!isNew && !moved) return [];
-    if (isNew && parts?.length === 0) {
+    if (isNew && parts?.length === 0 && !this.seesNames(agent)) {
+      this.#record(job, { type: "notice", text: `${agent.repo} is too big to copy, and ${agent.name} has no way to ask you for parts of it. So it starts with an empty folder. If the work needs files of yours, tell Teletraan what you want done. It can ask you for them, and pass them on.` });
+    } else if (isNew && parts?.length === 0) {
       const { system, tools } = programsAround(process.env, {});
       const inThere = [...system, ...tools].filter((place) => (place === resolve(agent.repo) || isInside(resolve(agent.repo), place)) && existsSync(place));
       const readable = inThere.filter((place) => !inThere.some((other) => isInside(other, place)));
@@ -592,17 +611,20 @@ export class ControlRoom {
   async #role(job: Job, asksFirst: boolean, canDownload: boolean): Promise<Pick<RunOptions, "instructions" | "tools"> & { knows: Known; since: string[] }> {
     const { agent, knows: before = { notes: [] } } = job;
     const { parts, left, outgrown } = agent.workspace!;
-    const canAsk = parts !== undefined && !parts.includes(".") && !agent.onTeam;
+    const canAsk = this.seesNames(agent);
     const place: Place = { top: agent.repo, parts, left, outgrown, canAsk };
-    const { camera } = this.#options;
+    const provider = this.#provider(agent.provider);
+    // None of our own tools reach one that only helps.
+    const camera = provider.helperOnly ? undefined : this.#options.camera;
     const tools = [...(this.race?.toolsOf(agent) ?? []), ...(camera ? [pictureTool(this.#album(job, camera))] : []), ...(canAsk ? shelfTools(this.#shelf(job)) : [])];
-    const memory = this.#options.memory?.(agent.repo);
+    // One that works elsewhere gets its task and nothing else, because the person only sees that before it goes out.
+    const memory = provider.commands === "elsewhere" ? undefined : this.#options.memory?.(agent.repo);
     // The work can go on without them.
     const notes = await memory?.read().catch(() => undefined);
     const known = notes && inWords(notes, agent.coordinates);
-    const ready = agent.coordinates ? (await this.tools()).filter(({ readiness }) => readiness.state === "ready").map(({ provider }) => provider.id) : undefined;
+    const ready = agent.coordinates ? (await this.tools()).filter(({ readiness }) => readiness.state === "ready").map(({ provider: { id, about } }) => (about ? `${id} (${about})` : id)) : undefined;
     const knows: Known = { notes: notes ? [...notes.here, ...notes.everywhere].map(({ id }) => id) : before.notes, tools: ready };
-    // Both tools go on with the instructions that a session began with. So what is different now goes along with the next message.
+    // Tools go on with the instructions that a session began with. So what is different now goes along with the next message.
     const isNew = { notes: !isSame(before.notes, knows.notes), tools: before.tools !== undefined && ready !== undefined && !isSame(before.tools, ready) };
     const since = agent.sessionId ? sinceThen(isNew.notes ? known : undefined, isNew.tools ? ready : undefined) : [];
     const setting: Setting = { asksFirst, canDownload, place, canSee: camera !== undefined, known };
@@ -615,7 +637,8 @@ export class ControlRoom {
       tools.unshift(memoryTool(memory, onNote));
     }
     const scores = await this.#options.scores?.(agent.repo).catch(() => undefined);
-    return { instructions: forCoordinator(setting, ready, scores), tools: [...teamTools(this.#team(job), this.#options.providers.map(({ id }) => id)), ...tools], knows, since };
+    const { providers } = this.#options;
+    return { instructions: forCoordinator(setting, ready, scores), tools: [...teamTools(this.#team(job), idsOf(providers), idsOf(providers.filter(({ helperOnly }) => !helperOnly))), ...tools], knows, since };
   }
 
   /** Lets an agent see what it built, and show that to the person. */
@@ -741,7 +764,7 @@ export class ControlRoom {
 
   /** Two different tools if there are two with something left, because each finds other faults. Otherwise the same one twice. */
   async #racingTools(own: string): Promise<string[]> {
-    const ready = (await this.tools()).filter(({ readiness }) => readiness.state === "ready").map(({ provider }) => provider);
+    const ready = (await this.tools()).filter(({ provider, readiness }) => readiness.state === "ready" && !provider.helperOnly).map(({ provider }) => provider);
     const left = await Promise.all(ready.map((provider) => askWhatIsLeft(provider)));
     const usable = ready.filter((_, index) => left[index]?.percent !== 0).map(({ id }) => id);
     return [own, usable.find((id) => id !== own) ?? own];

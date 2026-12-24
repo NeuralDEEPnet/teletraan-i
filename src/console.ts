@@ -1,7 +1,7 @@
 import { parseArgs, stripVTControlCharacters } from "node:util";
 import type { Autopilot } from "./autopilot.ts";
 import { aboutBuild, github, namesOf, outcomeOf, type BuildWatch } from "./builds.ts";
-import { isCutOff, type Agent, type Asked, type ControlRoom, type Entry, type Manner, type Pending, type Tool } from "./core.ts";
+import { cannotLead, isCutOff, type Agent, type Asked, type ControlRoom, type Entry, type Manner, type Pending, type Tool } from "./core.ts";
 import { lastEntries, resultsIn } from "./log.ts";
 import type { Memory, Note, Notes, Scope } from "./memory.ts";
 import { askWhatIsLeft } from "./plan.ts";
@@ -11,7 +11,7 @@ import { removeRecord, type EarlierRoom } from "./records.ts";
 import { nameOf, push, pushCommand, PushProblem, targetOf, unsentOf, type Target } from "./remote.ts";
 import { problemWith, projectAt } from "./folder.ts";
 import { inOnePiece } from "./store.ts";
-import type { Answer } from "./types.ts";
+import type { Answer, Provider } from "./types.ts";
 import { adviceFor, branchOf, changedFiles, changesTo, changeSummary, headOf, isRepo, keepChanges, lastMerge, mergeBranch, newsOf, removeWorkspace, standing, undoMerge, type Workspace } from "./workspace.ts";
 
 export const help = `/next                      what you can do now. To do one of these, type its number
@@ -80,11 +80,13 @@ export const needsYou = (pending: Asked, name: string) =>
   `${describeRequest(name, pending)}\n  /approve ${pending.number}   or   /refuse ${pending.number} <why>`;
 
 /** Which tools ask before every command here, and what the person can do about that. Nothing if none does. */
-export function aboutAsking(tools: { name: string; asksFirst?: boolean }[]): string | undefined {
-  const those = (asks: boolean) => list(tools.filter(({ asksFirst }) => asksFirst === asks).map(({ name }) => name));
-  if (!those(true)) return undefined;
+export function aboutAsking(tools: (Pick<Provider, "name" | "commands"> & Pick<Tool, "asksFirst">)[]): string | undefined {
+  const those = (asks: boolean, commands?: "ask") => list(tools.filter((tool) => tool.asksFirst === asks && tool.commands === commands).map(({ name }) => name));
   const others = those(false) ? ` Agents on ${those(false)} have one, and work on their own.` : "";
-  return `Agents on ${those(true)} ask you before every command, because they have no sandbox here.${others} Windows 11 has one for all of them, from version 24H2 on and with all of its updates. To get it, type "teletraan update" in a terminal. In WSL, they have one too.`;
+  return [
+    those(true) && `Agents on ${those(true)} ask you before every command, because they have no sandbox here.${others} Windows 11 has one for ${those(true)}, from version 24H2 on and with all of its updates. To get it, type "teletraan update" in a terminal. In WSL, they have one too.`,
+    those(true, "ask") && `Agents on ${those(true, "ask")} ask you before every command on any system, because they have no sandbox that Teletraan I can rely on.`,
+  ].filter(Boolean).join("\n") || undefined;
 }
 
 /** One tool, and what to do when it can't be used yet. */
@@ -92,9 +94,10 @@ export function describeTool({ provider: { id, website, installer }, readiness: 
   const about = {
     "ready": `ready${detail ? ` (${clean(detail)})` : ""}`,
     "signed out": `not signed in. To sign in, type: /login ${id}`,
+    "not in this plan": `signed in, but this account can't use it from here. See ${website}`,
     "not installed": `not installed. ${installer ? `To install it, type: /install ${id}` : `Get it from ${website}`}`,
   };
-  return `${id.padEnd(8)}${about[state]}`;
+  return `${id.padEnd(12)}${about[state]}`;
 }
 
 /** Every build of the person's branch, or why there are none to see. */
@@ -238,9 +241,9 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
   };
   /** What a new agent runs on. */
   const pickTool = async () => {
-    const id = chosen ?? (await room.tools()).find(({ readiness }) => readiness.state === "ready")?.provider.id;
+    const id = chosen ?? (await room.tools()).find(({ provider, readiness }) => readiness.state === "ready" && !provider.helperOnly)?.provider.id;
     if (id) return id;
-    throw new Error(`No tool is ready yet.\n${await commands.tools!([])}`);
+    throw new Error(`No tool is ready yet to run Teletraan.\n${await commands.tools!([])}`);
   };
   const withCopy = (name: string | undefined) => {
     const agent = find(name);
@@ -297,7 +300,7 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
     const task = agents.length === 0 ? await lastTime().catch(() => undefined) : undefined;
     // Not awaited, because GitHub can take a while. Without a sign-in, this only looks whether there is one now.
     if (builds.missing || Date.now() - builds.lookedAt > 60_000) void builds.look();
-    tools ??= (await room.tools()).map(({ provider: { id, name, installer }, readiness: { state } }) => ({ id, name, state, canInstall: installer !== undefined }));
+    tools ??= (await room.tools()).map(({ provider: { id, name, installer, helperOnly }, readiness: { state } }) => ({ id, name, state, helperOnly, canInstall: installer !== undefined }));
     const { broken, missing, hasWorkflows } = builds;
     return nextSteps({
       isPlain: !(await isRepo(repo).catch(() => true)), tools: missing === "signed out" && hasWorkflows ? [...tools, { ...github, state: missing, isExtra: true }] : tools, leads: await Promise.all(leads), lastTime: task && short(task, 60),
@@ -337,7 +340,7 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
         const left = tool.readiness.state === "ready" ? await askWhatIsLeft(tool.provider) : undefined;
         return [describeTool(tool), ...(left ? [`${" ".repeat(8)}${clean(left.about)}`] : [])].join("\n");
       });
-      return [...(await Promise.all(rows)), aboutAsking(tools.map(({ provider: { name }, asksFirst }) => ({ name, asksFirst })))].filter(Boolean).join("\n");
+      return [...(await Promise.all(rows)), aboutAsking(tools.map(({ provider: { name, commands }, asksFirst }) => ({ name, commands, asksFirst })))].filter(Boolean).join("\n");
     },
     login: () => "Signing in needs a terminal of its own. Open teletraan first, then type: /login",
     install: () => "Installing a tool needs a terminal of its own. Open teletraan first, then type: /install",
@@ -347,6 +350,7 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
       const found = tools.find(({ provider }) => provider.id === id);
       if (!found) return `Name a tool: ${tools.map(({ provider }) => provider.id).join(" or ")}`;
       if (found.readiness.state !== "ready") return describeTool(found);
+      if (found.provider.helperOnly) return cannotLead(found.provider);
       const { coordinator } = room;
       const { name } = found.provider;
       if (coordinator && coordinator.provider !== id) {
@@ -402,7 +406,7 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
 
     async status() {
       if (room.agents.length === 0) return "No agents yet. Say what you want done.";
-      const rows = room.agents.toSorted((a, b) => Number(b.coordinates) - Number(a.coordinates)).map((agent) => `${agent.name.padEnd(12)}${room.standing(agent).padEnd(11)}${agent.provider.padEnd(8)}${short(agent.task, 60)}`);
+      const rows = room.agents.toSorted((a, b) => Number(b.coordinates) - Number(a.coordinates)).map((agent) => `${agent.name.padEnd(12)}${room.standing(agent).padEnd(11)}${agent.provider.padEnd(12)}${short(agent.task, 60)}`);
       const clashes = (await room.clashes()).map(({ file, names }) => `${names.join(" and ")} both changed ${clean(file)}. Keep one, or have the other redo it.`);
       const known = room.everyTime.map((command) => `Runs without asking, as you said: ${short(command)}`);
       return [...rows, ...clashes, ...known, ...room.pending.map((pending) => needsYou(pending, pending.agent.name))].join("\n");

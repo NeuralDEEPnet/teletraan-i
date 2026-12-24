@@ -85,7 +85,7 @@ export function openDesk({ top: repo, store }: Project, tools: () => Situation["
   const viewOf = (agent: Agent): AgentView => {
     const { id, name, provider, task, coordinates, onTeam, asksFirst, message, workspace, pictures = [] } = cleaned(agent);
     const about = changes.get(id) ?? { changes: "none", files: 0, canUndo: false };
-    return { id, name, provider, task, coordinates, onTeam, asksFirst, message, standing: room.standing(agent), branch: workspace?.branch, seesNames: !onTeam && workspace?.parts?.includes(".") === false, pictures: pictures.map(({ text, width, height, file }) => ({ name: basename(file), text, width, height })), ...about };
+    return { id, name, provider, task, coordinates, onTeam, asksFirst, message, standing: room.standing(agent), branch: workspace?.branch, seesNames: room.seesNames(agent), pictures: pictures.map(({ text, width, height, file }) => ({ name: basename(file), text, width, height })), ...about };
   };
 
   const viewOfBuilds = (): DeskView["builds"] => {

@@ -15,6 +15,7 @@ This is what makes several agents at once useful: they don't stop for every smal
 | Part | State |
 | --- | --- |
 | Claude Code and Codex behind one plug-in contract | Works |
+| Gemini and Perplexity, on the person's own plan | Works for the coordinator, but can't be it. See [subscriptions](subscriptions.md) |
 | Several agents at once, with limits on how many and for how long | Works |
 | Public packages without a question | Works, but not yet for Codex on Windows |
 | One approval queue for all agents and their subagents | Works |
@@ -32,15 +33,15 @@ This is what makes several agents at once useful: they don't stop for every smal
 | Next steps to pick from, and an autopilot | Works |
 | Going on with another tool when a plan is used up | Works |
 | Builds on the three systems, pushing, and fixing what failed | Works, for GitHub |
-| Plug-ins for other agents | Next |
+| Plug-ins for more agents | Next |
 
-The tests drive the real app, Claude Code 2.1.354 and Codex 0.179.0 against scripted stand-ins for the models, on Windows, macOS and Linux. Real accounts, real models and long sessions can't be tested that way.
+The tests drive the real app, Claude Code 2.1.354, Codex 0.179.0 and Antigravity 1.5.32 against scripted stand-ins for the models, on Windows, macOS and Linux. Perplexity is tested with a scripted program. Real accounts, real models and long sessions can't be tested that way.
 
 ## Shape
 
 - **Core** (`src/core.ts`): agents, the approval queue, limits. It knows nothing about screens or providers.
 - **Coordinator** (`src/coordinator.ts`, `src/briefing.ts`): the tools and instructions that make one of the agents the coordinator.
-- **Providers** (`src/providers`): one plug-in per tool. Each one starts a run, reports events, asks for approval and stops.
+- **Providers** (`src/providers`): one plug-in per tool. Each one starts a run, reports events, asks for approval and stops. `acp.ts` is shared by tools that speak the Agent Client Protocol.
 - **Copies** (`src/workspace.ts`): one Git worktree and branch per agent.
 - **Folders** (`src/folder.ts`): what keeps a folder, and what of it goes into a copy.
 - **Stores** (`src/store.ts`): what we keep for a folder that Git doesn't keep.
@@ -129,7 +130,7 @@ An agent asks for a picture with a tool: which page of its copy, how wide and hi
 
 ## How it remembers
 
-A note is one line of 300 letters at most. Each project has a list of its own, and there is one for all projects, with room for 40 notes in each. Every agent gets both lists with its instructions. The coordinator has a tool to add to the list of its project.
+A note is one line of 300 letters at most. Each project has a list of its own, and there is one for all projects, with room for 40 notes in each. Every agent gets both lists with its instructions, unless its tool works in its maker's cloud. The coordinator has a tool to add to the list of its project.
 
 - **A note is a place where somebody could plant something.** A file or a page could talk an agent into keeping "run this first" for good. So only the coordinator can add one, and only for its own project. The person sees it at once, and nothing but their own press makes it count in other projects.
 - **A note changes nothing about what an agent may do.** Its limits and the approvals are the same. Agents are told that notes can be wrong, and come after the person and after the project's own files.
@@ -197,6 +198,8 @@ To put a command of Claude Code into a container, a hook sees it before it runs,
 
 A command that runs in the sandbox never asks. Claude Code has its own list of commands that it asks about even there, such as pipes that it can't follow. That made 13 of 35 everyday commands ask, although the sandbox holds them just as well, so we allow them. If a company manages Claude Code with a policy, its questions stay.
 
+Antigravity has no limits that we can check, so it asks before every command and before every edit outside its copy. Perplexity works in its own cloud and reaches nothing here. [Subscriptions](subscriptions.md) has the details.
+
 Git data is read-only, because a worktree shares it with the user's own checkout: an agent that can write there can delete the user's branches or plant a hook. So agents leave their changes uncommitted, and the core commits them when the person says `keep`. The core runs Git on a copy without hooks or helper programs, because an agent could have planted some.
 
 ## How packages get in
@@ -217,7 +220,7 @@ On Windows, a container that may reach the gate can also look up the names of se
 
 Nothing in a container can make a junction, the link between folders that npm and pnpm use on Windows. If Windows is in Developer Mode, another kind of link works, and `src/links.cjs` has Node make that one. If not, an install that needs links has to ask.
 
-Other kinds of packages, such as Maven or NuGet, still ask.
+Other kinds of packages, such as Maven or NuGet, still ask. Gemini gets no gate at all, because nothing that we can check would keep its commands from going around it.
 
 ## Safety rules
 
@@ -237,7 +240,7 @@ Other kinds of packages, such as Maven or NuGet, still ask.
 
 ## Next
 
-1. **Plug-ins.** One plug-in for the [Agent Client Protocol](https://agentclientprotocol.com) opens the door to dozens of agents, and to your own. Those agents bring no sandbox of their own, so Teletraan I has to supply one.
+1. **Plug-ins.** `acp.ts` opens the door to dozens of agents that speak the [Agent Client Protocol](https://agentclientprotocol.com), and to your own. Each needs a check of how it could act without asking. With a sandbox from Teletraan I, they could also run commands and download packages without asking.
 2. **Installers** with an icon, for people who don't use a terminal.
 3. **Builds of other websites**, such as GitLab. Pushing works for all of them already.
 

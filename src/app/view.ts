@@ -27,6 +27,10 @@ export interface ToolsView {
 export interface ToolView {
   id: string;
   name: string;
+  /** Set when its commands don't run in a sandbox that we can check. */
+  commands?: "ask" | "elsewhere";
+  /** Set when it can work for Teletraan I, but not run it. */
+  helperOnly?: true;
   state: Readiness["state"] | "looking";
   /** What kind of account it uses, or what went wrong. */
   detail?: string;

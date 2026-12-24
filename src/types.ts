@@ -103,7 +103,7 @@ export interface AgentRun {
 
 /** Whether a provider's own program can be used right now. */
 export interface Readiness {
-  state: "ready" | "signed out" | "not installed";
+  state: "ready" | "signed out" | "not in this plan" | "not installed";
   /** What kind of account it uses, or what went wrong. */
   detail?: string;
 }
@@ -122,6 +122,17 @@ export interface Provider {
   id: string;
   /** What people call it. */
   name: string;
+  /** The command that starts it, if that is not the id. */
+  program?: string;
+  /** What the coordinator must know before it gives this tool a task. */
+  about?: string;
+  /**
+   * Set when its commands don't run in a sandbox that we can check, on any computer. "ask": each one needs a yes first.
+   * "elsewhere": they run in its maker's cloud, and reach nothing here.
+   */
+  commands?: "ask" | "elsewhere";
+  /** Set when it can work for the coordinator, but can't be it. */
+  helperOnly?: true;
   /** Where the person gets the provider's own program. */
   website: string;
   /** The maker's own installer, as one line for the shell of each system. */

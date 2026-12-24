@@ -116,12 +116,18 @@ export const coordinator = () => agents().find((agent) => agent.coordinates);
 /** The agent whose panel is open. None while the builds are. */
 export const selected = () => (ui.selected === "builds" && view.desk?.builds ? undefined : agents().find((agent) => agent.id === ui.selected) ?? coordinator());
 export const requestsOf = (agent: AgentView | undefined): RequestView[] => view.desk?.requests.filter((request) => request.agent === agent?.id) ?? [];
-/** Whether there is a tool that agents can run on. */
-export const isAnyReady = () => view.tools.some(({ state }) => state === "ready");
+/** The tools that Teletraan I itself can run on now. */
+export const mainTools = () => view.tools.filter(({ state, helperOnly }) => state === "ready" && !helperOnly);
+export const isAnyReady = () => mainTools().length > 0;
 /** Whether it is not known yet if there is one. */
-export const isLooking = () => !isAnyReady() && (view.tools.length === 0 || view.tools.some(({ state }) => state === "looking"));
+export const isLooking = () => !isAnyReady() && (view.tools.length === 0 || view.tools.some(({ state, helperOnly }) => state === "looking" && !helperOnly));
+/** Whether a sign-in is all that is missing. */
+export const canSignIn = () => view.tools.some(({ state, helperOnly }) => state === "signed out" && !helperOnly);
 /** What a person without such a tool has to do. */
-export const firstTitle = () => isLooking() ? "Looking for your tools" : (view.tools.some(({ state }) => state === "signed out") ? "First, sign in once" : "First, get a tool");
+export const firstTitle = () => isLooking() ? "Looking for your tools" : canSignIn() ? "First, sign in once" : "First, get a tool";
+/** The tools that Teletraan I can run on, or those that only help it, by name. */
+export const toolNames = (type: "conjunction" | "disjunction", areHelpers: boolean) =>
+  new Intl.ListFormat("en", { type }).format(view.tools.filter(({ helperOnly = false }) => helperOnly === areHelpers).map(({ name }) => name));
 export const toolName = (id: string) => view.tools.find((tool) => tool.id === id)?.name ?? id;
 
 /** Agents that need the person, the most urgent first. */

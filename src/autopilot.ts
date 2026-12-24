@@ -117,7 +117,7 @@ export class Autopilot {
   /** Goes on with another tool, or once there is something left in a plan again. */
   async #recover(lead: Agent): Promise<void> {
     const { usedUp, provider } = lead;
-    const ready = (await this.#room.tools()).filter(({ readiness }) => readiness.state === "ready").map(({ provider }) => provider);
+    const ready = (await this.#room.tools()).filter(({ provider, readiness }) => readiness.state === "ready" && !provider.helperOnly).map(({ provider }) => provider);
     if (!this.isOn || lead.state !== "failed" || this.plan) return;
     if (usedUp) this.#empty.set(provider, usedUp.until ? Date.parse(usedUp.until) : Infinity);
     else if (++this.#failures === 1) return this.#prepare("Try again", Date.now() + (this.#options.pause ?? 10) * 1000, () => this.#room.tell(lead, "Try again.", { by: "Autopilot" }));

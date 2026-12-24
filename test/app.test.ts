@@ -118,7 +118,7 @@ describe("app", { concurrency: 2, timeout: 300_000, skip }, () => {
     const [git = ""] = execFileSync(process.platform === "win32" ? "where" : "which", ["git"]).toString().split(/\r?\n/);
     const { app, page } = await startWith({ ...env, [terminalMark]: "1", PATH: dirname(git) });
     await page.getByRole("heading", { name: "First, get a tool" }).waitFor();
-    await page.getByText("Teletraan I has no account of its own.").waitFor();
+    await page.getByText("Teletraan I has no account of its own. It runs on Claude Code or Codex, with your own subscription, and one is enough. Gemini and Perplexity can help it then.").waitFor();
     await page.getByRole("heading", { name: "Then, choose a folder" }).waitFor();
     await app.close();
 

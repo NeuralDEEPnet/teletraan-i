@@ -241,9 +241,9 @@ async function login(name: string | undefined): Promise<string> {
   const tools = await room.tools();
   const wanted = tools.filter(({ provider, readiness }) => (name ? provider.id === name : readiness.state === "signed out"));
   if (name && wanted.length === 0) return `Name a tool: ${providers.map(({ id }) => id).join(" or ")}`;
-  await handTo(wanted.filter(({ readiness }) => readiness.state !== "not installed").map(({ provider: { id, name, signIn } }) => ({
+  await handTo(wanted.filter(({ readiness }) => readiness.state !== "not installed").map(({ provider: { id, name, program = id, signIn } }) => ({
     about: `Signing in to ${name}. This is its own program. Teletraan I doesn't see what you type here.`,
-    command: [...commandFor(id), ...signIn],
+    command: [...commandFor(program), ...signIn],
   })));
   return desk.run(["tools"]);
 }
@@ -333,9 +333,10 @@ if (terminal) {
 async function begin(): Promise<void> {
   // The list also depends on the builds, but it doesn't wait long for GitHub.
   const looked = Promise.race([builds.look(), sleep(4000)]);
-  const states = (await room.tools()).map(({ readiness }) => readiness.state);
+  const states = (await room.tools()).flatMap(({ provider, readiness }) => (provider.helperOnly ? [] : readiness.state));
   const first = states.includes("signed out") ? "First, sign in once." : "First, get a tool, and sign in to it once.";
-  if (!states.includes("ready")) print(`\n${styleText("bold", first)} Teletraan I has no account of its own. It runs on the tools of\nyour own subscriptions, and one is enough. Each signs in with its own program, in your browser.\n`);
+  const named = (type: "conjunction" | "disjunction", areHelpers: boolean) => new Intl.ListFormat("en", { type }).format(providers.filter(({ helperOnly = false }) => helperOnly === areHelpers).map(({ name }) => name));
+  if (!states.includes("ready")) print(`\n${styleText("bold", first)} Teletraan I has no account of its own. It runs on ${named("disjunction", false)},\nwith your own subscription, and one is enough. ${named("conjunction", true)} can help it then. Each signs in with\nits own program, in your browser.\n`);
   print(await desk.run(["tools"]));
   await looked;
   if (builds.latest && builds.latest.state !== "passed") print(clean(outcomeOf(builds.latest)));

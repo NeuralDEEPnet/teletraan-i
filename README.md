@@ -47,6 +47,13 @@ It leads you through what is still missing, one step at a time:
 
 One tool is enough. With both, Teletraan I can have one check what the other wrote, and carry on with the other when one reaches its usage limit.
 
+Two more can work for it, on the subscriptions you already have:
+
+- **Gemini**, through Google's [Antigravity CLI](https://antigravity.google/docs/getting-started?tab=cli). It writes code like the others, but asks before every command.
+- **Perplexity**, through its [own CLI](https://github.com/perplexityai/perplexity) on a Pro or Max plan. It does research with sources, and asks before each use.
+
+To get one, open your tools in the app and press "Install it", or type `/install gemini` or `/install perplexity`. [Using the subscriptions you already pay for](docs/subscriptions.md) says how this works, and which others could follow.
+
 ### Any folder
 
 - **A project with Git:** agents start from your last commit, and their work comes back as a merge into the branch you are on.
@@ -135,7 +142,7 @@ The pages open in a window that nobody sees, and that has no way to the internet
 
 ## Memory
 
-You should have to say things only once. When you correct Teletraan I or tell it how you want something done, or when it finds out the hard way how your project works, it keeps a short note. Every agent in that project reads the notes before it starts, on Claude Code and on Codex.
+You should have to say things only once. When you correct Teletraan I or tell it how you want something done, or when it finds out the hard way how your project works, it keeps a short note. Every agent in that project reads the notes before it starts, on Claude Code, Codex and Gemini. Only Perplexity doesn't get them, because it works in its maker's cloud.
 
 - **You see each note** the moment it is made, with a button to forget it. **Memory**, or the key `I`, shows them all.
 - **Add your own** there, with `/remember` in a terminal, or out loud: "Remember that prices are in cents."
@@ -236,7 +243,7 @@ Four agents work at once, and the rest wait in line. Each may work for an hour o
 
 With Git, a copy starts from your last commit, so commit first if an agent should see your latest changes. Once you have merged what Teletraan I made, its next job starts from your newest commit. Without Git, it starts from your folder as it is at that moment.
 
-Agents download public packages by themselves. That works for npm, pnpm, Yarn, Bun, pip, uv, Cargo, Go and Ruby. They ask for private ones that are not in your cache yet, and for other kinds, such as Maven or NuGet. On Windows, Codex asks before every download.
+Agents on Claude Code and Codex download public packages by themselves. That works for npm, pnpm, Yarn, Bun, pip, uv, Cargo, Go and Ruby. They ask for private ones that are not in your cache yet, and for other kinds, such as Maven or NuGet. On Windows, Codex asks before every download.
 
 ## What an agent can do
 
@@ -256,6 +263,7 @@ Agents download public packages by themselves. That works for npm, pnpm, Yarn, B
 - **Only you can approve.** Teletraan I runs under the same limits as its agents, and it can't answer a request for them.
 - **No answer means no.** Without a person at the app or a real terminal, every request is refused.
 - **Your own settings don't loosen this.** Your Claude Code settings, hooks, skills, plugins and MCP servers are not loaded, and neither are the repo's. For Codex, your model and sign-in settings count, but your approval, sandbox, hook and MCP settings don't.
+- **Gemini and Perplexity have other limits.** Gemini asks before every command, also to download packages. Perplexity asks before each use, and reaches nothing on your computer. More is in [docs/subscriptions.md](docs/subscriptions.md).
 - **Everything is logged** in `~/.teletraan/audit.jsonl`, on your computer only. The log holds commands and answers in full, which can include secrets, so treat it as private. Teletraan I itself has no telemetry.
 
 ### Limits to know about
@@ -280,11 +288,11 @@ npm test
 npm run app
 ```
 
-The tests drive the real app, Claude Code and Codex against a scripted stand-in for the models, so they need no account and cost nothing. Claude Code must be on your `PATH`.
+The tests drive the real app, Claude Code, Codex and Antigravity against a scripted stand-in for the models, so they need no account and cost nothing. Claude Code must be on your `PATH`. The Antigravity tests are skipped if `agy` is not.
 
 ## License
 
-[Apache 2.0](LICENSE). Claude Code, the Claude Agent SDK and Codex have their own licenses and terms. This project is not affiliated with or endorsed by their makers.
+[Apache 2.0](LICENSE). Claude Code, the Claude Agent SDK, Codex, Antigravity and the Perplexity CLI have their own licenses and terms. This project is not affiliated with or endorsed by their makers.
 
 What it takes to talk isn't part of this project. The app gets it from its makers when you ask for that:
 

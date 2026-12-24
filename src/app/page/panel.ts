@@ -1,7 +1,7 @@
 import { h, type ComponentChild } from "preact";
 import type { Entry } from "../../core.ts";
 import type { Answer } from "../../types.ts";
-import type { AgentView, ChangeView, RequestView } from "../view.ts";
+import type { AgentView, ChangeView, RequestView, ToolView } from "../view.ts";
 import { bring } from "./acts.ts";
 import { buildsPanel } from "./builds.ts";
 import { gallery, thumb } from "./gallery.ts";
@@ -218,32 +218,61 @@ function changesTab(agent: AgentView): ComponentChild {
 
 // ---------- What it may do ----------
 
+const othersKeys = "See the keys of other services";
+
+type Limits = Record<"may" | "asks" | "cant", (string | false)[]>;
+
+/** What holds for a tool whose commands run on this computer, in a sandbox or each with a yes. */
+function limitsHere({ asksFirst, seesNames }: AgentView, downloads: boolean): Limits {
+  return {
+    may: [
+      "Read and change the files in its own copy of the project",
+      seesNames && "See the names, sizes and dates of what is in your folder",
+      ...(asksFirst ? ["Read files on this computer"] : ["Run commands in there", downloads && "Download public packages, such as with npm", "Read your development tools and downloaded packages"]),
+    ],
+    asks: [
+      asksFirst === true && "Runs any command",
+      downloads && !asksFirst ? "Uses the network for anything else" : "Uses the network",
+      seesNames && "Gets a copy of something in your folder",
+      "Does anything outside its copy",
+    ],
+    cant: [
+      view.desk!.project.isPlain ? "Change your own files" : "Change your own files or your Git branches",
+      !asksFirst && (seesNames ? "Read the rest of your files, apart from places where programs are" : "Look into the rest of your home folder"),
+      othersKeys,
+    ],
+  };
+}
+
+const limitsWithoutSandbox: Record<NonNullable<ToolView["commands"]>, Limits> = {
+  // A command that the person approves has all of their rights.
+  ask: {
+    may: ["Read the files in its own copy of the project, and change all but hidden ones", "Search the web"],
+    asks: ["Runs any command, which then has your own rights", "Downloads packages", "Reads or changes anything outside its copy"],
+    cant: [othersKeys],
+  },
+  elsewhere: {
+    may: ["Work on a question that you approved, in its maker’s cloud"],
+    asks: ["Gets a question, because each one leaves this computer and uses your plan or credits"],
+    cant: ["Read or change anything on this computer", othersKeys],
+  },
+};
+
 function limitsTab(agent: AgentView): ComponentChild {
-  const { asksFirst } = agent;
-  const known = view.desk?.everyTime ?? [];
-  const tool = view.tools.find(({ id }) => id === agent.provider);
-  const downloads = tool?.canDownload !== false;
+  const { detail, commands, canDownload } = view.tools.find(({ id }) => id === agent.provider) ?? {};
+  const { may, asks, cant } = commands ? limitsWithoutSandbox[commands] : limitsHere(agent, canDownload !== false);
+  const known = commands === "elsewhere" ? [] : view.desk?.everyTime ?? [];
+  const list = (title: string, items: ComponentChild[]) => [h("h4", null, title), h("ul", null, items.filter(Boolean).map((item) => h("li", null, item)))];
   return h("div", { class: "limits" },
-    h("h4", null, "It may, without asking"),
-    h("ul", null,
-      h("li", null, "Read and change the files in its own copy of the project"),
-      agent.seesNames && h("li", null, "See the names, sizes and dates of what is in your folder"),
-      asksFirst ? h("li", null, "Read files on this computer") : [
-        h("li", null, "Run commands in there"),
-        downloads && h("li", null, "Download public packages, such as with npm"),
-        h("li", null, "Read your development tools and downloaded packages"),
-      ]),
+    list("It may, without asking", may),
     known.length > 0 && [
-      h("h4", null, "It may, because you said “every time”"),
-      h("ul", null, known.map((command) => h("li", null, h("code", null, firstLine(command))))),
+      list("It may, because you said “every time”", known.map((command) => h("code", null, firstLine(command)))),
       h("button", { class: "small", onClick: () => void run("forget") }, "Ask me again about these"),
     ],
-    h("h4", null, "It must ask you before it"),
-    h("ul", null, asksFirst && h("li", null, "Runs any command"), h("li", null, downloads ? "Uses the network for anything else" : "Uses the network"), agent.seesNames && h("li", null, "Gets a copy of something in your folder"), h("li", null, "Does anything outside its copy")),
-    h("h4", null, "It can’t"),
-    h("ul", null, h("li", null, view.desk?.project.isPlain ? "Change your own files" : "Change your own files or your Git branches"), !asksFirst && h("li", null, agent.seesNames ? "Read the rest of your files, apart from places where programs are" : "Look into the rest of your home folder"), h("li", null, "See the keys of other services")),
+    list("It must ask you before it", asks),
+    list("It can’t", cant),
     h("h4", null, "Sign-in"),
-    h("p", null, `It uses your own ${toolName(agent.provider)}${tool?.detail ? ` (${tool.detail})` : ""}. Teletraan I never sees the password.`));
+    h("p", null, `It uses your own ${toolName(agent.provider)}${detail ? ` (${detail})` : ""}. Teletraan I never sees the password.`));
 }
 
 // ---------- The panel ----------

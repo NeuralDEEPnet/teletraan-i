@@ -235,7 +235,7 @@ function openWindow(repo?: string): void {
     if (!isStaying()) return "";
     if (mended) void dialog.showMessageBox(window, { type: "info", message: mended });
     window.setTitle(`${nameOf(top)} - Teletraan I`);
-    const tools = () => toolbox.view().tools.flatMap(({ id, name, state, installLine }) => (state === "looking" ? [] : { id, name, state, canInstall: installLine !== undefined }));
+    const tools = () => toolbox.view().tools.flatMap(({ id, name, state, helperOnly, installLine }) => (state === "looking" ? [] : { id, name, state, helperOnly, canInstall: installLine !== undefined }));
     open.desk = openDesk(project, tools, {
       onEntry(entry) {
         fresh.push(entry);

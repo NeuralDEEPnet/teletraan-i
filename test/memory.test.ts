@@ -131,6 +131,33 @@ describe("memory", { concurrency: 4, timeout: 60_000 }, () => {
     assert.doesNotMatch(helper.instructions!, /races in this project/);
   });
 
+  test("what a tool that only helps gets to know depends on where it works", async (t) => {
+    const { repo, worktrees, folder, memory } = open(t);
+    t.after(() => room.stopAll());
+    const [here, elsewhere] = [puppet(), puppet()];
+    const helperOnly = true as const;
+    const room = new ControlRoom({
+      providers: [{ ...here.provider, id: "here", helperOnly, commands: "ask" }, { ...elsewhere.provider, id: "elsewhere", helperOnly, commands: "elsewhere" }], record: () => {}, attended: true, worktrees,
+      memory: (project) => openMemory(folder, project), camera: { look: () => Promise.reject(new Error("Nobody can see this")) },
+    });
+    await memory.add("Prices are in cents", { isOwn: true });
+    const agents = ["here", "elsewhere"].map((provider) => room.launch("Look at the page", { provider, repo }));
+    await until(() => here.runs.length + elsewhere.runs.length === 2);
+    const [near, far] = [here.runs[0]!.options, elsewhere.runs[0]!.options];
+    assert.match(near.instructions!, /- Prices are in cents/);
+    assert.doesNotMatch(far.instructions!, /Prices/, "that would leave this computer unseen");
+    for (const { tools, instructions } of [near, far]) assert.deepEqual([tools, instructions!.includes("take_picture")], [undefined, false], "none of our tools reach it");
+
+    here.runs[0]!.finish();
+    elsewhere.runs[0]!.finish();
+    await until(() => agents.every(({ state }) => state === "completed"));
+    await memory.add("The page is in German", { isOwn: true });
+    agents.forEach((agent) => room.tell(agent, "Look again"));
+    await until(() => here.runs.length + elsewhere.runs.length === 4);
+    assert.match(here.runs[1]!.options.prompt, /^Look again\n\nThe notes have changed[^]*The page is in German/);
+    assert.equal(elsewhere.runs[1]!.options.prompt, "Look again");
+  });
+
   test("who goes on with a session hears what is different since, and only that", async (t) => {
     const { repo, worktrees, folder, memory } = open(t);
     t.after(() => room.stopAll());

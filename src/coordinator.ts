@@ -15,7 +15,8 @@ export interface Team {
 
 const name = z.string().describe("The agent's name, such as Heron");
 
-export const teamTools = (team: Team, tools: string[]): HostTool[] => [
+/** Agents can run on any of these tools, but not every tool can race. */
+export const teamTools = (team: Team, tools: string[], racers: string[]): HostTool[] => [
   {
     name: "start_agent",
     description: "Starts an agent on a task, in its own copy of the repository as yours is now. Returns its name at once. You are told when it is finished.",
@@ -43,7 +44,7 @@ export const teamTools = (team: Team, tools: string[]): HostTool[] => [
     input: {
       task: z.string().describe("Everything they need to know, and what must be true in the end. They see nothing else, and nobody answers questions"),
       check: z.string().optional().describe("How to see that it works, such as a command to run or steps to take"),
-      tools: z.array(z.enum(tools)).min(2).max(4).optional().describe("What each of them runs on. Leave this out unless the person named tools, or wants more than two"),
+      tools: z.array(z.enum(racers)).min(2).max(4).optional().describe("What each of them runs on. Leave this out unless the person named tools, or wants more than two"),
     },
     run: ({ task, check, tools }) => team.race(task, check, tools),
   },

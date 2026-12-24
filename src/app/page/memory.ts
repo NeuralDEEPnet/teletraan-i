@@ -36,7 +36,7 @@ async function add(event: Event): Promise<void> {
 /** All of it, with what it takes to change it. */
 export const memoryPage = (close: () => void): ComponentChild[] => [
   h("h2", { tabIndex: -1, autofocus: true }, "What Teletraan keeps in mind"),
-  h("p", null, "Every agent reads this before it starts, whatever tool it runs on. Teletraan adds what it learns here, and you can add what you like. A note never allows anything."),
+  h("p", null, "Every agent on this computer reads this before it starts, whatever tool it runs on. Teletraan adds what it learns here, and you can add what you like. A note never allows anything."),
   list("In this project", "here"),
   list("In all of your projects", "everywhere"),
   h("form", { onSubmit: add },

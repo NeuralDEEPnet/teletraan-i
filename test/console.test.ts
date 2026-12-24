@@ -213,6 +213,18 @@ describe("console", { concurrency: 4, timeout: 120_000 }, () => {
     assert.match(await type("/status"), /asks for a command\n {2}\| npm test\n[^]*asks for a command outside its limits\n {2}\| npm publish\n/);
   });
 
+  test("a tool that never has a sandbox asks on every system, and only a sandbox gets the packages", async (t) => {
+    const { type, runs } = open(t, [{ id: "free", name: "Free", commands: "ask" }, { id: "far", name: "Far", commands: "elsewhere" }]);
+    const about = (await type("/tools")).split("\n").filter((line) => /every command/.test(line));
+    assert.deepEqual(about, ["Agents on Free ask you before every command on any system, because they have no sandbox that Teletraan I can rely on."]);
+    await type("/launch --tool free Fix it");
+    await until(() => runs.length === 1);
+    await type("/launch --tool far Look it up");
+    await until(() => runs.length === 2);
+    assert.match(runs[0]!.options.instructions!, /Every command needs the person's approval here/);
+    assert.deepEqual(runs.map(({ options }) => options.packages), [undefined, undefined]);
+  });
+
   test("it always says what comes next, and the ideas come from the coordinator", async (t) => {
     const { type, desk, list, room, runs } = open(t, [{ id: "second", name: "Second" }]);
     assert.deepEqual(await list(), ["Look around, and suggest what to do"]);
@@ -250,6 +262,26 @@ describe("console", { concurrency: 4, timeout: 120_000 }, () => {
     assert.deepEqual(list({ tools: tools("not installed", "ready") }), ["Look around, and suggest what to do"]);
     const extra: Situation["tools"][number] = { id: "github", name: "GitHub", state: "signed out", isExtra: true };
     assert.deepEqual(list({ tools: [...tools("not installed", "ready"), extra] }), ["Look around, and suggest what to do", "Sign in to GitHub, to see your builds"]);
+
+    const withHelper = (one: State, helper: State): Situation["tools"] => tools(one, helper).map((tool) => ({ ...tool, helperOnly: tool.id === "two" }));
+    assert.deepEqual(list({ tools: withHelper("not installed", "ready") }), ["Install One"]);
+    assert.deepEqual(list({ tools: withHelper("signed out", "signed out") }), ["Sign in to One"]);
+    assert.deepEqual(list({ tools: withHelper("ready", "signed out") }), ["Look around, and suggest what to do", "Sign in to Two"]);
+  });
+
+  test("a tool that can only help is never the coordinator", async (t) => {
+    const { type, room, runs } = open(t, [{ id: "second" }, { id: "third", name: "Third", helperOnly: true }]);
+    assert.match(await type("/use third"), /^Third can work for Teletraan, but can't run it\..*\/launch --tool third/);
+    assert.throws(() => room.direct("Renew the page", { provider: "third", repo: "." }), /can't run it/);
+    assert.throws(() => room.direct("The build failed, and here is why.", { provider: "third", repo: "." }, { title: "Fix what failed" }), /can't run it/);
+    await type("/launch --tool third Look it up");
+    assert.equal(room.agents[0]!.provider, "third");
+    await until(() => runs.length === 1);
+    await type("Renew the page");
+    await until(() => runs.length === 2);
+    runs[1]!.finish();
+    await until(() => room.coordinator!.state === "completed");
+    assert.throws(() => room.move(room.coordinator!, "third"), /can't run it/);
   });
 
   test("a merge can be pushed after a look at what goes out, and what fails on GitHub can be fixed from here", async (t) => {
