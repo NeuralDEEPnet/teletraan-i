@@ -292,6 +292,40 @@ export function messagesFor(input: any[], { route, sees }: Listener): Message[] 
 /** Some put more than the name there, such as "functions.exec_command" or a mark of their own format. */
 const nameIn = (name: string) => name.replace(/<\|.*$/s, "").replace(/^functions?[.:]/, "").trim();
 
+const marks = /\[TOOL_CALLS\]|<\|?tool_calls?(?:_begin|_start)?\|?>/;
+/**
+ * Finds calls that ended up in the text, because the program that runs an AI didn't recognize them. Weaker ones do that a lot.
+ * Undefined if there is something like that, but nobody can tell what it wants.
+ */
+export function rescued(answer: Answer, tools: Tool[]): Answer | undefined {
+  const [before = "", ...pieces] = answer.text.split(marks);
+  if (pieces.length === 0 || answer.calls.length > 0) return answer;
+  const calls = pieces.map((piece) => piece.replace(/<\/?\|?\/?tool_calls?(?:_end)?\|?>\s*$/, "").trim()).filter(Boolean).flatMap((piece): (Call | undefined)[] => {
+    const [, named, given = piece] = /^([\w.-]+)\s*(?:\[ARGS\])?\s*(\{[^]*\})$/.exec(piece) ?? [];
+    try {
+      const said = JSON.parse(given);
+      return (named ? [{ name: named, arguments: said }] : [said].flat()).map((call) => {
+        const [name, input] = [nameIn(String(call.name)), call.arguments ?? call.parameters ?? {}];
+        return tools.some((tool) => tool.function.name === name) ? { id: "", type: "function", function: { name, arguments: typeof input === "string" ? input : JSON.stringify(input) } } : undefined;
+      });
+    } catch {
+      return [undefined];
+    }
+  });
+  return calls.length > 0 && calls.every((call) => call !== undefined) ? { ...answer, text: before.trim(), calls } : undefined;
+}
+
+/** A command only leaves the sandbox if the AI can say why. Without a reason, weaker ones ask for that all the time, and the person would have to say no each time. */
+function withReason(name: string, given: string): string {
+  if (name !== "exec_command" || !given.includes("require_escalated")) return given;
+  try {
+    const { sandbox_permissions, justification, ...rest } = JSON.parse(given);
+    return typeof justification === "string" && justification.trim() ? given : JSON.stringify(rest);
+  } catch {
+    return given;
+  }
+}
+
 /** Turns an answer into what Codex expects. */
 export function itemsFor({ text: words, calls, own }: Answer, route: string, read: ReadFile): Record<string, unknown>[] {
   const additions = calls.map(({ id, type, function: called, ...extra }) => extra);
@@ -307,7 +341,7 @@ export function itemsFor({ text: words, calls, own }: Answer, route: string, rea
       const ids = { id: made("fc"), call_id: made("call") };
       return name === "write_file" || name === "edit_file"
         ? { type: "custom_tool_call", ...ids, name: "apply_patch", input: toPatch(name, call.function.arguments, read) }
-        : { type: "function_call", ...ids, name, arguments: call.function.arguments || "{}" };
+        : { type: "function_call", ...ids, name, arguments: withReason(name, call.function.arguments || "{}") };
     }),
   ];
 }

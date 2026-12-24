@@ -762,9 +762,9 @@ export class ControlRoom {
     };
   }
 
-  /** Two different tools if there are two with something left, because each finds other faults. Otherwise the same one twice. */
+  /** Two different tools if there are two good ones with something left, because each finds other faults. Otherwise the same one twice. */
   async #racingTools(own: string): Promise<string[]> {
-    const ready = (await this.tools()).filter(({ provider, readiness }) => readiness.state === "ready" && !provider.helperOnly).map(({ provider }) => provider);
+    const ready = (await this.tools()).filter(({ provider, readiness }) => readiness.state === "ready" && !provider.helperOnly && !provider.isLast).map(({ provider }) => provider);
     const left = await Promise.all(ready.map((provider) => askWhatIsLeft(provider)));
     const usable = ready.filter((_, index) => left[index]?.percent !== 0).map(({ id }) => id);
     return [own, usable.find((id) => id !== own) ?? own];

@@ -12,7 +12,8 @@ import { isHome, problemWith, projectAt } from "./folder.ts";
 import type { Step } from "./next.ts";
 import { openApp } from "./open-app.ts";
 import { homeOf, isInside } from "./reach.ts";
-import { canMakeSandbox, folder, openRoom, providers, sandboxStep } from "./room.ts";
+import { beforeYouConnect } from "./pool/words.ts";
+import { canMakeSandbox, folder, openRoom, pool, providers, sandboxStep } from "./room.ts";
 import { allDone } from "./store.ts";
 import { newParts, newSince } from "./whats-new.ts";
 import { commandFor, installWith, lookInNewPlaces } from "./which.ts";
@@ -106,7 +107,7 @@ const mended = await mendFolder(repo).catch(({ message }: Error) => message);
 clearTimeout(waits);
 if (mended) console.log(`${mended}\n`);
 /** These print something and are finished, also in a terminal. */
-const lookupOnly = ["log", "tools", "clean", "next", "builds"].includes(command[0]!);
+const lookupOnly = ["log", "tools", "clean", "next", "builds"].includes(command[0]!) || (command[0] === "pool" && command[1] !== "add");
 // Only a person at a real terminal can approve anything.
 const terminal = process.stdin.isTTY && !lookupOnly ? createInterface({ input: process.stdin, output: process.stdout, completer: complete }) : undefined;
 /** Whether the terminal's window is closed, or the person pressed Ctrl+D. Then there is nobody to type, and Node takes no more lines. */
@@ -261,7 +262,8 @@ async function install(given: string | undefined): Promise<string> {
   const missing = (await room.tools()).filter(({ provider, readiness }) => readiness.state === "not installed" && provider.installer);
   const [tool] = given ? missing.filter(({ provider }) => provider.id === given) : missing;
   if (!tool) return desk.run(["tools"]);
-  const { name, installer } = tool.provider;
+  const { program, installer } = tool.provider;
+  const name = providers.find(({ id }) => id === program)?.name ?? tool.provider.name;
   const { line, command } = installWith(installer!);
   print(`This is the installer that the makers of ${name} give out:\n  ${line}`);
   const sure = await new Promise<string>((done) => terminal!.question("Run it? [y/N] ", done));
@@ -270,12 +272,72 @@ async function install(given: string | undefined): Promise<string> {
   return desk.run(["tools"]);
 }
 
+/** Reads something that nobody may see on the screen, or find in the terminal's history later. Undefined if the person thinks better of it. */
+function readSecret(question: string): Promise<string | undefined> {
+  process.stdout.write(question);
+  let typed = "";
+  // Takes the keys away from the line that the person usually types into.
+  const usual = process.stdin.listeners("keypress") as ((...args: any[]) => void)[];
+  return new Promise((done) => {
+    const end = (text?: string) => {
+      usual.forEach((listener) => process.stdin.on("keypress", listener));
+      process.stdin.off("keypress", hear);
+      process.stdout.write("\n");
+      done(text?.trim());
+    };
+    const hear = (text: string | undefined, key: { name?: string; ctrl?: boolean }) => {
+      if (key.name === "return" || key.name === "enter") end(typed);
+      else if (key.ctrl && (key.name === "c" || key.name === "d")) end();
+      else if (key.name === "backspace") typed = typed.slice(0, -1);
+      else if (!key.ctrl && text) typed += text;
+    };
+    process.stdin.on("keypress", hear);
+    usual.forEach((listener) => process.stdin.off("keypress", listener));
+  });
+}
+
+/** Connects a service to the free pool. The person reads what it does with their files first, and then gives it their own key. */
+async function connect(id: string | undefined, more: string | undefined): Promise<string> {
+  if (!id) return desk.run(["pool"]);
+  const url = more && /^https?:/i.test(more) ? more : undefined;
+  const source = url ? undefined : await pool.about(id).catch((error: Error) => error);
+  if (source instanceof Error) return source.message;
+  if (more && source && !source.needs) return `Only type: /pool add ${source.id}\nA key has no place in that line, because the line stays on the screen. If you just typed one, delete it in your account there, and make a new one.`;
+  held = [];
+  try {
+    const name = source?.name ?? id;
+    if (source) console.log(["", styleText("bold", name), ...beforeYouConnect(source)].join("\n"));
+    const needsKey = url !== undefined || source!.keyPage !== undefined;
+    let account = url ? undefined : more;
+    if (needsKey) {
+      if (source?.keyPage) console.log(`\nGet a key there, with an account of your own: ${source.keyPage}`);
+      if (source?.needs && !account) account = (await new Promise<string>((done) => terminal!.question(`Your ${source.needs!.name}. ${source.needs!.where}\n> `, done))).trim();
+      console.log(`${source ? "Paste the key" : "If it needs a key, paste it"}. You won't see it, and it goes into this computer's keychain. Then press Enter.`);
+    }
+    const key = needsKey ? await readSecret("Key: ") : "";
+    if (key === undefined || (source?.keyPage && !key)) return "Nothing was connected.";
+    console.log("One moment. This asks whether the key works.");
+    await pool.add(id, { ...(key && { key }), account, url });
+    return `${name} is connected.\n\n${await desk.run(["pool"])}`;
+  } catch (error) {
+    return (error as Error).message;
+  } finally {
+    const missed = held.filter(Boolean);
+    held = undefined;
+    missed.forEach(print);
+  }
+}
+
 /** These need the terminal for themselves. */
-const inTerminal: Record<string, (name?: string) => Promise<string>> = { login, install };
-const act = (words: string[]) => (terminal && Object.hasOwn(inTerminal, words[0]!) ? inTerminal[words[0]!]!(words[1]) : desk.run(words));
+const inTerminal: Record<string, (words: string[]) => Promise<string>> = {
+  login: ([name]) => login(name),
+  install: ([name]) => install(name),
+  pool: ([what, ...words]) => (what === "add" ? connect(words[0], words[1]) : desk.run(["pool", ...(what ? [what, ...words] : [])])),
+};
+const act = ([command = "", ...words]: string[]) => (terminal && Object.hasOwn(inTerminal, command) ? inTerminal[command]!(words) : desk.run([command, ...words]));
 
 /** After these, the person can be at a loss for what to do. */
-const leadsOn = ["changes", "keep", "merge", "push", "builds", "resume", "undo", "use", "install", "login", "stop", "auto", "clean"];
+const leadsOn = ["changes", "keep", "merge", "push", "builds", "resume", "undo", "use", "install", "login", "pool", "stop", "auto", "clean"];
 
 /** Does what a person typed. */
 async function answer(line: string): Promise<void> {
@@ -335,8 +397,8 @@ async function begin(): Promise<void> {
   const looked = Promise.race([builds.look(), sleep(4000)]);
   const states = (await room.tools()).flatMap(({ provider, readiness }) => (provider.helperOnly ? [] : readiness.state));
   const first = states.includes("signed out") ? "First, sign in once." : "First, get a tool, and sign in to it once.";
-  const named = (type: "conjunction" | "disjunction", areHelpers: boolean) => new Intl.ListFormat("en", { type }).format(providers.filter(({ helperOnly = false }) => helperOnly === areHelpers).map(({ name }) => name));
-  if (!states.includes("ready")) print(`\n${styleText("bold", first)} Teletraan I has no account of its own. It runs on ${named("disjunction", false)},\nwith your own subscription, and one is enough. ${named("conjunction", true)} can help it then. Each signs in with\nits own program, in your browser.\n`);
+  const named = (type: "conjunction" | "disjunction", areHelpers: boolean) => new Intl.ListFormat("en", { type }).format(providers.filter(({ helperOnly = false, setUp }) => helperOnly === areHelpers && !setUp).map(({ name }) => name));
+  if (!states.includes("ready")) print(`\n${styleText("bold", first)} Teletraan I has no account of its own. It runs on ${named("disjunction", false)},\nwith your own subscription, and one is enough. ${named("conjunction", true)} can help it then. Each signs in with\nits own program, in your browser. Without a subscription, it can work with free AIs: /pool\n`);
   print(await desk.run(["tools"]));
   await looked;
   if (builds.latest && builds.latest.state !== "passed") print(clean(outcomeOf(builds.latest)));

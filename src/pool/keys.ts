@@ -10,8 +10,8 @@ import { findExecutable } from "../which.ts";
 // because everybody on the computer can read how a program was started.
 
 export interface Keys {
-  /** Undefined if there is none. */
-  get(name: string): Promise<string | undefined>;
+  /** Undefined if there is none. With `again`, this looks once more, because another window can have a new one. */
+  get(name: string, again?: boolean): Promise<string | undefined>;
   set(name: string, key: string): Promise<void>;
   remove(name: string): Promise<void>;
 }
@@ -122,7 +122,8 @@ export function openKeys(folder = join(homedir(), ".teletraan")): Keys {
     return name;
   };
   return {
-    get(name) {
+    get(name, again) {
+      if (again) known.delete(name);
       const key = known.get(checked(name)) ?? system.get(name).catch(() => undefined).then((key) => {
         // The person can add one in another window.
         if (!key) known.delete(name);

@@ -1,4 +1,5 @@
 import { h } from "preact";
+import { showPool } from "./pool.ts";
 import { call, change, ui, view } from "./state.ts";
 
 // What comes up above the desk: the log, or the command line.
@@ -21,11 +22,13 @@ async function type(event: Event): Promise<void> {
   typedBefore.push(line);
   back = 0;
   change({ lines: [...ui.lines, { typed: true, text: line }] });
+  // A key has no place in a line that stays on the screen.
+  if (/^\/?pool(\s+add\b.*)?$/.test(line)) return showPool();
   const login = line.match(/^\/?login\b\s*(\S*)/);
   if (login) {
     const isGitHub = login[1] === "github";
     if (isGitHub) void call("signIn", "github");
-    else view.tools.filter(({ id, state }) => (login[1] ? id === login[1] : state === "signed out")).forEach(({ id }) => void call("signIn", id));
+    else view.tools.filter(({ id, state, setUp }) => (login[1] ? id === login[1] : state === "signed out" && !setUp)).forEach(({ id }) => void call("signIn", id));
     return change({ lines: [...ui.lines, { typed: false, text: isGitHub ? "The code for GitHub is on the screen called Builds." : "Finish signing in, in your browser." }] });
   }
   const text = (await call("type", line)) ?? "";

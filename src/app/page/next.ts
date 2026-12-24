@@ -1,6 +1,7 @@
 import { h, type ComponentChild } from "preact";
 import type { Step } from "../../next.ts";
 import { askToPush, fix } from "./builds.ts";
+import { showPool } from "./pool.ts";
 import { agents, call, change, coordinator, run, settling, view } from "./state.ts";
 
 // What the person can do next. The same list as in the command line, with a number key for each.
@@ -39,6 +40,7 @@ function take({ does }: Step): void {
   if (command === "resume") return void carryOn();
   if (command === "login") return void call("signIn", word!);
   if (command === "install") return void call("install", word!);
+  if (command === "pool") return showPool();
   if (command === "push") return void askToPush();
   if (command === "fix") return void fix();
   if (command !== "changes") return void run(...does.command);

@@ -141,6 +141,8 @@ export interface Provider {
   installer?: { posix: string; windows: string };
   /** What to pass to that program to sign in. The sign-in itself never passes through Teletraan I. */
   signIn: string[];
+  /** Our own command that sets it up, for one without a sign-in. */
+  setUp?: string;
   check(env?: NodeJS.ProcessEnv): Promise<Readiness>;
   /** Whether each command asks first, because the tool can't hold commands in a sandbox on this computer. If it doesn't say, it can. */
   asksFirst?(env?: NodeJS.ProcessEnv): Promise<boolean>;

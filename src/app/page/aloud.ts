@@ -67,7 +67,7 @@ export function beginningOf(text: string): string {
   return atMost(said.join(" "), 320);
 }
 
-const wants: Record<string, string> = { "command": "to run a command", "file change": "to change a file outside my copy", "copy of your files": "a copy of your files", "plan": "to know if my plan is right" };
+const wants: Record<string, string> = { "command": "to run a command", "file change": "to change a file outside my copy", "copy of your files": "a copy of your files", "plan": "to know if my plan is right", "free AI that may learn from this project": "to use an AI that may learn from this project" };
 /** What an agent says when it asks for something. */
 export const wantAloud = ({ action, risks }: RequestView): string =>
   `I want ${wants[action] ?? `to use ${sayable(action)}`}.${risks.length > 0 ? ` It ${listed([...risks])}.` : ""}`;

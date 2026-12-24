@@ -4,9 +4,11 @@ import { github } from "../builds.ts";
 import { aboutAsking, clean } from "../console.ts";
 import { lookAt } from "../core.ts";
 import { askWhatIsLeft } from "../plan.ts";
-import { canMakeSandbox, providers, sandboxStep } from "../room.ts";
+import type { Pool } from "../pool/pool.ts";
+import { beforeYouConnect, changePool, placeOf, privacyOf, standingOf } from "../pool/words.ts";
+import { canMakeSandbox, pool as ownPool, providers, sandboxStep } from "../room.ts";
 import { commandFor, installWith } from "../which.ts";
-import type { ToolCalls, ToolsView, ToolView } from "./view.ts";
+import type { PoolRow, ToolCalls, ToolsView, ToolView } from "./view.ts";
 
 export interface Toolbox {
   view(): ToolsView;
@@ -17,13 +19,17 @@ export interface Toolbox {
   measure(): Promise<void>;
   /** Where a person signs in to a tool, if its program gave a link. */
   signInPage(tool: string): string | undefined;
+  /** Where a person gets a key for a service of the free pool, or reads its terms. */
+  poolPage(about: "key" | "terms", id: string): string | undefined;
   /** Ends every sign-in that was not finished. */
   close(): void;
 }
 
 /** Shows which tools can be used, and helps the person sign in to them. All windows share one. */
-export function openToolbox(onChange: () => void): Toolbox {
-  let tools: ToolView[] = providers.map(({ id, name, commands, helperOnly }) => ({ id, name, commands, helperOnly, state: "looking" }));
+export function openToolbox(onChange: () => void, pool: Pool = ownPool): Toolbox {
+  let tools: ToolView[] = providers.map(({ id, name, commands, helperOnly, isLast, setUp }) => ({ id, name, commands, helperOnly, isLast, setUp, state: "looking" }));
+  let inPool: PoolRow[] | undefined;
+  const pages = new Map<string, Record<"key" | "terms", string | undefined>>();
   let missingStep: string | undefined;
   let measuredAt = 0;
   const signIns = new Map<string, { child: ChildProcess; link?: string; code?: string }>();
@@ -33,9 +39,9 @@ export function openToolbox(onChange: () => void): Toolbox {
   const toolOf = (id: string) => tools.find((tool) => tool.id === id);
 
   async function look(): Promise<void> {
-    tools = (await lookAt(providers)).map(({ provider: { id, name, commands, helperOnly, installer, canDownload }, readiness: { state, detail }, asksFirst }) => {
+    tools = (await lookAt(providers)).map(({ provider: { id, name, commands, helperOnly, isLast, setUp, installer, canDownload }, readiness: { state, detail }, asksFirst }) => {
       const installLine = state === "not installed" && installer ? installWith(installer).line : undefined;
-      return { id, name, commands, helperOnly, state, asksFirst, canDownload, installLine, detail: detail && clean(detail), left: state === "ready" ? toolOf(id)?.left : undefined };
+      return { id, name, commands, helperOnly, isLast, setUp, state, asksFirst, canDownload, installLine, detail: detail && clean(detail), left: state === "ready" ? toolOf(id)?.left : undefined };
     });
     missingStep = (await canMakeSandbox()) ? undefined : sandboxStep;
     onChange();
@@ -53,6 +59,23 @@ export function openToolbox(onChange: () => void): Toolbox {
     }));
     onChange();
   }
+
+  async function lookAtPool(): Promise<void> {
+    const views = await pool.view();
+    views.forEach(({ id, keyPage, terms }) => pages.set(id, { key: keyPage, terms }));
+    inPool = views.map((view) => {
+      const { id, name, kind, state, isOn, model, models, needs } = view;
+      const { terms, ...others } = view;
+      const row: PoolRow = {
+        id, name, kind, state, isOn, needs, model: model && clean(model), models: models.map(clean),
+        place: placeOf(view), standing: clean(standingOf(view)), privacy: privacyOf(view), hasKey: view.keyPage !== undefined, hasTerms: terms !== undefined, gives: view.gives, about: beforeYouConnect(others),
+      };
+      return row;
+    });
+    onChange();
+  }
+  /** Shows what is different in the pool, and whether it can take jobs now. */
+  const afterChange = () => Promise.all([lookAtPool(), look()]).then(() => {});
 
   /** Starts the provider's own program, which opens the person's browser. The sign-in stays between those two. */
   function signIn(id: string): void {
@@ -112,16 +135,26 @@ export function openToolbox(onChange: () => void): Toolbox {
   }
 
   return {
-    view: () => ({ tools: tools.map((tool) => ({ ...tool, signingIn: signIns.has(tool.id), installing: installs.get(tool.id) })), missingStep, aboutAsking: aboutAsking(tools), gitHubSignIn: signIns.has(github.id) ? { code: signIns.get(github.id)!.code } : undefined }),
+    view: () => ({ tools: tools.map((tool) => ({ ...tool, signingIn: signIns.has(tool.id), installing: installs.get(tool.id) })), missingStep, aboutAsking: aboutAsking(tools), gitHubSignIn: signIns.has(github.id) ? { code: signIns.get(github.id)!.code } : undefined, pool: inPool }),
     calls: {
       signIn,
       install,
       // Only this one program, because the person's browser can be among those it started.
       cancelSignIn: (id) => void signIns.get(id)?.child.kill(),
+      lookAtPool,
+      async connectToPool(id, { key, account, url } = {}) {
+        await pool.add(id, { key: key?.trim() || undefined, account: account?.trim() || undefined, url: url?.trim() || undefined });
+        await afterChange();
+      },
+      async changePool(what, id, model) {
+        await changePool(pool, [what, id, ...(model ? [model] : [])], clean);
+        await afterChange();
+      },
     },
     look,
     measure,
     signInPage: (id) => signIns.get(id)?.link,
+    poolPage: (about, id) => pages.get(id)?.[about],
     close: () => signIns.forEach(({ child }) => child.kill()),
   };
 }

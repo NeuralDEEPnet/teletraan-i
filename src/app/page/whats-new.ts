@@ -1,6 +1,7 @@
 import { h, type ComponentChild } from "preact";
 import type { NewPart } from "../../whats-new.ts";
 import { showMemory } from "./memory.ts";
+import { showPool } from "./pool.ts";
 import { call, change, view } from "./state.ts";
 
 // What came with the last update. The person sees it once.
@@ -10,6 +11,7 @@ const ways: Partial<Record<NewPart["id"], [label: string, open: () => void]>> = 
   talk: ["Try it", () => change({ dialog: "talk" })],
   race: ["Start one", () => change({ dialog: "launch", isRace: true })],
   memory: ["Open it", showMemory],
+  pool: ["Open it", showPool],
   plans: ["Show them", () => change({ dialog: "tools" })],
 };
 

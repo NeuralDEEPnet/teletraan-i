@@ -93,6 +93,7 @@ export function openPool(pool = new Pool(), folder = join(homedir(), ".teletraan
     website: codex.website,
     installer: codex.installer,
     signIn: [],
+    setUp: "pool",
     about: "free AIs that the person connected. They cost nothing, but most are weaker and slower than the others. Give it small, clear tasks",
     canDownload: codex.canDownload,
     asksFirst: codex.asksFirst,
@@ -102,11 +103,11 @@ export function openPool(pool = new Pool(), folder = join(homedir(), ".teletraan
       try {
         findExecutable("codex", pathOf(from));
       } catch {
-        return { state: "not installed", detail: "It works with the program of Codex, which is free. It needs no account for this." };
+        return { state: "not installed" };
       }
       try {
-        const count = await pool.count();
-        return count > 0 ? { state: "ready", detail: count === 1 ? "one AI connected" : `${count} AIs connected` } : { state: "signed out" };
+        const names = await pool.names();
+        return names.length > 0 ? { state: "ready", detail: `with ${new Intl.ListFormat("en").format(names)}` } : { state: "signed out" };
       } catch (error) {
         return { state: "signed out", detail: (error as Error).message };
       }

@@ -8,6 +8,8 @@ import type { Note, Notes, Scope } from "../memory.ts";
 import type { Lane, Race } from "../race.ts";
 import type { Unsent } from "../remote.ts";
 import type { ApprovalRequest, Readiness } from "../types.ts";
+import type { SourceView } from "../pool/pool.ts";
+import type { placeOf } from "../pool/words.ts";
 import type { NewPart } from "../whats-new.ts";
 import type { Heard } from "./listener.ts";
 
@@ -22,6 +24,22 @@ export interface ToolsView {
   aboutAsking?: string;
   /** Set while the person signs in to GitHub. They type the code on GitHub's page. */
   gitHubSignIn?: { code?: string };
+  /** Every AI that can be in the free pool. Missing until the person looks at it. */
+  pool?: PoolRow[];
+}
+
+/** One AI of the free pool, or one that could be in it, in words for a person. */
+export interface PoolRow extends Pick<SourceView, "id" | "name" | "kind" | "state" | "isOn" | "model" | "models" | "needs"> {
+  place: ReturnType<typeof placeOf>;
+  standing: string;
+  privacy: string;
+  /** What is free there. */
+  gives?: string;
+  /** Whether it needs a key. */
+  hasKey: boolean;
+  hasTerms: boolean;
+  /** What to know before they connect it. */
+  about: string[];
 }
 
 export interface ToolView {
@@ -31,6 +49,10 @@ export interface ToolView {
   commands?: "ask" | "elsewhere";
   /** Set when it can work for Teletraan I, but not run it. */
   helperOnly?: true;
+  /** Set when others go first, wherever Teletraan I chooses. */
+  isLast?: true;
+  /** What opens in place of a sign-in. */
+  setUp?: string;
   state: Readiness["state"] | "looking";
   /** What kind of account it uses, or what went wrong. */
   detail?: string;
@@ -207,6 +229,12 @@ export interface ToolCalls {
   cancelSignIn(tool: string): void;
   /** Runs the installer that belongs to a tool. */
   install(tool: string): void;
+  /** Looks again at what is in the free pool. */
+  lookAtPool(): Promise<void>;
+  /** Connects an AI to it. A key goes into this computer's keychain, and nowhere else. Fails if the key doesn't work. */
+  connectToPool(id: string, how?: { key?: string; account?: string; url?: string }): Promise<void>;
+  /** Takes one out of it, has every job begin there, or chooses its first model. */
+  changePool(what: "remove" | "first" | "model", id: string, model?: string): Promise<void>;
 }
 
 export interface WindowCalls {
@@ -218,8 +246,8 @@ export interface WindowCalls {
   setVoice(speaks: boolean): void;
   /** The person has seen what is new. */
   sawNew(): void;
-  /** Shows a page in the person's own browser: where to get a tool, where to sign in to it, or the builds on GitHub. */
-  openPage(about: "get" | "sign in" | "builds" | "wsl", tool?: string): void;
+  /** Shows a page in the person's own browser: where to get a tool, where to sign in to it, the builds on GitHub, or a service of the free pool. */
+  openPage(about: "get" | "sign in" | "builds" | "wsl" | "key" | "terms", tool?: string): void;
   /** Shows where the system keeps who may use the microphone. */
   openMicrophoneSettings(): void;
 }

@@ -9,6 +9,7 @@ import { picturePage, turn } from "./gallery.ts";
 import { memoryPage, showMemory } from "./memory.ts";
 import { metalTile } from "./metal.ts";
 import { firstStep, planned, pressNumber, toggleAutopilot } from "./next.ts";
+import { poolPage } from "./pool.ts";
 import { approve, panel, refuse, shownRequests } from "./panel.ts";
 import { drawPulses, firstLine, icon, iconFor, kick, mark, styleOf, wordFor } from "./parts.ts";
 import { agents, begin, call, canSignIn, change, coordinator, firstTitle, isAnyReady, isLooking, mainTools, needy, plural, run, selected, toolName, toolNames, ui, view } from "./state.ts";
@@ -28,7 +29,7 @@ const hood = () =>
     h("div", { class: "brand" }, mark(), h("h1", null, "Teletraan I")),
     view.desk && h("button", { class: "cap project", title: `${view.desk.project.path}\nOpen another project`, onClick: () => void openProject() }, h("small", null, "Project"), h("b", null, view.desk.project.name)),
     h("button", { class: "logins screen", title: "Your tools, and how to sign in", onClick: () => change({ dialog: "tools" }) },
-      view.tools.flatMap(({ id, name, state }) => state === "not installed" ? [] :
+      view.tools.flatMap(({ id, name, state, setUp }) => state === "not installed" || (setUp && state === "signed out") ? [] :
         h("span", { key: id, class: state.replaceAll(" ", "-") }, icon(iconOf(state)), name)),
       view.tools.every(({ state }) => state === "not installed") && h("span", null, "No tools found")),
     h("button", { class: "cap", "aria-pressed": view.speaks, title: "Says out loud when an agent needs you", onClick: () => void toggleVoice() }, "Voice"),
@@ -165,7 +166,7 @@ function desk(): ComponentChild {
 
 const shut = () => {
   if (ui.dialog === "new") void call("sawNew");
-  change({ dialog: ui.dialog === "picture" ? ui.picture?.from : undefined, ...(ui.dialog === "memory" && { note: "" }) });
+  change({ dialog: ui.dialog === "picture" ? ui.picture?.from : undefined, ...((ui.dialog === "memory" || ui.dialog === "pool") && { note: "" }) });
 };
 
 function launch(event: Event): void {
@@ -182,7 +183,7 @@ function launch(event: Event): void {
 
 /** Which tools a race runs on, for a person who thinks about one. */
 function aboutRacers(): string {
-  const ready = mainTools().map(({ name }) => name);
+  const ready = mainTools().filter(({ isLast }) => !isLast).map(({ name }) => name);
   if (ready.length > 1) return `Each result is tested by the other tool, because another model finds other faults.`;
   return `Only ${ready[0] ?? "one tool"} is ready, so it races against itself. With a second tool, each result would be tested by the other one.`;
 }
@@ -200,7 +201,7 @@ const launchForm = () =>
     h("label", { for: "task" }, ui.isRace ? "What should they do?" : "What should it do?"), h("textarea", { id: "task", name: "task", rows: 3, autofocus: true }),
     ui.isRace ? h("p", { class: "hint" }, aboutRacers()) : [
       h("label", { for: "tool" }, "Which tool?"),
-      h("select", { id: "tool", name: "tool" }, view.tools.map(({ id, name, state }) => h("option", { value: id, disabled: state !== "ready", selected: state === "ready" && id === view.desk?.tool }, state === "ready" ? name : `${name} (${state})`))),
+      h("select", { id: "tool", name: "tool" }, view.tools.map(({ id, name, state, setUp }) => h("option", { value: id, disabled: state !== "ready", selected: state === "ready" && id === view.desk?.tool }, state === "ready" ? name : `${name} (${setUp && state === "signed out" ? "not set up" : state})`))),
       h("label", { for: "model" }, "Which model? Leave this empty for the tool’s own choice."), h("input", { id: "model", name: "model", spellcheck: false, autocomplete: "off" }),
     ],
     h("div", { class: "actions" }, h("button", { class: "go" }, ui.isRace ? "Start the race" : "Launch"), h("button", { type: "button", onClick: shut }, "Cancel")));
@@ -224,7 +225,7 @@ const toolsPage = () => [h("h2", null, "Your tools"), h("p", { class: "quiet" },
 function showDialog(dialog: HTMLDialogElement | null): void {
   if (dialog && !dialog.open) dialog.showModal();
 }
-const dialog = () => h("dialog", { class: "screen", key: ui.dialog, ref: (dialog: HTMLDialogElement | null) => showDialog(dialog), onClose: shut }, { launch: launchForm, race: racePage, tools: toolsPage, help, push: pushForm, picture: () => picturePage(shut), talk: talkPage, memory: () => memoryPage(shut), new: () => newPage(shut) }[ui.dialog!](), captions());
+const dialog = () => h("dialog", { class: "screen", key: ui.dialog, ref: (dialog: HTMLDialogElement | null) => showDialog(dialog), onClose: shut }, { launch: launchForm, race: racePage, tools: toolsPage, help, push: pushForm, picture: () => picturePage(shut), talk: talkPage, memory: () => memoryPage(shut), pool: () => poolPage(shut), new: () => newPage(shut) }[ui.dialog!](), captions());
 
 // ---------- Everything together ----------
 
@@ -237,7 +238,7 @@ const start = () => {
   const isReady = isAnyReady() || isLooking();
   const tools = h("section", { class: "screen" },
     h("h2", null, isAnyReady() ? "Your tools" : firstTitle()),
-    !isReady && h("p", null, `Teletraan I has no account of its own. It runs on ${toolNames("disjunction", false)}, with your own subscription, and one is enough. ${toolNames("conjunction", true)} can help it then. Each signs in with its own program, in your browser. Teletraan I never sees a password.`),
+    !isReady && h("p", null, `Teletraan I has no account of its own. It runs on ${toolNames("disjunction", false)}, with your own subscription, and one is enough. ${toolNames("conjunction", true)} can help it then. Each signs in with its own program, in your browser. Teletraan I never sees a password. Without a subscription, it can work with free AIs.`),
     toolList());
   const folder = h("section", { class: "screen" },
     isReady && mark(true),
@@ -249,8 +250,8 @@ const start = () => {
     h("main", { class: "start" }, isReady ? [folder, tools] : [tools, folder]);
 };
 
-/** The page for the notes shows it itself, because it lies on top of this. */
-const note = () => ui.note && ui.dialog !== "memory" && h("div", { class: "screen note", role: "status" }, h("p", null, ui.note), h("button", { class: "small", onClick: () => change({ note: "" }) }, "Close"));
+/** These pages show it themselves, because they lie on top of this. */
+const note = () => ui.note && ui.dialog !== "memory" && ui.dialog !== "pool" && h("div", { class: "screen note", role: "status" }, h("p", null, ui.note), h("button", { class: "small", onClick: () => change({ note: "" }) }, "Close"));
 
 const everything = () => [
   hood(),

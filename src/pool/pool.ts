@@ -8,7 +8,7 @@ import { askChat, askOllama, NoAnswer } from "./ask.ts";
 import { isKey, openKeys, type Keys } from "./keys.ts";
 import { judge } from "./rest.ts";
 import { isNear, knownSources, ownSource, ranked, type Model, type Setup, type Source } from "./sources.ts";
-import { itemsFor, messagesFor, toolsFor, type Message, type ReadFile } from "./translate.ts";
+import { itemsFor, messagesFor, rescued, toolsFor, type Message, type ReadFile } from "./translate.ts";
 
 // The free pool: every AI that the person can use for nothing, in one place. A job goes to the first one that can take
 // it, and on to the next when that one is used up. Each service gets one account, which is the person's own.
@@ -43,7 +43,6 @@ export interface SourceView extends Pick<Source, "id" | "name" | "kind" | "gives
   needs?: { name: string; where: string };
   /** Whether jobs can go there. */
   isOn: boolean;
-  isFirst: boolean;
   /** "ready" can take a job now. "resting" can again later. "off" is not set up, or switched off. "silent" doesn't answer. */
   state: "ready" | "resting" | "off" | "silent" | "key refused" | "empty";
   /** When it is back, as an ISO time. */
@@ -175,14 +174,14 @@ export class Pool {
     return models;
   }
 
-  /** Whether there is anything that a job could go to, without a question to anybody in the cloud. */
-  async count(): Promise<number> {
+  /** Who a job could go to, by name. This asks nobody in the cloud. */
+  async names(): Promise<string[]> {
     const settings = await this.#settings();
     const there = await Promise.all(this.#sources(settings).filter((source) => source.kind !== "named" && this.#isOn(source, settings)).map(async (source) => {
-      if (source.kind === "free") return this.#rests.get(source.id)?.why !== "key";
-      return (await this.#models(source, settings.sources[source.id]).catch(() => [])).length > 0;
+      const isThere = source.kind === "free" ? this.#restOf(source)?.why !== "key" : (await this.#models(source, settings.sources[source.id]).catch(() => [])).length > 0;
+      return isThere ? source.name : [];
     }));
-    return there.filter(Boolean).length;
+    return there.flat();
   }
 
   async view(): Promise<SourceView[]> {
@@ -191,15 +190,14 @@ export class Pool {
       const { id, name, kind, gives, about, learns, terms, keyPage, needs } = source;
       const setup = settings.sources[id];
       const isOn = this.#isOn(source, settings);
-      const shown = { id, name, kind, gives, about, learns, terms, keyPage, needs: needs && { name: needs.name, where: needs.where }, isOn, isFirst: settings.first === id, isOwn: setup?.url !== undefined, models: [] as string[] };
+      const shown = { id, name, kind, gives, about, learns, terms, keyPage, needs: needs && { name: needs.name, where: needs.where }, isOn, isOwn: setup?.url !== undefined, models: [] as string[] };
       if (!isOn) return { ...shown, state: "off" };
-      const rest = this.#restOf({ id, source, model: { id: "", room: 0 } });
-      if (rest?.why === "key") return { ...shown, state: "key refused" };
+      if (this.#restOf(source)?.why === "key") return { ...shown, state: "key refused" };
       const models = await this.#models(source, setup).catch((error) => error as Error);
       if (models instanceof Error) return { ...shown, state: models instanceof NoAnswer && (models.status === 401 || models.status === 403) ? "key refused" : "silent" };
       const ids = models.map((model) => model.id);
       if (ids.length === 0) return { ...shown, state: "empty" };
-      const all = models.slice(0, modelsPerSource).map((model) => this.#restOf({ id: `${id}/${model.id}`, source, model }));
+      const all = models.slice(0, modelsPerSource).map((model) => this.#restOf(source, `${id}/${model.id}`));
       const until = all.every((rest) => rest) ? Math.min(...all.map((rest) => rest!.until)) : undefined;
       const left = await source.left?.({ ...(await this.#askFor(source, setup)), patience: 5000 }).catch(() => undefined);
       return { ...shown, models: ids, model: ids[0], state: until ? "resting" : "ready", until: until ? new Date(until).toISOString() : undefined, left };
@@ -316,17 +314,23 @@ export class Pool {
     return Math.min(Math.max(16_384, ...rooms), 128_000);
   }
 
-  #restOf({ id, source }: Route): Rest | undefined {
-    const rests = [this.#rests.get(id), this.#rests.get(source.id)].filter((rest) => rest && rest.until > Date.now()) as Rest[];
+  /** What keeps a whole service from an answer, or one of its routes. */
+  #restOf(source: Source, route = ""): Rest | undefined {
+    const rests = [this.#rests.get(route), this.#rests.get(source.id)].filter((rest) => rest && rest.until > Date.now()) as Rest[];
     return rests.sort((a, b) => b.until - a.until)[0];
   }
   #letRest(id: string, until: number, why: Rest["why"]): void {
     this.#rests.set(id, { until, why, tries: (this.#rests.get(id)?.tries ?? 0) + 1 });
   }
+  /** Tries it again after a while, because the person can give it a new key in another window. */
+  #refuseKey(source: Source): void {
+    this.#letRest(source.id, Date.now() + 5 * minutes, "key");
+    void this.#keys.get(source.id, true);
+  }
   /** A service that doesn't even say which models it has. */
   #note(source: Source, error: Error): void {
     const verdict = error instanceof NoAnswer ? judge(error, source.id) : undefined;
-    if (verdict?.kind === "key") this.#letRest(source.id, Date.now() + 24 * 60 * minutes, "key");
+    if (verdict?.kind === "key") this.#refuseKey(source);
   }
 
   /** Whether the person lets AIs of this service learn from this project. They are asked once. */
@@ -348,13 +352,15 @@ export class Pool {
   /** Puts a new job in line, and gives back what answers its questions one after the other. */
   open(job: Job): (question: AskedFor) => Promise<Answered> {
     let current: { id: string; since: number } | undefined;
+    /** Services whose lost key the person heard of. */
+    const told = new Set<string>();
     /** Why it left the last one. */
     let reason = "";
     /** Long answers of tools from before, which were left out for a model that can't hold them. They stay out, because an AI is slow when the beginning changes each time. */
     const leftOut = new Set<string>();
 
     const choose = (routes: Route[], skipped: Map<string, string>): Route | undefined => {
-      const usable = routes.filter((route) => !skipped.has(route.id) && !this.#restOf(route));
+      const usable = routes.filter((route) => !skipped.has(route.id) && !this.#restOf(route.source, route.id));
       const same = usable.find(({ id }) => id === current?.id);
       // It stays with one for a while, because a change costs time, and then goes back to a better one.
       return same && Date.now() - current!.since < 3 * minutes ? same : usable[0];
@@ -371,7 +377,11 @@ export class Pool {
       const room = Math.min(model.room, source.most ?? Infinity);
       const messages = shorten(adapted, room - sizeOf(offered) - Math.min(4096, room / 6), leftOut);
       if (!messages) throw new NoAnswer(413, {}, "This is too long for it.");
-      return source.isOllama ? askOllama(ask, model.id, messages, offered, model.room) : askChat(ask, model.id, messages, offered, { ...source.extra?.(model), ...(!isPlain && { stream_options: { include_usage: true } }) });
+      const answer = await (source.isOllama ? askOllama(ask, model.id, messages, offered, model.room) : askChat(ask, model.id, messages, offered, { ...source.extra?.(model), ...(!isPlain && { stream_options: { include_usage: true } }) }));
+      const clear = rescued(answer, offered);
+      if (!clear) throw new NoAnswer(502, {}, "It wanted to use a tool, but not in a way that anybody understands");
+      if (!clear.text.trim() && clear.calls.length === 0) throw new NoAnswer(502, {}, "It answered nothing");
+      return clear;
     };
 
     return async (question) => {
@@ -387,7 +397,7 @@ export class Pool {
         const routes = [...all.filter((route) => !needsYes(route)), ...all.filter(needsYes)];
         const route = choose(routes, skipped);
         if (!route) {
-          const resting = routes.flatMap((route) => (skipped.has(route.id) ? [] : this.#restOf(route)!));
+          const resting = routes.flatMap((route) => (skipped.has(route.id) ? [] : this.#restOf(route.source, route.id)!));
           const soonest = Math.min(...resting.map(({ until }) => until));
           // Many limits only count a minute.
           if (soonest - Date.now() < 90_000 && waits++ < 6) {
@@ -407,7 +417,6 @@ export class Pool {
         const isNew = route.id !== current?.id;
         try {
           const answer = await askOne(route, question, plain.has(route.id));
-          if (!answer.text.trim() && answer.calls.length === 0) throw new NoAnswer(502, {}, "It answered nothing.");
           this.#rests.delete(route.id);
           this.#rests.delete(source.id);
           if (isNew) {
@@ -432,9 +441,10 @@ export class Pool {
             this.#letRest(route.id, now + Math.min(15_000 * 2 ** (this.#rests.get(route.id)?.tries ?? 0), 10 * minutes), "trouble");
             reason = said;
           } else if (verdict.kind === "key") {
-            this.#letRest(source.id, now + 24 * 60 * minutes, "key");
+            this.#refuseKey(source);
             reason = `${source.name} no longer takes your key. To give it a new one, type: /pool add ${source.id}`;
-            job.tell(reason);
+            if (!told.has(source.id)) job.tell(reason);
+            told.add(source.id);
           } else if (verdict.kind === "gone") {
             this.#letRest(route.id, now + 12 * 60 * minutes, "gone");
             reason = said;

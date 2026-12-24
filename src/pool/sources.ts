@@ -258,5 +258,5 @@ export function ownSource(id: string, { name = id, url = "" }: Setup): Source {
   const near = isNear(url);
   // Ollama can be on another computer in the same home.
   const isOllama = near && !/\/v1$/.test(url);
-  return { id, name, kind: near ? "here" : "named", url, learns: near ? "no" : "maybe", ...(isOllama && { isOllama }), wanted: localWanted, models: isOllama ? ollamaModels : usualModels };
+  return { id, name, kind: near ? "here" : "named", url, learns: near ? "no" : "maybe", ...(!near && { about: "You added this one yourself, so Teletraan I doesn't know its terms, or what it costs." }), ...(isOllama && { isOllama }), wanted: localWanted, models: isOllama ? ollamaModels : usualModels };
 }

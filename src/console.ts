@@ -7,6 +7,8 @@ import type { Memory, Note, Notes, Scope } from "./memory.ts";
 import { askWhatIsLeft } from "./plan.ts";
 import { nextSteps, type Lead, type Situation, type Step } from "./next.ts";
 import { scores, standingOf, type Race, type Result } from "./race.ts";
+import type { Pool } from "./pool/pool.ts";
+import { changePool } from "./pool/words.ts";
 import { removeRecord, type EarlierRoom } from "./records.ts";
 import { nameOf, push, pushCommand, PushProblem, targetOf, unsentOf, type Target } from "./remote.ts";
 import { problemWith, projectAt } from "./folder.ts";
@@ -41,6 +43,7 @@ export const help = `/next                      what you can do now. To do one o
 /log [words]               search everything that happened
 /tools                     which tools are installed and signed in
 /use <tool>                run Teletraan and new agents on this tool. Teletraan takes its work along
+/pool                      AIs that cost nothing: on your own computer, and free allowances with your own account
 /install [tool]            get a tool, with its maker's own installer
 /login [tool]              sign in, in each tool's own program
 /help                      this list
@@ -90,12 +93,12 @@ export function aboutAsking(tools: (Pick<Provider, "name" | "commands"> & Pick<T
 }
 
 /** One tool, and what to do when it can't be used yet. */
-export function describeTool({ provider: { id, website, installer }, readiness: { state, detail } }: Tool): string {
+export function describeTool({ provider: { id, website, installer, setUp }, readiness: { state, detail } }: Tool): string {
   const about = {
     "ready": `ready${detail ? ` (${clean(detail)})` : ""}`,
-    "signed out": `not signed in. To sign in, type: /login ${id}`,
+    "signed out": setUp ? `nothing connected yet. To see what there is, type: /${setUp}` : `not signed in. To sign in, type: /login ${id}`,
     "not in this plan": `signed in, but this account can't use it from here. See ${website}`,
-    "not installed": `not installed. ${installer ? `To install it, type: /install ${id}` : `Get it from ${website}`}`,
+    "not installed": `not installed. ${setUp ? "It runs AIs that cost nothing, with the program of Codex, which is free too. " : ""}${installer ? `To install it, type: /install ${id}` : `Get it from ${website}`}`,
   };
   return `${id.padEnd(12)}${about[state]}`;
 }
@@ -190,6 +193,7 @@ export interface ConsoleOptions {
   autopilot: Autopilot;
   builds: BuildWatch;
   memory: Memory;
+  pool?: Pool;
   /** What earlier runs left behind in this folder, newest first. */
   earlier: () => Promise<EarlierRoom[]>;
   /** Lets a program use the person's terminal, if there is one. Returns whether it did what it should. */
@@ -222,7 +226,7 @@ export interface Console {
 }
 
 /** Turns what a person types into actions on the core, and what happens there into text. Knows nothing about terminals. */
-export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilot, builds, memory, earlier, runInTerminal }: ConsoleOptions): Console {
+export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilot, builds, memory, pool, earlier, runInTerminal }: ConsoleOptions): Console {
   let chosen = tool;
   /** Whether the person merged something here. From then on, a push can be what comes next. */
   let hasMerged = false;
@@ -300,7 +304,7 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
     const task = agents.length === 0 ? await lastTime().catch(() => undefined) : undefined;
     // Not awaited, because GitHub can take a while. Without a sign-in, this only looks whether there is one now.
     if (builds.missing || Date.now() - builds.lookedAt > 60_000) void builds.look();
-    tools ??= (await room.tools()).map(({ provider: { id, name, installer, helperOnly }, readiness: { state } }) => ({ id, name, state, helperOnly, canInstall: installer !== undefined }));
+    tools ??= (await room.tools()).map(({ provider: { id, name, installer, helperOnly, setUp }, readiness: { state } }) => ({ id, name, state, helperOnly, setUp, canInstall: installer !== undefined }));
     const { broken, missing, hasWorkflows } = builds;
     return nextSteps({
       isPlain: !(await isRepo(repo).catch(() => true)), tools: missing === "signed out" && hasWorkflows ? [...tools, { ...github, state: missing, isExtra: true }] : tools, leads: await Promise.all(leads), lastTime: task && short(task, 60),
@@ -344,6 +348,12 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
     },
     login: () => "Signing in needs a terminal of its own. Open teletraan first, then type: /login",
     install: () => "Installing a tool needs a terminal of its own. Open teletraan first, then type: /install",
+
+    async pool(words) {
+      if (!pool) return "There is no free pool here.";
+      if (words[0] === "add") return "Your key is only asked for where nobody else can read it. In a terminal, open teletraan first, and then type this again. In the app, click on Free pool.";
+      return changePool(pool, words, clean);
+    },
 
     async use([id]) {
       const tools = await room.tools();

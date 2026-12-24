@@ -410,6 +410,17 @@ dialog:has(.orders) { width: min(780px, calc(100vw - 60px)); }
 dialog .orders div { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 18px; padding: 4px 0; }
 dialog h2:focus { outline: none; box-shadow: none; }
 dialog:has(#note) { width: min(680px, calc(100vw - 60px)); }
+dialog:has(.privacy) { width: min(760px, calc(100vw - 60px)); }
+dialog:has(.privacy) .tool > div { flex-basis: 250px; }
+dialog h3 + .quiet { margin-top: 2px; }
+ol { counter-reset: place; }
+ol .tool b::before { counter-increment: place; content: counter(place) ". "; }
+.tool select { width: auto; max-width: 230px; }
+.tool .privacy { width: fit-content; margin-top: 3px; padding: 1px 8px 2px; border: 1.5px solid currentColor; border-radius: 6px; corner-shape: bevel; font-size: 13px; color: #a9e4ff; }
+.connect { flex: 1 0 100%; padding: 10px 14px 14px; margin-top: 4px; border: 2px solid var(--line); border-radius: 9px; }
+.connect p + p { margin-top: 6px; }
+.links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+dialog details summary { margin-top: 18px; }
 .notes li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 8px 0 10px; border-bottom: 1.5px solid #2c6fa5; }
 .notes p { flex: 1 0 100%; overflow-wrap: anywhere; }
 .notes small { flex: 1; color: var(--dim); font-size: 14px; }

@@ -235,7 +235,7 @@ function openWindow(repo?: string): void {
     if (!isStaying()) return "";
     if (mended) void dialog.showMessageBox(window, { type: "info", message: mended });
     window.setTitle(`${nameOf(top)} - Teletraan I`);
-    const tools = () => toolbox.view().tools.flatMap(({ id, name, state, helperOnly, installLine }) => (state === "looking" ? [] : { id, name, state, helperOnly, canInstall: installLine !== undefined }));
+    const tools = () => toolbox.view().tools.flatMap(({ id, name, state, helperOnly, setUp, installLine }) => (state === "looking" ? [] : { id, name, state, helperOnly, setUp, canInstall: installLine !== undefined }));
     open.desk = openDesk(project, tools, {
       onEntry(entry) {
         fresh.push(entry);
@@ -283,7 +283,7 @@ function openWindow(repo?: string): void {
         sendAll();
       },
       openPage(about, tool) {
-        const page = { get: [...providers, github].find(({ id }) => id === tool)?.website, "sign in": toolbox.signInPage(tool ?? ""), builds: open.desk?.buildsPage(), wsl: "https://learn.microsoft.com/windows/wsl/install" }[about];
+        const page = { get: [...providers, github].find(({ id }) => id === tool)?.website, "sign in": toolbox.signInPage(tool ?? ""), builds: open.desk?.buildsPage(), wsl: "https://learn.microsoft.com/windows/wsl/install", key: toolbox.poolPage("key", tool ?? ""), terms: toolbox.poolPage("terms", tool ?? "") }[about];
         if (page?.startsWith("https://")) void shell.openExternal(page);
       },
       openMicrophoneSettings() {

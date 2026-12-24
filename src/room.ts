@@ -13,11 +13,14 @@ import { claude } from "./providers/claude.ts";
 import { codex } from "./providers/codex.ts";
 import { gemini } from "./providers/gemini.ts";
 import { perplexity } from "./providers/perplexity.ts";
+import { pool as freePool } from "./providers/pool.ts";
 import { isOpen, markOpen, readRecords, saveRecord, type EarlierRoom } from "./records.ts";
 import type { Provider } from "./types.ts";
 import { commonDirsOf } from "./workspace.ts";
 
-export const providers: Provider[] = [claude, codex, gemini, perplexity];
+export const providers: Provider[] = [claude, codex, gemini, perplexity, freePool];
+/** The free AIs of the person, which all windows share. */
+export const { pool } = freePool;
 
 /** What Teletraan I keeps on this computer. */
 export const folder = join(homedir(), ".teletraan");
@@ -104,7 +107,7 @@ export function openRoom({ repo, tool, onEvent, onPlan, onBuilds, onBuildsEnd, r
     unmark();
   };
   const memory = notesOn(repo);
-  return { room, autopilot, builds, memory, console: createConsole(room, { repo, tool, logFile, autopilot, builds, memory, earlier, runInTerminal }), close };
+  return { room, autopilot, builds, memory, console: createConsole(room, { repo, tool, logFile, autopilot, builds, memory, pool, earlier, runInTerminal }), close };
 }
 
 /** Linux needs two packages, and Ubuntu a setting as well, before a program can make a sandbox. */
