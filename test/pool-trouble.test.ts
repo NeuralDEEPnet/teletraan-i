@@ -656,7 +656,7 @@ describe("free pool: the files of an agent", { concurrency: true, timeout: 90_00
     }, { allow: true });
     assert.equal(outcome, "completed");
     const said = asked[2]!.body.messages.slice(6).filter(({ role }: Message) => role === "tool").map(({ content }: Message) => content);
-    // On an older Windows, Codex waits for it anyway. Otherwise, what comes after one that takes long is for the AI to decide.
+    // On Windows, Codex waits for it anyway. Otherwise, what comes after one that takes long is for the AI to decide.
     const isDone = /exited with code 0/.test(said[0]);
     assert.deepEqual([readFileSync(join(cwd, "a.txt"), "utf8"), said.length], [`old\nfirst\nsecond\n${isDone ? "second\n" : ""}`, isDone ? 2 : 1], JSON.stringify(said));
     if (process.platform !== "win32") assert.ok(!isDone);

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { createSocket } from "node:dgram";
-import { mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readdirSync, realpathSync, symlinkSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -23,7 +25,7 @@ const files = {
 };
 
 /** Drives the real camera. On Linux, it needs no screen. */
-describe("camera", { timeout: 120_000, concurrency: 4 }, () => {
+describe("camera", { timeout: 180_000, concurrency: 4 }, () => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "camera-")));
   const copy = join(home, "copy");
   // Chromium has no sandbox for root.
@@ -33,7 +35,7 @@ describe("camera", { timeout: 120_000, concurrency: 4 }, () => {
   before(() => putFiles(copy, files));
   after(async () => {
     await camera.close();
-    rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
+    await rm(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
   });
 
   test("it opens a page as a browser would, and says what went wrong there", async () => {
@@ -155,6 +157,19 @@ describe("camera", { timeout: 120_000, concurrency: 4 }, () => {
     putFiles(copy, Object.fromEntries(Object.entries(doing).map(([name, code]) => [`${name}.html`, `<title>Again</title><script>onresize = () => { ${code} }</script><div style='height: 2000px'></div>`])));
     const seen = await Promise.all(Object.keys(doing).map((page) => look({ page: `/${page}`, isWhole: true })));
     assert.deepEqual(seen.map(({ title, height }) => [title, height]), seen.map(() => ["Again", 2016]));
+  });
+
+  test("a camera that is stuck as a whole ends, and the next picture comes", { skip: process.platform === "win32" && "Nothing there stops a program for a while" }, async (t) => {
+    const folder = join(home, "stuck");
+    const own = openCamera(folder, flags, { start: 40_000, answer: 6000 });
+    t.after(() => own.close());
+    const what = { copy, site: ".", page: "/", width: 800, height: 600 };
+    await own.look(what);
+    const all = execFileSync("ps", ["-A", "-o", "pid=,args="], { encoding: "utf8" }).split("\n").filter((line) => line.includes(folder) && line.includes("viewer.ts"));
+    assert.ok(all.length > 0);
+    all.forEach((line) => process.kill(Number.parseInt(line), "SIGSTOP"));
+    await assert.rejects(own.look(what), /^Error: Pages can't be shown on this computer right now\. The program for that got stuck\.$/);
+    assert.equal((await own.look(what)).title, "Orders of null");
   });
 
   test("a page that never ends doesn't stop the others", { timeout: 60_000 }, async () => {

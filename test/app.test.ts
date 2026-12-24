@@ -439,7 +439,8 @@ describe("app", { concurrency: 2, timeout: 300_000, skip }, () => {
     const have = async (order: string) => {
       await say(page, order);
       await page.locator(".you", { hasText: order }).waitFor();
-      await page.locator(".said").nth((await page.locator(".you").count()) - 1).waitFor();
+      // The camera itself may take longer than others wait here.
+      await page.locator(".said").nth((await page.locator(".you").count()) - 1).waitFor({ timeout: 90_000 });
       await isOver.waitFor();
     };
     await have("Make a shop");
