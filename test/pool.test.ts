@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { describe, test, type TestContext } from "node:test";
 import { NoAnswer } from "../src/pool/ask.ts";
 import type { Keys } from "../src/pool/keys.ts";
@@ -12,7 +12,11 @@ import { isNear, knownSources, ranked, withMarks, type Source } from "../src/poo
 import { openSwitchboard } from "../src/pool/switchboard.ts";
 import { fromPatch, itemsFor, messagesFor, rescued, toolsFor, toPatch, type Message, type Tool } from "../src/pool/translate.ts";
 import { describePool } from "../src/pool/words.ts";
-import { putFiles, setup } from "./setup.ts";
+import { openPool } from "../src/providers/pool.ts";
+import type { AgentEvent, ApprovalRequest } from "../src/types.ts";
+import { findExecutable } from "../src/which.ts";
+import { fakeChat } from "./fake-models.ts";
+import { cleanEnv, putFiles, setup } from "./setup.ts";
 
 /** Keeps keys as the system's keychain does, but only for one test. */
 function memoryKeys(kept: Record<string, string> = {}): Keys & { kept: Record<string, string> } {
@@ -391,6 +395,28 @@ describe("free pool: between Codex and other AIs", () => {
   test("what still doesn't fit is not cut in the middle", () => {
     assert.equal(shorten([{ role: "user", content: "x".repeat(50_000) }], 1000, new Set()), undefined);
   });
+});
+
+test("free pool: an agent asks the person before anything goes to an AI that may learn from it", { timeout: 60_000 }, async (t) => {
+  const chat = await fakeChat({ write: "new.txt", content: "hi" });
+  t.after(() => chat.close());
+  const { pool, home, folder } = openPoolWith(t, [free("one", `${chat.url}/v1`, { models: async () => [{ id: "one", room: 64_000, learns: true }] })]);
+  const work = async (project: string, allow: boolean) => {
+    const cwd = join(home, project);
+    putFiles(cwd, { "page.txt": "old" });
+    const [events, asked]: [AgentEvent[], ApprovalRequest[]] = [[], []];
+    const run = openPool(pool, folder).start({
+      prompt: "Do it", cwd, readOnly: [], executable: findExecutable("codex", resolve("node_modules/.bin")), env: cleanEnv(home),
+      approve: async (request) => (asked.push(request), { allow }), onEvent: (event) => events.push(event),
+    });
+    return { outcome: await run.done, asked: asked.map(({ action, detail }) => `${action}: ${detail}`), events, hasWorked: existsSync(join(cwd, "new.txt")) };
+  };
+  const refused = await work("first", false);
+  assert.deepEqual([refused.outcome, refused.hasWorked, chat.requests.length], ["failed", false, 0]);
+  assert.deepEqual(refused.asked, ["free AI that may learn from this project: Use free AIs from ONE that may learn from this project."]);
+  assert.match(JSON.stringify(refused.events.at(-1)), /You didn't want AIs from ONE that may learn from this project\./);
+  const allowed = await work("second", true);
+  assert.deepEqual([allowed.outcome, allowed.asked.length, allowed.hasWorked], ["completed", 1, true], JSON.stringify(allowed.events));
 });
 
 test("free pool: only Codex can ask the switchboard, and only one thing", { timeout: 20_000 }, async () => {

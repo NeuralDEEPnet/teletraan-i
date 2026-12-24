@@ -267,6 +267,13 @@ describe("console", { concurrency: 4, timeout: 120_000 }, () => {
     assert.deepEqual(list({ tools: withHelper("not installed", "ready") }), ["Install One"]);
     assert.deepEqual(list({ tools: withHelper("signed out", "signed out") }), ["Sign in to One"]);
     assert.deepEqual(list({ tools: withHelper("ready", "signed out") }), ["Look around, and suggest what to do", "Sign in to Two"]);
+
+    // Somebody without a subscription can start with free AIs. Nobody else is sent there.
+    const withPool = (one: State, pool: State): Situation["tools"] => tools(one, pool).map((tool) => (tool.id === "two" ? { ...tool, setUp: "pool" } : tool));
+    assert.deepEqual(nextSteps({ tools: withPool("signed out", "signed out"), leads: [] }).map(({ does }) => does), [{ command: ["login", "one"] }, { command: ["pool"] }]);
+    assert.deepEqual(list({ tools: withPool("not installed", "not installed") }), ["Install One", "Get what it takes to work with free AIs"]);
+    assert.deepEqual(list({ tools: withPool("ready", "signed out") }), ["Look around, and suggest what to do"]);
+    assert.deepEqual(list({ tools: withPool("signed out", "ready") }), ["Look around, and suggest what to do", "Sign in to One"]);
   });
 
   test("a tool that can only help is never the coordinator", async (t) => {
