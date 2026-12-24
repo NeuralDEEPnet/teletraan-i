@@ -74,6 +74,24 @@ describe("control room", { concurrency: 4, timeout: 120_000 }, () => {
     assert.deepEqual(room.pending[0]!.risks, ["mixes letters that look alike"]);
   });
 
+  test("where every command asks, an agent that has only commands can look at its copy without them", async (t) => {
+    const { provider, runs } = puppet();
+    const { room, log } = open(t, { providers: [
+      { ...provider, id: "free", asksFirst: async () => false, looksWithCommands: true },
+      { ...provider, id: "has its own", asksFirst: async () => true },
+      { ...provider, id: "blind", asksFirst: async () => true, looksWithCommands: true },
+    ] });
+    const { repo } = setup(t, { "shared.txt": "start\n" });
+    for (const tool of ["free", "has its own", "blind"]) room.launch(tool, { provider: tool, repo });
+    await until(() => runs.length === 3);
+    const toolsOf = (task: string) => runs.find(({ options }) => options.prompt === task)!.options.tools ?? [];
+    assert.deepEqual([toolsOf("free"), toolsOf("has its own")], [[], []]);
+    assert.deepEqual(toolsOf("blind").map(({ name }) => name), ["read_file", "list_files", "search_files"]);
+    assert.match(String(await toolsOf("blind")[0]!.run({ path: "shared.txt", from: 1, lines: 10 })), /^start\r?\n$/);
+    // The person sees what it looks at.
+    assert.deepEqual(log.flatMap((entry) => (entry.type === "tool" ? [[entry.tool, entry.detail]] : [])), [["read", "shared.txt"]]);
+  });
+
   test("a yes can count every time that the same command comes up", async (t) => {
     const { room, launch, running, repo } = open(t);
     launch("one");

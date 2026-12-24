@@ -142,6 +142,8 @@ export interface Provider {
   check(env?: NodeJS.ProcessEnv): Promise<Readiness>;
   /** Whether each command asks first, because the tool can't hold commands in a sandbox on this computer. If it doesn't say, it can. */
   asksFirst?(env?: NodeJS.ProcessEnv): Promise<boolean>;
+  /** Set when it can only look at files with commands. Where each of those asks first, it gets tools of ours for that. */
+  looksWithCommands?: true;
   /** Whether its sandbox lets commands download packages on this computer. If it doesn't say, it does. */
   canDownload?: boolean;
   /** Asks the provider's program how much of the person's plan is used. That costs nothing. Fails or gives nothing when it doesn't say. */

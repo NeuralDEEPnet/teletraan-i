@@ -219,6 +219,7 @@ export const codex: Provider = {
   signIn: ["login"],
   // In a container of Windows 11, its gate only works together with allow_local_binding, which opens every server on the computer.
   canDownload: process.platform !== "win32",
+  looksWithCommands: true,
 
   async check(from): Promise<Readiness> {
     const env = ownEnv(from);

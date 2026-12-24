@@ -25,7 +25,7 @@ const inSandbox = (canDownload: boolean) => `- Commands run in this folder witho
 ${canDownload ? download : installAll}
 - Commands can't write in the home folder. ${awayFromHome}`;
 
-const asking = `- Every command needs the person's approval here, and so does everything outside this folder. Run only what the task needs, keep each command easy to read, and say why in one short sentence.
+const asking = `- Every command needs the person's approval here, and so does everything outside this folder. In it, your tools to read, search and change files need none, so use those and not commands for that. Run only what the task needs, keep each command easy to read, and say why in one short sentence.
 ${installAll}`;
 
 /** Where an agent works: its copy, and what that is a copy of. */
