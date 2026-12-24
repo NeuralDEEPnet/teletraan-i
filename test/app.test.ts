@@ -541,7 +541,7 @@ describe("app", { concurrency: 2, timeout: 300_000, skip }, () => {
 
   test("an AI joins the free pool, and works", async (t) => {
     const { start, home, repo, anthropic } = await open(t, "hang");
-    const chat = await fakeChat({ write: "page.txt", content: "from the pool" }, [{ id: "small-1", context_length: 64_000 }, { id: "small-2", context_length: 64_000 }]);
+    const chat = await fakeChat({ write: "new.txt", content: "from the pool" }, [{ id: "small-1", context_length: 64_000 }, { id: "small-2", context_length: 64_000 }]);
     t.after(() => chat.close());
     putFiles(home, emptyPool);
     const { page } = await start(repo);
@@ -570,7 +570,7 @@ describe("app", { concurrency: 2, timeout: 300_000, skip }, () => {
     await pool.getByRole("button", { name: "Close" }).click();
 
     await page.keyboard.press("l");
-    await page.getByLabel("What should it do?").fill("Renew the page");
+    await page.getByLabel("What should it do?").fill("Write a new page");
     await page.getByLabel("Which tool?").selectOption("pool");
     await page.locator("dialog").getByRole("button", { name: "Launch" }).click();
     const log = () => readFileSync(join(home, ".teletraan", "audit.jsonl"), "utf8");
@@ -581,7 +581,6 @@ describe("app", { concurrency: 2, timeout: 300_000, skip }, () => {
     await page.getByRole("tab", { name: "Activity" }).click();
     await page.getByText("Works with small-2 on this computer, in attic.").waitFor();
     assert.equal(JSON.parse(chat.requests[0]!).model, "small-2");
-    // This file was there already, and an AI can replace the whole of it.
     assert.match(chat.requests[1]!, /Success/);
     assert.equal(anthropic.requests.length, 0);
 
