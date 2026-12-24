@@ -297,8 +297,9 @@ async function lookOnce(what: Look, end: number): Promise<Seen> {
     }
     doing = "taking the picture";
     for (;;) {
-      const before = moves;
-      const moved = new Promise<undefined>((resolve) => (onMove = () => resolve(undefined)));
+      const url = webContents.getURL();
+      const nextMove = () => new Promise<undefined>((resolve) => (onMove = () => resolve(undefined)));
+      let [before, moved] = [moves, nextMove()];
       /** If the page goes on to another one meanwhile, most of these never come to an end. Then it is undefined. */
       const unlessMoved = async (name: string, params?: object): Promise<any> =>
         moves === before ? Promise.race([command(name, params), moved]).catch((error: Error) => {
@@ -310,6 +311,8 @@ async function lookOnce(what: Look, end: number): Promise<Seen> {
       if (shown !== height) {
         await measure(shown);
         await settle(window, notes);
+        // Some load themselves again when their size changes. That is over now, and would happen each time.
+        if (webContents.getURL() === url) [before, moved] = [moves, nextMove()];
       }
       const capture = async (params: object): Promise<Buffer | undefined> => {
         const taken = await unlessMoved("Page.captureScreenshot", params);
@@ -320,8 +323,8 @@ async function lookOnce(what: Look, end: number): Promise<Seen> {
       const scale = Math.min(1, 1568 / Math.max(width, shown)) / 2;
       const [sharp, small] = [await capture({ format: "webp", quality: 88 }), await capture({ format: "jpeg", quality: 85, clip: { ...area, scale } })];
       if (sharp && small && moves === before) return { title: webContents.getTitle(), notes: notes.read(), width, height: shown, sharp, small };
-      // That other one is what somebody would see now.
-      if (shown !== height) await measure(height);
+      // That other one is what somebody would see now. A picture that never came to an end can also have left its own size behind.
+      await measure(height);
       await settle(window, notes);
     }
   }

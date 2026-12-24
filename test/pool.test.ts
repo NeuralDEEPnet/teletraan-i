@@ -342,6 +342,11 @@ describe("free pool: between Codex and other AIs", () => {
     const calls = [["edit_file", { path: join(tmpdir(), "a.txt"), old_text: "1", new_text: "one" }], ["edit_file", { path: "a.txt", old_text: "one", new_text: "two" }]].map(([name, given]) => ({ id: "", type: "function" as const, function: { name: name as string, arguments: JSON.stringify(given) } }));
     const items = itemsFor({ text: "", own: {}, calls }, "x", { read: () => "1\n2\n", folder: tmpdir() });
     assert.match(items[1]!.input as string, /-one\n\+two\n/);
+    // Such a file can only be written whole, and that would undo what the command does to it.
+    const command = { id: "", type: "function" as const, function: { name: "exec_command", arguments: '{"cmd": "echo more >> a.txt"}' } };
+    const after = (read: string) => itemsFor({ text: "", own: {}, calls: [command, calls[1]!] }, "x", { read: () => read })[1]!.input as string;
+    assert.match(after("10%\r100%\none\n"), /because a command came before this/);
+    assert.match(after("one\n"), /Update File/);
   });
 
   test("each call gets its answer, also one that was stopped, and only the beginning is an order", () => {
@@ -390,12 +395,15 @@ describe("free pool: between Codex and other AIs", () => {
     for (const text of [others[0]!.replace("</arg_value>\n<arg_key>", ""), others[2]!.replace("5}", "")]) assert.equal(find(text), undefined, text);
     const call = '<tool_call>\n{"name": "exec_command", "arguments": {"cmd": "ls"}}\n</tool_call>';
     for (const text of [`${call}\nThen I will read it.`, `${call}\n<tool_response>\na.txt\n</tool_response>`, `\`\`\`xml\n${call}\n\`\`\``, call.replace("{", "```json\n{").replace("}}", "}}\n```")]) assert.deepEqual([find(text)?.calls.length, find(text)?.isUnsure], [1, undefined], text);
-    assert.equal(find(`Look.\n\`\`\`\n${call}\n\`\`\``)?.isUnsure, true, "this can also be an example");
     const block = `\`\`\`xml\n${call}\n\`\`\``;
-    for (const text of [`Like this: \`\`\`${call.replaceAll("\n", "")}\`\`\``, `\`\`\`\`md\n${block}\n\`\`\`\``, `So:\n> \`\`\`xml\n> ${call.replaceAll("\n", "")}\n> \`\`\``, `So:\n\`\`\`\`md\nUse it:\n${block}\n\`\`\`\``]) assert.equal(find(text)?.isUnsure, true, text);
+    const inLine = call.replaceAll("\n", "");
+    for (const text of [
+      `Look.\n${block}`, `${block}\nThat is what it reads now.`, `Like this: \`\`\`${inLine}\`\`\``, `Write \`${inLine}\` there.`, `\`\`\`\`md\n${block}\n\`\`\`\``, `So:\n> \`\`\`xml\n> ${inLine}\n> \`\`\``,
+      `So:\n\`\`\`\`md\nUse it:\n${block}\n\`\`\`\``, `First I look:\n\`\`\`bash\nls\n\`\`\`${inLine}`, `Put it between \`\`\` marks:\n${block}\nIt finds those.`, `Write \`${tags.replaceAll("\n", "")}\`.`, `${block}\nor\n${block}`,
+    ]) assert.deepEqual([find(text)?.isUnsure, find(text)?.calls, find(text)?.text], [true, [], text], text);
     // One that is surely real doesn't have to wait for the other.
     assert.deepEqual([find(`${tags}\nLater:\n${block}`)].map((found) => [found?.isUnsure, found?.calls.map(({ function: { arguments: given } }) => JSON.parse(given).cmd)]), [[undefined, ["echo 1 > a.txt"]]]);
-    assert.deepEqual([find(`\`\`\`xml\n${call}\n${call}\n\`\`\``)].map((found) => [found?.isUnsure, found?.calls.length]), [[undefined, 2]]);
+    for (const text of [`\`\`\`xml\n${call}\n${call}\n\`\`\``, `${tags.replace("echo 1", "echo '```'")}\n${call}`]) assert.deepEqual([find(text)?.isUnsure, find(text)?.calls.length], [undefined, 2], text);
     assert.equal(JSON.parse(find(`\`\`\`xml\n${tags.replace("echo 1 > a.txt", "cat > a.md <<E\n```sh\nls\n```\nE")}\n\`\`\``)!.calls[0]!.function.arguments).cmd, "cat > a.md <<E\n```sh\nls\n```\nE");
     assert.equal(find(`${call}\nand\n${call}`)?.calls.length, 2);
     assert.equal(find('<tool_call>{"name": "exec_command", "argu'), undefined, "nobody can tell what this wants");
@@ -405,11 +413,17 @@ describe("free pool: between Codex and other AIs", () => {
 
   test("whether an AI meant its example is only taken from a clear answer", () => {
     const block = '```xml\n<tool_call>{"name": "exec_command", "arguments": {"cmd": "ls"}}</tool_call>\n```';
+    const bare = block.replaceAll("```", "");
     const unsure = { text: `Now I look.\n${block}`, calls: [], own: {} };
     const decide = (text: string) => clearedUp(unsure, { text, calls: [], own: {} }, [tool]);
-    for (const text of ["example", "Example.", "**example**", "This was an example of the format.", "No, it was only an example.", "It was only an example:\n" + block, "It was just an example:\n" + block.replaceAll("```", ""), "<think>\nDid I mean it? No.\n</think>\n\nexample"]) assert.deepEqual(decide(text), unsure, text);
-    for (const text of [block, block.replaceAll("```", ""), `Yes, I meant to run it.\n${block}`]) assert.deepEqual([decide(text)?.text, decide(text)?.calls.length], ["Now I look.", 1], text);
-    for (const text of ["cat src/example.ts", "example.sh", "No, that was not an example. I meant to run it.", "<think>Was it an example? No, I meant it.</think>", "Yes."]) assert.equal(decide(text), undefined, text);
+    for (const text of [
+      "example", "Example.", "**example**", "No.", "Yes. Example.", "This was an example of the format.", "No, it was only an example.", "The tool call was only an example.", "It was meant as an example, not as a call.", "No, I did not mean to run it. It was only an example.",
+      `It was only an example:\n${block}`, `${block}\nThis was just an example.`, `It was just an example:\n${bare}`, `No, I did not mean to run it:\n${block}`, "<think>\nDid I mean it? No.\n</think>\n\nexample", "It wants to know what I meant.\n</think>\n\nexample",
+    ]) assert.deepEqual(decide(text), unsure, text);
+    for (const text of [block, bare, `Yes, I meant to run it.\n${block}\nNow it runs.`, `Examples are built now.\n${bare}`, `Example files are missing, so I create them:\n${bare}`, `Yes. Example call again:\n${block}`, `It is an example page, so I make it:\n${bare}`, `That was not an example:\n${block}`]) {
+      assert.deepEqual([decide(text)?.text, decide(text)?.calls.length], ["Now I look.", 1], text);
+    }
+    for (const text of ["cat src/example.ts", "example.sh", "npm run example-app", "No, that was not an example. I meant to run it.", "<think>Was it an example? No, I meant it.</think>", "Yes.", `No.\n${bare}`]) assert.equal(decide(text), undefined, text);
   });
 
   test("a command only leaves the sandbox with a reason", () => {

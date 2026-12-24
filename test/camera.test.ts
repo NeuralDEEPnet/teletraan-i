@@ -133,6 +133,26 @@ describe("camera", { timeout: 120_000, concurrency: 4 }, () => {
     for (const seen of await Promise.all(waits.map((wait, index) => look({ page: `/gate${wait}`, isWhole: index % 2 === 0 })))) assert.match(seen.title, /^(Gate|About)$/);
   });
 
+  test("the picture is the same if another page led to it meanwhile", async () => {
+    putFiles(copy, {
+      "wide.html": "<title>Wide</title><style>body { margin: 0 } p { position: fixed; right: 0; bottom: 0; margin: 0; width: 200px; height: 200px; background: red }</style><p></p>",
+      ...Object.fromEntries([380, 410, 440, 470].map((wait) => [`lead${wait}.html`, `<title>Lead</title><script>setTimeout(() => (location.href = "/wide"), ${wait})</script>`])),
+    });
+    const size = { width: 1920, height: 1080 };
+    const { sharp } = await look({ page: "/wide", ...size });
+    // It depends on the computer which of them does it at the worst moment.
+    for (const wait of [380, 410, 440, 470]) {
+      const seen = await look({ page: `/lead${wait}`, ...size });
+      if (seen.title === "Wide") assert.ok(seen.sharp.equals(sharp), `after ${wait} ms`);
+    }
+  });
+
+  test("a page that loads itself again when its size changes gets a picture of all of it", async () => {
+    putFiles(copy, { "again.html": "<title>Again</title><script>onresize = () => location.reload()</script><div style='height: 2000px'></div>" });
+    const { title, height } = await look({ page: "/again", isWhole: true });
+    assert.deepEqual([title, height], ["Again", 2016]);
+  });
+
   test("a page that never ends doesn't stop the others", { timeout: 60_000 }, async () => {
     putFiles(copy, { "hang.html": "<title>Hang</title><script>for (;;);</script>" });
     const [stuck, other] = await Promise.allSettled([look({ page: "/hang", patience: 5000 }), look({ page: "/about" })]);

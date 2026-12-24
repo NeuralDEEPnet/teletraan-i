@@ -123,12 +123,14 @@ function wholeLines(file: string, old: string, fresh: string): { from: number; o
 interface Making {
   /** Whether the end of the answer is missing. */
   isCut?: boolean;
+  /** Whether a command comes before this in the same answer. */
+  isAfterCommand?: boolean;
   /** Hears what will be in the file. */
   wrote?: (path: string, content: string) => void;
 }
 
 /** Turns a call of our two tools into a patch. */
-export function toPatch(name: string, given: string, read: ReadFile, { isCut, wrote }: Making = {}): string {
+export function toPatch(name: string, given: string, read: ReadFile, { isCut, isAfterCommand, wrote }: Making = {}): string {
   const failed = (problem: string) => JSON.stringify({ name, given, problem } satisfies Failed);
   let input: Record<string, unknown>;
   try {
@@ -169,9 +171,15 @@ export function toPatch(name: string, given: string, read: ReadFile, { isCut, wr
   const plus = lines.fresh || better ? marked("+", lines.fresh) : "";
   // What Codex makes of that patch.
   const result = `${file.slice(0, lines.from)}${plus && `${lines.fresh}\n`}${file.slice(lines.from + lines.old.length + 1)}`;
-  remember(result);
   // Codex takes the first line end of a file for all of them, and this one belongs to an old Mac or a progress bar.
-  if (/^[^\r\n]*\r(?!\n)/.test(there!)) return there!.includes("\r\n") ? failed(`${path} has line ends of several kinds. Change it with a command.`) : whole(result);
+  if (/^[^\r\n]*\r(?!\n)/.test(there!)) {
+    if (there!.includes("\r\n")) return failed(`${path} has line ends of several kinds. Change it with a command.`);
+    // It would write the file as it is now, and undo what the command does to it.
+    if (isAfterCommand) return failed("Nothing was changed, because a command came before this in the same answer, and it can change the file too. Do this again now, alone.");
+    remember(result);
+    return whole(result);
+  }
+  remember(result);
   return `${begin}\n${update}${path}\n@@\n${marked("-", lines.old)}${plus}${end}`;
 }
 
@@ -376,7 +384,8 @@ export function itemsFor({ text: words, calls, own, isCut }: Answer, route: stri
   // Codex carries out all calls one after the other, so each has to count with what those before it change.
   const changed = new Map<string, string>();
   const readNow: ReadFile = (path) => changed.get(resolve(folder, path)) ?? read(path);
-  const making = (isLast: boolean): Making => ({ isCut: isCut === true && isLast, wrote: (path, content) => void changed.set(resolve(folder, path), content) });
+  const isCommand = (call: Call) => !/^(?:write|edit)_file$/.test(nameIn(call.function.name));
+  const making = (index: number): Making => ({ isCut: isCut === true && index === calls.length - 1, isAfterCommand: calls.slice(0, index).some(isCommand), wrote: (path, content) => void changed.set(resolve(folder, path), content) });
   const additions = calls.map(({ id, type, function: called, ...extra }) => extra);
   const hasOwn = Object.keys(own).length > 0 || additions.some((extra) => Object.keys(extra).length > 0);
   const made = (kind: string) => `${kind}_${crypto.randomUUID().replaceAll("-", "")}`;
@@ -391,7 +400,7 @@ export function itemsFor({ text: words, calls, own, isCut }: Answer, route: stri
       const given = (call.function.arguments || "{}").toWellFormed();
       if (name !== "write_file" && name !== "edit_file") return { type: "function_call", ...ids, name, arguments: withReason(name, given) };
       asked?.set(ids.call_id, { name, given });
-      return { type: "custom_tool_call", ...ids, name: "apply_patch", input: toPatch(name, given, readNow, making(index === calls.length - 1)) };
+      return { type: "custom_tool_call", ...ids, name: "apply_patch", input: toPatch(name, given, readNow, making(index)) };
     }),
   ];
 }

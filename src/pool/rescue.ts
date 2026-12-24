@@ -12,33 +12,11 @@ const closing = /<\/tool_calls?>|<\|?\/?tool_calls?_end\|?>|<\/function>/g;
 const isCall = /^(?:```\w*\s*)?(?:[{[]|<function=[\w.-]+>)|^[\w.:-]+\s*(?:(?:<\|[^|]{0,40}\|>|\[CALL_ID\][\w-]{0,40})\s*)?(?:\{|\[ARGS\]|<arg_key>)/;
 /** Which tool a call names, as far as anybody can tell without reading all of it. */
 const named = /^(?:```\w*\s*)?(?:[{[][^]{0,40}?"name"\s*:\s*"([^"]{1,80})"|<function=([\w.-]+)>|([\w.:-]+))/;
+const fence = /`{3,}|~{3,}/;
 // No AI needs so many, and a hostile one could keep us busy.
 const most = 200;
 
 type Said = { name: string; input: unknown };
-
-/** Where blocks of code begin and end, one after the other. One can stand in another, if that one has longer marks. */
-function blocksIn(text: string): number[] {
-  const places: number[] = [];
-  let open = "";
-  for (const { 0: line, index } of text.matchAll(/^.*(?:```|~~~).*$/gm)) {
-    if (open) {
-      const [, end = ""] = /^[ \t>]*(`{3,}|~{3,})(?!\w)/.exec(line) ?? [];
-      if (!end.startsWith(open)) continue;
-      places.push(index);
-      open = "";
-      continue;
-    }
-    const marks = [...line.matchAll(/`{3,}|~{3,}/g)];
-    const last = marks.at(-1)!;
-    if (marks.length % 2 === 1) {
-      places.push(index + last.index);
-      open = last[0];
-      // Otherwise, all of it is in this line.
-    } else places.push(index + marks[0]!.index, index + last.index);
-  }
-  return places;
-}
 
 interface Piece {
   /** What stands after a mark. */
@@ -46,36 +24,59 @@ interface Piece {
   /** Whether it could also be an example. */
   isUnsure: boolean;
 }
-/** Cuts a text at each mark that has something like a call after it. */
-function cutAtMarks(text: string, isOffered: (name: string) => boolean): { before: string; pieces: Piece[] } {
+interface Pieces {
+  before: string;
+  pieces: Piece[];
+  /** All that is said besides the calls. */
+  words: string;
+}
+
+/**
+ * Cuts a text at each mark that has something like a call after it. Nobody can tell from outside what a call in a block of
+ * code is, or between such marks in a line. And weak AIs don't always end a block. So a call is only sure if no such mark
+ * comes before it.
+ */
+function cutAtMarks(text: string, isOffered: (name: string) => boolean): Pieces {
   const places: { before: number; after: number; isUnsure: boolean }[] = [];
-  let seen = 0;
-  const blocks = blocksIn(text);
-  const ends = [...text.matchAll(closing)].slice(0, most).map(({ index }) => index);
-  let passed = 0;
+  const ends = [...text.matchAll(closing)].slice(0, most * 2).map(({ 0: { length }, index }) => index + length);
+  const words: string[] = [];
+  /** Up to where it is read, and whether a block began by then. What a call writes to a file can have blocks too, and they don't count. */
+  let [out, lastEnd, hasBlocks, seen] = [0, 0, false, 0];
+  const readTo = (to: number) => {
+    if (to <= out) return;
+    words.push(text.slice(out, to));
+    hasBlocks ||= fence.test(words.at(-1)!);
+    out = to;
+  };
   for (const { 0: mark, index } of text.matchAll(marks)) {
     if (++seen > most) break;
-    while (blocks[passed]! < index) passed++;
-    const isOwnMark = mark === "<function=";
-    const next = text.slice(isOwnMark ? index : index + mark.length, index + 400).trimStart();
-    const isInline = text.slice(text.lastIndexOf("\n", index) + 1, index).slice(-1000).split("`").length % 2 === 0;
+    const after = mark === "<function=" ? index : index + mark.length;
+    const next = text.slice(after, index + 400).trimStart();
     if (!isCall.test(next)) continue;
-    let isUnsure = false;
-    if (passed % 2 === 1) {
-      // Some put a real call into a block of code. But if they go on speaking after that, it is an example.
-      // What it writes to a file can have such blocks of its own, and they don't end this one.
-      const over = ends.find((at) => at > index) ?? index;
-      const end = blocks.find((at) => at > over) ?? -1;
-      const name = named.exec(next)?.slice(1).find(Boolean) ?? "";
-      if (!isOffered(nameIn(name)) || (end >= 0 && text.slice(text.indexOf("\n", end) >>> 0, end + 100_000).trim())) continue;
-      // An answer can end with an example, too. Only with nothing before it, it can't be one.
-      const [begin, last] = [blocks[passed - 1]!, places.at(-1)];
-      isUnsure = last && last.before > begin ? last.isUnsure : text.slice(0, begin).trim() !== "" || !/^(?:`+|~+)[\w-]*\s*$/.test(text.slice(begin, index));
-    } else if (isInline) continue;
-    places.push({ before: index, after: isOwnMark ? index : index + mark.length, isUnsure });
+    const line = text.slice(Math.max(lastEnd, index - 1000), index).split("\n").at(-1)!;
+    readTo(index);
+    // One call can have two marks, and the second one is no different.
+    const isUnsure = index < lastEnd ? places.at(-1)!.isUnsure : hasBlocks || line.split("`").length % 2 === 0;
+    if (isUnsure && !isOffered(nameIn(named.exec(next)?.slice(1).find(Boolean) ?? ""))) continue;
+    places.push({ before: index, after, isUnsure });
+    out = lastEnd = ends.find((end) => end > index) ?? text.length;
   }
-  return { before: text.slice(0, places[0]?.before), pieces: places.map(({ after, isUnsure }, at) => ({ text: text.slice(after, places[at + 1]?.before), isUnsure })).filter(({ text }) => text.trim()) };
+  readTo(text.length);
+  return { before: text.slice(0, places[0]?.before), pieces: places.map(({ after, isUnsure }, at) => ({ text: text.slice(after, places[at + 1]?.before), isUnsure })).filter(({ text }) => text.trim()), words: words.join("\n").replace(closing, "") };
 }
+
+/** What is in a block of code, if there is nothing else. */
+function insideOf(text: string): string | undefined {
+  const all = text.trim();
+  const [begin] = /^(?:`{3,}|~{3,})[\w-]*\s*/.exec(all) ?? [];
+  if (!begin) return undefined;
+  let end = all.length;
+  while (end > begin.length && all[end - 1] === all[0]) end--;
+  return all.slice(begin.length, end);
+}
+
+/** What is said before a call, without what only belongs to the call. */
+const withoutEnd = (before: string) => before.replace(/(?:(?<!`)`{3,}[\w-]*|(?<!~)~{3,}[\w-]*|<\|tool_calls_begin\|>)\s*$/, "").trim();
 
 /** A value between two tags. Without JSON around it, only the tool can tell what a word is. */
 function valueOf(text: string, type: unknown): unknown {
@@ -132,7 +133,7 @@ function fromJson(piece: string): Said[] | undefined {
 function readPiece(piece: string, tools: Tool[]): Said[] | undefined {
   const ends = [...piece.matchAll(closing)].slice(0, 20).map(({ index }) => index);
   for (const end of [...ends, piece.length]) {
-    const call = piece.slice(0, end).trim().replace(/^```\w*\s*/, "").replace(/\s*```$/, "");
+    const call = piece.slice(0, end).trim().replace(/^```\w*\s*/, "").replace(/(?<!\s)\s*```$/, "");
     const said = call.startsWith("<function=") ? fromTags(call, tools) : /^[\w.:-]+\s*<arg_key>/.test(call) ? fromPairs(call, tools) : fromJson(call);
     if (said) return said;
   }
@@ -142,32 +143,58 @@ function readPiece(piece: string, tools: Tool[]): Said[] | undefined {
 /**
  * Finds calls that ended up in the text. Undefined if there is something like that, but nobody can tell what it wants. Then
  * the AI has to be asked again, because its answer would look like the end of its work. `isUnsure` if they could also be an
- * example, so that nobody may just do what they say.
+ * example, so that nobody may just do what they say. With `isMeant`, that is already known.
  */
-export function rescued(answer: Answer, tools: Tool[]): (Answer & { isUnsure?: true }) | undefined {
+export function rescued(answer: Answer, tools: Tool[], isMeant = false): (Answer & { isUnsure?: true }) | undefined {
+  if (answer.calls.length > 0) return answer;
   const isOffered = (name: string) => tools.some((tool) => tool.function.name === name);
-  const { before, pieces } = cutAtMarks(answer.text, isOffered);
-  if (pieces.length === 0 || answer.calls.length > 0) return answer;
+  // Some put their call into a block of code. If they say nothing else at all, that is no example.
+  const inside = insideOf(answer.text);
+  const bare = inside === undefined ? undefined : cutAtMarks(inside, isOffered);
+  const { before, pieces } = bare && bare.pieces.length > 0 && !bare.before.trim() && !fence.test(bare.words) ? bare : cutAtMarks(answer.text, isOffered);
+  if (pieces.length === 0) return answer;
   // After a real one, the work goes on in any case, and then nobody has to know what an example was for.
-  const sure = pieces.filter(({ isUnsure }) => !isUnsure);
+  const sure = pieces.filter(({ isUnsure }) => isMeant || !isUnsure);
   const isUnsure = sure.length === 0;
   const calls: Call[] = [];
   for (const { text } of isUnsure ? pieces : sure) {
     const said = readPiece(text, tools);
-    if (!said?.every(({ name }) => isOffered(nameIn(name)))) return undefined;
+    if (!said?.every(({ name }) => isOffered(nameIn(name)))) {
+      // An example doesn't have to be whole.
+      if (isUnsure) continue;
+      return undefined;
+    }
     calls.push(...said.map(({ name, input }): Call => ({ id: "", type: "function", function: { name: nameIn(name), arguments: typeof input === "string" ? input : JSON.stringify(input) } })));
   }
-  return calls.length > 0 ? { ...answer, text: before.replace(/(?:(?:```+|~~~+)\w*|<\|tool_calls_begin\|>)\s*$/, "").trim(), calls, ...(isUnsure && { isUnsure }) } : undefined;
+  if (isUnsure) return { ...answer, isUnsure };
+  return calls.length > 0 ? { ...answer, text: withoutEnd(before), calls } : undefined;
 }
 
 /** What to ask an AI whose answer is unsure. Only it can tell. */
 export const didYouMean = "Your answer has a tool call in a block of code, so it did not run. Did you mean to run it? Then make that tool call again now, as a real one. If it was only an example, say only: example";
 
-/** What it means by its answer to that. Undefined if that is still not clear: a job could end before its work is done. */
+/** Not in the name of a file, and not before what it is an example of, such as in "an example page". */
+const example = /(?:(?:only|just|merely|meant|as|an)\s+){0,5}examples?(?!\.\w)(?=[.,:;!?*"'`)]|\s*(?:\n|$)|\s+(?:of|for|to|that|how|demonstrat\w*|show\w*)\b)/.source;
+const saysExample = new RegExp(`^\\W*(?:(?:yes|no|sorry)\\W+)?${example}|\\b(?:it|this|that|these|those|they|calls?|block|one)(?:\\s+(?:was|is|were|are)|['’]s)\\s+${example}`, "i");
+const saysOther = /(?:\bnot|n['’]t)\s+(?:(?:only|just)\s+)?(?:an\s+)?example/i;
+const saysNo = /^\W*no\b(?! (?:problem|worries))/i;
+
+/**
+ * What an AI means by its answer to that. Undefined if it is still not clear: a job could end before its work is done, or
+ * something could run that nobody wanted.
+ */
 export function clearedUp(unsure: Answer, second: Answer, tools: Tool[]): Answer | undefined {
-  // Small ones say it in more words than they should. But a word of this kind can also be in the name of a file.
-  const saysExample = /^\W*(?:(?:yes|no|sorry)\W+)?(?:(?:it|this|that|these|they)(?: was| is|['’]s| were| are) )?(?:only |just )?(?:an )?examples?(?=[.,:;!*"'`]*(?:\s|$))/i;
-  if (second.calls.length === 0 && saysExample.test(second.text.replace(/^\s*<think>[^]*?<\/think>/, ""))) return { ...unsure, calls: [] };
-  const meant = rescued(second, tools);
-  return meant?.calls.length ? { ...meant, text: rescued(unsure, tools)?.text ?? "" } : undefined;
+  const isOffered = (name: string) => tools.some((tool) => tool.function.name === name);
+  // Thoughts are no answer. Their beginning is missing at times.
+  const text = second.text.split("</think>").at(-1)!;
+  const { pieces, words } = cutAtMarks(text, isOffered);
+  // Only what it says outside of any block.
+  const said = words.split(fence).filter((_, index) => index % 2 === 0).join("\n").slice(0, 2000);
+  if (second.calls.length === 0 && !saysOther.test(said)) {
+    if (saysExample.test(said)) return { ...unsure, calls: [] };
+    // "No" and then a call that isn't in a block can mean anything.
+    if (saysNo.test(said)) return pieces.some(({ isUnsure }) => !isUnsure) ? undefined : { ...unsure, calls: [] };
+  }
+  const meant = rescued({ ...second, text }, tools, true);
+  return meant?.calls.length ? { ...meant, text: withoutEnd(cutAtMarks(unsure.text, isOffered).before) } : undefined;
 }

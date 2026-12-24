@@ -598,7 +598,9 @@ export class Pool {
         unsure.set(id, { question, answer });
         const second = await reply(answer.text, didYouMean);
         unsure.delete(id);
-        clear = second && clearedUp(answer, second, offered);
+        // Another one can have more room, or Codex sums up first.
+        if (!second) throw new NoAnswer(413, {}, tooTight);
+        clear = clearedUp(answer, second, offered);
       }
       if (!clear) throw new NoAnswer(502, {}, "It wanted to use a tool, but not in a way that anybody understands.");
       if (!clear.text.trim() && clear.calls.length === 0) throw new NoAnswer(502, {}, answer.isCut ? "It thought for so long that no room was left for an answer." : "It answered nothing.");

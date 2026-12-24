@@ -9,7 +9,7 @@ import { askChat, NoAnswer } from "../src/pool/ask.ts";
 import { shorten, sizeOf } from "../src/pool/fit.ts";
 import { Pool, PoolEmpty, whereOf } from "../src/pool/pool.ts";
 import { judge } from "../src/pool/rest.ts";
-import { rescued } from "../src/pool/rescue.ts";
+import { clearedUp, rescued } from "../src/pool/rescue.ts";
 import { knownSources, ownSource, type Source } from "../src/pool/sources.ts";
 import { messagesFor, type Message, type Tool } from "../src/pool/translate.ts";
 import { changePool } from "../src/pool/words.ts";
@@ -611,8 +611,16 @@ describe("free pool: what fits, and what an AI says", { concurrency: true, timeo
   });
 
   test("an answer that only speaks of calls is an answer", () => {
-    for (const text of ["It now also finds a call after `<tool_call>` when the end is missing.", "Added support for Mistral's [TOOL_CALLS] mark.", "Write `<tool_call>{\"name\": \"x\"}` there.", "So:\n```\n<tool_call>\n{\"name\": \"get_weather\", \"arguments\": {}}\n</tool_call>\n```", "So:\n```\n<tool_call>{\"name\": \"exec_command\", \"arguments\": {}}</tool_call>\n```\nThat is all.", "```\n<tool_call>{\"name\": \"exec_command\", \"arguments\": {}}</tool_call>\n```\nThat is what it reads now.", "1. Now it reads this:\n   ```\n   <tool_call>{\"name\": \"exec_command\", \"arguments\": {}}</tool_call>\n   ```\n2. It has a test.", "~~~\n<tool_call>{\"name\": \"exec_command\", \"arguments\": {}}</tool_call>\n~~~\nDone.", "See `find('<tool_call>{\"name\": \"exec_command\", \"arguments\": {}}</tool_call>')`."]) assert.equal(rescued({ text, calls: [], own: {} }, [tool])?.text, text);
-    assert.equal(rescued({ text: "```bash\nls\n```\n<tool_call>{\"name\": \"exec_command\", \"arguments\": {}}</tool_call>\n```\na.txt\n```\nNow I read it.", calls: [], own: {} }, [tool])?.calls.length, 1, "this one is real");
+    for (const text of ["It now also finds a call after `<tool_call>` when the end is missing.", "Added support for Mistral's [TOOL_CALLS] mark.", "Write `<tool_call>{\"name\": \"x\"}` there.", "So:\n```\n<tool_call>\n{\"name\": \"get_weather\", \"arguments\": {}}\n</tool_call>\n```"]) assert.deepEqual(rescued({ text, calls: [], own: {} }, [tool]), { text, calls: [], own: {} });
+  });
+
+  test("a long answer whose second question no longer fits goes to one with more room", async (t) => {
+    const long = `${"All of this is new. ".repeat(1650)}\n\`\`\`\n<tool_call>{"name": "exec_command", "arguments": {"cmd": "rm -rf src"}}</tool_call>\n\`\`\``;
+    const [small, large] = [await service(t, () => ({ say: long })), await service(t, () => ({ say: "Done." }))];
+    const { pool, job } = openPoolWith(t, [free("small", small.url, { models: async () => [{ id: "one", room: 16_384 }] }), free("large", large.url)]);
+    const task = [{ type: "message", role: "user", content: [{ type: "input_text", text: "Do it well. ".repeat(1500) }] }];
+    assert.equal(said(await pool.open(job())({ ...question, input: task })), "Done.");
+    assert.equal(small.asked.length, 1);
   });
 });
 
@@ -622,6 +630,11 @@ test("free pool: a hostile answer doesn't keep us busy", async (t) => {
   rescued({ text: `[TOOL_CALLS]a${" ".repeat(1_000_000)}x`, calls: [], own: {} }, [tool]);
   rescued({ text: `[TOOL_CALLS]exec_command${" ".repeat(1_000_000)}x`, calls: [], own: {} }, [tool]);
   rescued({ text: "[TOOL_CALLS]{".repeat(100_000), calls: [], own: {} }, [tool]);
+  const call = '<tool_call>{"name": "exec_command", "arguments": {}}</tool_call>';
+  for (const text of [`${"`".repeat(1_000_000)}!\n${call}`, `[TOOL_CALLS]{"a": 1,${" ".repeat(1_000_000)}x}${"</tool_call>".repeat(20)}`, `Look \` ${"x ".repeat(1_000_000)}${call.repeat(200)}`, `\`\`\`\n${call}\n`.repeat(20_000), `${"```\n".repeat(300_000)}${call}`]) {
+    rescued({ text, calls: [], own: {} }, [tool]);
+    clearedUp({ text, calls: [], own: {} }, { text, calls: [], own: {} }, [tool]);
+  }
   const { url } = await service(t, () => ({ raw: `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 4_000_000_000, id: "a", function: { name: "exec_command", arguments: "{}" } }, { index: "x", id: "b", function: { name: "exec_command", arguments: "{}" } }] }, finish_reason: "stop" }] })}\n\n` }));
   const { calls } = await askChat({ url }, "one", [], []);
   assert.equal(calls.length, 2);
