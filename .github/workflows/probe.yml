@@ -1,0 +1,31 @@
+name: Probe
+on:
+  push:
+    paths: ["probe/**", ".github/workflows/probe.yml"]
+permissions:
+  contents: read
+jobs:
+  person:
+    strategy: { fail-fast: false, matrix: { include: [{ os: windows-11-arm, kind: arm64 }, { os: windows-latest, kind: amd64 }] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: A real model, as somebody has who uses Ollama
+        shell: bash
+        run: |
+          curl -fsSL -o ollama.zip https://github.com/ollama/ollama/releases/latest/download/ollama-windows-${{ matrix.kind }}.zip
+          mkdir -p /c/ollama && tar.exe -xf ollama.zip -C 'C:\ollama' && rm ollama.zip
+          npm install --no-save playwright-core@1.66.1
+          git archive --format=tar.gz --prefix=teletraan-i/ --output=program.tar.gz HEAD
+      - shell: powershell
+        run: |
+          $env:OLLAMA_NUM_PARALLEL = "1"; $env:OLLAMA_MAX_LOADED_MODELS = "1"; $env:OLLAMA_MODELS = "C:\models"
+          Start-Process C:\ollama\ollama.exe -ArgumentList serve -WindowStyle Hidden
+          Start-Sleep 5
+          C:\ollama\ollama.exe pull qwen3.5:4b 2>&1 | Select-Object -Last 1
+          (Invoke-RestMethod http://127.0.0.1:11434/api/tags).models.name
+          ./probe/person.ps1
