@@ -148,9 +148,13 @@ describe("camera", { timeout: 120_000, concurrency: 4 }, () => {
   });
 
   test("a page that loads itself again when its size changes gets a picture of all of it", async () => {
-    putFiles(copy, { "again.html": "<title>Again</title><script>onresize = () => location.reload()</script><div style='height: 2000px'></div>" });
-    const { title, height } = await look({ page: "/again", isWhole: true });
-    assert.deepEqual([title, height], ["Again", 2016]);
+    const doing = {
+      reload: "location.reload()", elsewhere: "location.search = '?h=' + innerHeight", again: "location.search = '?t=' + Date.now()",
+      later: "clearTimeout(window.later); window.later = setTimeout(() => location.reload(), 500)",
+    };
+    putFiles(copy, Object.fromEntries(Object.entries(doing).map(([name, code]) => [`${name}.html`, `<title>Again</title><script>onresize = () => { ${code} }</script><div style='height: 2000px'></div>`])));
+    const seen = await Promise.all(Object.keys(doing).map((page) => look({ page: `/${page}`, isWhole: true })));
+    assert.deepEqual(seen.map(({ title, height }) => [title, height]), seen.map(() => ["Again", 2016]));
   });
 
   test("a page that never ends doesn't stop the others", { timeout: 60_000 }, async () => {

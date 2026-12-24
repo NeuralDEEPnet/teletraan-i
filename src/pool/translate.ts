@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { resolve } from "node:path";
 import { isElsewhere } from "../reach.ts";
 import { nameIn } from "./rescue.ts";
 
@@ -103,8 +102,6 @@ export type Asked = Map<string, { name: string; given: string }>;
 /** The files of an agent. */
 export interface Files {
   read: ReadFile;
-  /** Where the paths begin. */
-  folder?: string;
   asked?: Asked;
 }
 
@@ -120,17 +117,8 @@ function wholeLines(file: string, old: string, fresh: string): { from: number; o
   return { from, old: withoutLast(before + old + after), fresh: withoutLast(before + fresh + after) };
 }
 
-interface Making {
-  /** Whether the end of the answer is missing. */
-  isCut?: boolean;
-  /** Whether a command comes before this in the same answer. */
-  isAfterCommand?: boolean;
-  /** Hears what will be in the file. */
-  wrote?: (path: string, content: string) => void;
-}
-
-/** Turns a call of our two tools into a patch. */
-export function toPatch(name: string, given: string, read: ReadFile, { isCut, isAfterCommand, wrote }: Making = {}): string {
+/** Turns a call of our two tools into a patch. `isCut` means that the end of the answer is missing. */
+export function toPatch(name: string, given: string, read: ReadFile, isCut = false): string {
   const failed = (problem: string) => JSON.stringify({ name, given, problem } satisfies Failed);
   let input: Record<string, unknown>;
   try {
@@ -145,8 +133,6 @@ export function toPatch(name: string, given: string, read: ReadFile, { isCut, is
   if (isElsewhere(path)) return failed("Give the path from your own folder on, such as src/page.txt.");
   const there = read(path);
   const file = there?.replaceAll("\r\n", "\n");
-  /** Whoever reads this file next in the same answer sees it with its line ends. */
-  const remember = (content: string) => wrote?.(path, there?.includes("\r\n") ? content.replaceAll("\n", "\r\n") : content);
   /** An empty file has no line at all. */
   const lined = (sign: string, content: string) => content && marked(sign, withoutLast(content));
   /** This also takes the place of a file that is there already. */
@@ -154,7 +140,6 @@ export function toPatch(name: string, given: string, read: ReadFile, { isCut, is
   if (name === "write_file") {
     if (typeof content !== "string") return failed("content is missing.");
     const wanted = content.replaceAll("\r\n", "\n");
-    remember(wanted);
     // Codex only keeps the line ends of Windows in a file that it changes, and not in one that it writes anew. It can't
     // change one that has other characters than UTF-8, or a line end of old Macs.
     if (file && there!.includes("\r\n") && !/[\r\ufffd]/.test(file)) return `${begin}\n${update}${path}\n@@\n${lined("-", file)}${lined("+", wanted)}${toTheEnd}${end}`;
@@ -169,22 +154,18 @@ export function toPatch(name: string, given: string, read: ReadFile, { isCut, is
   if (times > 1) return failed(`old_text is in ${path} ${times} times. Add more of the lines around it, so that it is there once.`);
   const lines = wholeLines(file, wanted, better);
   const plus = lines.fresh || better ? marked("+", lines.fresh) : "";
-  // What Codex makes of that patch.
-  const result = `${file.slice(0, lines.from)}${plus && `${lines.fresh}\n`}${file.slice(lines.from + lines.old.length + 1)}`;
   // Codex takes the first line end of a file for all of them, and this one belongs to an old Mac or a progress bar.
   if (/^[^\r\n]*\r(?!\n)/.test(there!)) {
     if (there!.includes("\r\n")) return failed(`${path} has line ends of several kinds. Change it with a command.`);
-    // It would write the file as it is now, and undo what the command does to it.
-    if (isAfterCommand) return failed("Nothing was changed, because a command came before this in the same answer, and it can change the file too. Do this again now, alone.");
-    remember(result);
-    return whole(result);
+    return whole(`${file.slice(0, lines.from)}${plus && `${lines.fresh}\n`}${file.slice(lines.from + lines.old.length + 1)}`);
   }
-  remember(result);
   return `${begin}\n${update}${path}\n@@\n${marked("-", lines.old)}${plus}${end}`;
 }
 
 /** A step in which nothing happens, for a moment when Codex has to sum up. No AI ever hears of it. */
 const pauseName = "teletraan_pause";
+/** How the ids of those calls begin that were given to Codex after another one of the same answer. */
+const nextId = "next_";
 export const pause = () => ({ type: "function_call", id: `fc_${crypto.randomUUID()}`, call_id: `call_${crypto.randomUUID()}`, name: pauseName, arguments: "{}" });
 
 /** Finds out which call such a patch came from. */
@@ -304,10 +285,15 @@ export function messagesFor(input: any[], { route, sees, asked }: Listener): Mes
     if (!lastOf("assistant") || own) messages.push({ role: "assistant", content: "", ...own?.message });
     return messages.at(-1)!;
   };
-  /** What the AI added to its calls, in the same order. */
-  let pendingCalls: Record<string, unknown>[] = [];
+  /** What the AI added to its calls, in the same order, and whether the first of them is still to come. */
+  let [pendingCalls, isFirst]: [Record<string, unknown>[], boolean] = [[], false];
   const call = (id: string, name: string, given: string) => {
-    (spoken().tool_calls ??= []).push({ id: shortId(id), type: "function", function: { name, arguments: asObject(given) }, ...pendingCalls.shift() });
+    const before = id.startsWith(nextId) ? messages.findLast(({ role }) => role !== "tool") : undefined;
+    // An answer before this one can have added something to calls that were never made.
+    if (!before && !isFirst) pendingCalls = [];
+    isFirst = false;
+    // The AI said all calls of an answer at once, before it got the answer to any of them.
+    ((before?.tool_calls ? before : spoken()).tool_calls ??= []).push({ id: shortId(id), type: "function", function: { name, arguments: asObject(given) }, ...pendingCalls.shift() });
     own = undefined;
   };
   /** What our own tools found wrong, by the id of the call. */
@@ -321,7 +307,7 @@ export function messagesFor(input: any[], { route, sees, asked }: Listener): Mes
     if (item.type === "reasoning") {
       const packed = index > turn ? unpack(item.encrypted_content) : {};
       own = packed.route === route ? packed.own : undefined;
-      pendingCalls = [...(own?.calls ?? [])];
+      [pendingCalls, isFirst] = [[...(own?.calls ?? [])], true];
     } else if (item.type === "message" && item.role === "assistant") {
       const words = text(item.content);
       const message = spoken();
@@ -379,28 +365,37 @@ function withReason(name: string, given: string): string {
   }
 }
 
-/** Turns an answer into what Codex expects. */
-export function itemsFor({ text: words, calls, own, isCut }: Answer, route: string, { read, folder = "", asked }: Files): Record<string, unknown>[] {
-  // Codex carries out all calls one after the other, so each has to count with what those before it change.
-  const changed = new Map<string, string>();
-  const readNow: ReadFile = (path) => changed.get(resolve(folder, path)) ?? read(path);
-  const isCommand = (call: Call) => !/^(?:write|edit)_file$/.test(nameIn(call.function.name));
-  const making = (index: number): Making => ({ isCut: isCut === true && index === calls.length - 1, isAfterCommand: calls.slice(0, index).some(isCommand), wrote: (path, content) => void changed.set(resolve(folder, path), content) });
+/**
+ * Turns an answer into what Codex expects, one call after the other. Codex starts all commands that it gets at the same time,
+ * and then a build could begin before the cleaning up is done. So it gets the next call when it has done the one before, and
+ * a change of a file is made from what is in there by then.
+ */
+export function* itemsFor({ text: words, calls, own, isCut }: Answer, route: string, { read, asked }: Files): Generator<Record<string, unknown>[], undefined> {
   const additions = calls.map(({ id, type, function: called, ...extra }) => extra);
   const hasOwn = Object.keys(own).length > 0 || additions.some((extra) => Object.keys(extra).length > 0);
   const made = (kind: string) => `${kind}_${crypto.randomUUID().replaceAll("-", "")}`;
-  return [
+  const before = [
     // Only for an answer that goes on, because it is over after any other.
     ...(hasOwn && calls.length > 0 ? [{ type: "reasoning", id: made("rs"), summary: [], encrypted_content: pack(route, { message: own, calls: additions }) }] : []),
     ...(words.trim() ? [{ type: "message", id: made("msg"), role: "assistant", content: [{ type: "output_text", text: words.toWellFormed(), annotations: [] }] }] : []),
-    ...calls.map((call, index) => {
-      const name = nameIn(call.function.name).toWellFormed();
-      // Two calls must not have the same id, and some AIs count from zero each time.
-      const ids = { id: made("fc"), call_id: made("call") };
-      const given = (call.function.arguments || "{}").toWellFormed();
-      if (name !== "write_file" && name !== "edit_file") return { type: "function_call", ...ids, name, arguments: withReason(name, given) };
-      asked?.set(ids.call_id, { name, given });
-      return { type: "custom_tool_call", ...ids, name: "apply_patch", input: toPatch(name, given, readNow, making(index)) };
-    }),
   ];
+  if (calls.length === 0) yield before;
+  for (const [index, call] of calls.entries()) {
+    const name = nameIn(call.function.name).toWellFormed();
+    // Two calls must not have the same id, and some AIs count from zero each time.
+    const ids = { id: made("fc"), call_id: index === 0 ? made("call") : `${nextId}${made("call")}` };
+    const given = (call.function.arguments || "{}").toWellFormed();
+    const isChange = name === "write_file" || name === "edit_file";
+    if (isChange) asked?.set(ids.call_id, { name, given });
+    yield [...(index === 0 ? before : []), isChange ? { type: "custom_tool_call", ...ids, name: "apply_patch", input: toPatch(name, given, read, isCut && index === calls.length - 1) } : { type: "function_call", ...ids, name, arguments: withReason(name, given) }];
+  }
+  return undefined;
+}
+
+/** The id of the call that this was the answer to, if nothing else happened since and it is really done. */
+export function doneNow(input: any[]): string | undefined {
+  const last = input.at(-1);
+  if (last?.type !== "function_call_output" && last?.type !== "custom_tool_call_output") return undefined;
+  // Codex doesn't wait for a command that takes long.
+  return /^Process running with session ID/m.test(text(last.output)) ? undefined : last.call_id;
 }

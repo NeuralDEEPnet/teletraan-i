@@ -10,7 +10,7 @@ import { isKey, isServiceName, openKeys, type Keys } from "./keys.ts";
 import { clearedUp, didYouMean, rescued } from "./rescue.ts";
 import { judge } from "./rest.ts";
 import { isHere, isNear, knownSources, ownSource, ranked, serverOf, waysTo, type Model, type Setup, type Source } from "./sources.ts";
-import { itemsFor, messagesFor, pause, toolsFor, type Answer, type Asked, type Files, type Message } from "./translate.ts";
+import { doneNow, itemsFor, messagesFor, pause, toolsFor, type Answer, type Asked, type Files, type Message } from "./translate.ts";
 
 // The free pool: every AI that the person can use for nothing, in one place. A job goes to the first one that can take
 // it, and on to the next when that one is used up. Each service gets one account, which is the person's own.
@@ -522,6 +522,14 @@ export class Pool {
     /** Services for which nobody was there to say yes or no. */
     const absent = new Set<string>();
     let length = 0;
+    /** The other calls of the last answer, and the one that has to be done before them. */
+    let rest: { items: ReturnType<typeof itemsFor>; id: string; filled: number } | undefined;
+    const nextOf = (items: ReturnType<typeof itemsFor>, filled: number): Answered | undefined => {
+      const { value } = items.next();
+      const id = value?.at(-1)?.call_id as string | undefined;
+      rest = id ? { items, id, filled } : undefined;
+      return value && { items: value, filled };
+    };
     /** Whether anybody was asked yet. */
     let hasBegun = false;
     /** How many steps were done since the last time that the conversation was summed up, and how often that were too few. */
@@ -612,7 +620,7 @@ export class Pool {
       // there is hardly more room than for the task, only a question that doesn't fit has it sum up.
       const least = leastOf([...messages, { role: "assistant", content: clear.text, tool_calls: clear.calls }], forWork / 4);
       const fullness = isCramped ? 0 : 1 - (fits - least) / forWork;
-      return { items: itemsFor(clear, id, { ...job, asked }), filled: Math.round(Math.min(1, Math.max(0, fullness * 1.25)) * job.room) };
+      return nextOf(itemsFor(clear, id, { ...job, asked }), Math.round(Math.min(1, Math.max(0, fullness * 1.25)) * job.room))!;
     };
 
     const answerTo = async (question: AskedFor, over: AbortSignal): Promise<Answered> => {
@@ -770,6 +778,11 @@ export class Pool {
       }
     };
     return async (question) => {
+      // If anything else came in between, such as a word of the person, the AI decides again. It only hears of what was done.
+      const [given, id] = [rest, doneNow(question.input)];
+      rest = undefined;
+      const next = given && given.id === id ? nextOf(given.items, given.filled) : undefined;
+      if (next) return next;
       const isAnswered = new AbortController();
       try {
         return await answerTo(question, AbortSignal.any([job.signal, isAnswered.signal]));

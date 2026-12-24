@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { NoAnswer } from "../src/pool/ask.ts";
@@ -329,24 +328,20 @@ describe("free pool: between Codex and other AIs", () => {
     }
   });
 
-  test("a change counts for the next one, and the AI still sees what it said", () => {
+  test("a change is made from what is in the file by then, and the AI still sees what it said", () => {
     const calls = [["edit_file", { path: "a.txt", old_text: "two", new_text: "tea" }], ["edit_file", { path: "a.txt", old_text: "tea", new_text: "$&" }]].map(([name, given]) => ({ id: "", type: "function" as const, function: { name: name as string, arguments: JSON.stringify(given) } }));
     const asked = new Map();
-    const items = itemsFor({ text: "", own: {}, calls }, "x", { read: () => "one\r\ntwo\r\n", asked });
-    assert.deepEqual(items.map(({ input }) => input), [["two", "tea"], ["tea", "$&"]].map(([old, fresh]) => `*** Begin Patch\n*** Update File: a.txt\n@@\n-${old}\n+${fresh}\n*** End Patch`));
+    let file = "one\r\ntwo\r\n";
+    const items: any[] = [];
+    for (const step of itemsFor({ text: "", own: {}, calls }, "x", { read: () => file, asked })) {
+      assert.equal(step.length, 1);
+      items.push(...step, { type: "custom_tool_call_output", call_id: step[0]!.call_id, output: "Done" });
+      file = file.replace("two", "tea");
+    }
+    assert.deepEqual(messagesFor(items, { route: "x", sees: false, asked }).map(({ role }) => role), ["assistant", "tool", "tool"], "it said both at once");
+    assert.deepEqual(items.flatMap(({ input }) => input ?? []), [["two", "tea"], ["tea", "$&"]].map(([old, fresh]) => `*** Begin Patch\n*** Update File: a.txt\n@@\n-${old}\n+${fresh}\n*** End Patch`));
     const [said] = messagesFor(items, { route: "x", sees: false, asked });
     assert.deepEqual(said!.tool_calls!.map((call) => call.function), calls.map((call) => call.function));
-  });
-
-  test("a file is the same one, whatever way its path is written", () => {
-    const calls = [["edit_file", { path: join(tmpdir(), "a.txt"), old_text: "1", new_text: "one" }], ["edit_file", { path: "a.txt", old_text: "one", new_text: "two" }]].map(([name, given]) => ({ id: "", type: "function" as const, function: { name: name as string, arguments: JSON.stringify(given) } }));
-    const items = itemsFor({ text: "", own: {}, calls }, "x", { read: () => "1\n2\n", folder: tmpdir() });
-    assert.match(items[1]!.input as string, /-one\n\+two\n/);
-    // Such a file can only be written whole, and that would undo what the command does to it.
-    const command = { id: "", type: "function" as const, function: { name: "exec_command", arguments: '{"cmd": "echo more >> a.txt"}' } };
-    const after = (read: string) => itemsFor({ text: "", own: {}, calls: [command, calls[1]!] }, "x", { read: () => read })[1]!.input as string;
-    assert.match(after("10%\r100%\none\n"), /because a command came before this/);
-    assert.match(after("one\n"), /Update File/);
   });
 
   test("each call gets its answer, also one that was stopped, and only the beginning is an order", () => {
@@ -369,13 +364,17 @@ describe("free pool: between Codex and other AIs", () => {
 
   test("an AI gets its own thoughts back while it works on one thing, and nobody else does", () => {
     const call = { id: "1", type: "function" as const, function: { name: "f", arguments: "{}" }, extra_content: { google: { thought_signature: "S" } } };
-    const items = itemsFor({ text: "", calls: [call], own: { reasoning_content: "Hm" } }, "one/a", { read });
+    const items = [...itemsFor({ text: "", calls: [call], own: { reasoning_content: "Hm" } }, "one/a", { read })].flat();
     const input = [{ type: "message", role: "user", content: "Go" }, ...items, { type: "function_call_output", call_id: items[1]!.call_id, output: "ok" }];
     const [, own] = messagesFor(input, { route: "one/a", sees: false });
     assert.deepEqual([own!.reasoning_content, (own!.tool_calls![0]!.extra_content as any).google.thought_signature], ["Hm", "S"]);
     assert.ok(!/Hm|thought_signature/.test(JSON.stringify(messagesFor(input, { route: "two/b", sees: false }))));
     assert.ok(!/Hm/.test(JSON.stringify(messagesFor([...input, { type: "message", role: "user", content: "Next" }], { route: "one/a", sees: false }))));
     assert.match(JSON.stringify(withMarks(messagesFor(input, { route: "two/b", sees: false }))), /skip_thought_signature_validator/);
+    // Of two calls, the second one never came to its turn, because the person said something. The next answer has nothing of its own.
+    const [first] = itemsFor({ text: "", calls: [call, { ...call, extra_content: { google: { thought_signature: "Never" } } }], own: {} }, "one/a", { read });
+    const [then] = itemsFor({ text: "", calls: [{ id: "2", type: "function", function: { name: "f", arguments: "{}" } }], own: {} }, "one/a", { read });
+    assert.ok(!/Never/.test(JSON.stringify(messagesFor([...first!, { type: "function_call_output", call_id: first!.at(-1)!.call_id, output: "ok" }, ...then!], { route: "one/a", sees: false }))));
   });
 
   const tool: Tool = { type: "function", function: { name: "exec_command", description: "", parameters: { type: "object", properties: { cmd: { type: "string" }, wait: { type: "number" } } } } };
@@ -409,6 +408,31 @@ describe("free pool: between Codex and other AIs", () => {
     assert.equal(find('<tool_call>{"name": "exec_command", "argu'), undefined, "nobody can tell what this wants");
     assert.equal(find('<tool_call>{"name": "format_disk", "arguments": {}}</tool_call>'), undefined);
     assert.deepEqual(find("All done."), { text: "All done.", calls: [], own: {} });
+    // Other ways that such AIs have, or that they get wrong.
+    const given = '{"cmd": "ls"}';
+    const closed = "The task:\n```\nls\n```\n";
+    for (const text of [
+      `Look.<｜tool▁calls▁begin｜><｜tool▁call▁begin｜>exec_command<｜tool▁sep｜>${given}<｜tool▁call▁end｜><｜tool▁calls▁end｜>`, `Look.<｜tool▁calls▁begin｜><｜tool▁call▁begin｜>function<｜tool▁sep｜>exec_command\n\`\`\`json\n${given}\n\`\`\`<｜tool▁call▁end｜><｜tool▁calls▁end｜>`,
+      `Look.<function=exec_command${given}</function>`, `Look.<|tool_calls_section_begin|><|tool_call_begin|>functions.exec_command:0<|tool_call_argument_begin|>${given}<|tool_call_end|><|tool_calls_section_end|>`,
+      `Look.<tool_call>{"arguments": ${given}, "name": "exec_command"}</tool_call>`, `Look.[TOOL_CALLS][{"id": "a1b2c3d4e", "type": "function", "function": {"name": "exec_command", "arguments": ${given}}}]`, `Look.<tool_call>{"function": "exec_command", "arguments": ${given}}</tool_call>`,
+    ]) {
+      const found = find(text);
+      assert.deepEqual([found?.text.replace("<|tool_calls_section_begin|>", ""), found?.calls.map(({ function: called }) => [called.name, JSON.parse(called.arguments)])], ["Look.", [["exec_command", { cmd: "ls" }]]], text);
+      assert.equal(find(closed + text)?.isUnsure, true, text);
+    }
+    for (const text of [`{"name": "exec_command", "arguments": ${given}}`, `\`\`\`json\n{"name": "exec_command", "parameters": ${given}}\n\`\`\``, `<|python_tag|>{"name": "exec_command", "parameters": ${given}}`]) assert.deepEqual([find(text)?.calls.length, find(text)?.text], [1, ""], text);
+    // Nobody has to read all ways that there are. But nobody may take one for the end of the work either.
+    for (const text of [
+      `<|channel|>commentary to=functions.exec_command <|constrain|>json<|message|>${given}<|call|>`, `<minimax:tool_call>\n<invoke name="exec_command">\n<parameter name="cmd">ls</parameter>\n</invoke>\n</minimax:tool_call>`,
+      `<｜DSML｜function_calls>\n<｜DSML｜invoke name="exec_command">`, `I look first: {"name": "exec_command", "arguments": ${given}}`, `${closed}<tool_call>{"name": "read_file", "arguments": {"path": "a.txt"}}</tool_call>`,
+    ]) assert.equal(find(text)?.isUnsure, true, text);
+    for (const text of ["I ran exec_command, and all tests pass.", '```json\n{"name": "shop", "version": "1.0.0"}\n```', '{"name": "shop", "arguments": []}', 'It has <input name="cmd"> now.', "[1, 2]", "{}"]) assert.deepEqual(find(text), { text, calls: [], own: {} }, text);
+    // What it only thinks of can also be what it decides against.
+    assert.deepEqual(find(`<think>I could: ${call}. But no.</think>\nAll done.`)?.calls, []);
+    assert.equal(find(`<think>I could: ${call}. But no.</think>\nAll done.`)?.isUnsure, undefined);
+    assert.equal(find(`<think>Hm.</think>\n${call}`)?.calls.length, 1);
+    for (const text of [`<think>I run it: ${call}</think>\n`, `I could: ${call}. But no.</think>\nAll done.`, call.replace("ls", "echo '</think>' > a.txt")]) assert.equal(find(text)?.isUnsure, true, text);
+    assert.equal(find(`<think>Hm.</think>${call.replace("ls", "echo '<think>' > a.txt")}`)?.calls.length, 1);
   });
 
   test("whether an AI meant its example is only taken from a clear answer", () => {
@@ -420,6 +444,9 @@ describe("free pool: between Codex and other AIs", () => {
       "example", "Example.", "**example**", "No.", "Yes. Example.", "This was an example of the format.", "No, it was only an example.", "The tool call was only an example.", "It was meant as an example, not as a call.", "No, I did not mean to run it. It was only an example.",
       `It was only an example:\n${block}`, `${block}\nThis was just an example.`, `It was just an example:\n${bare}`, `No, I did not mean to run it:\n${block}`, "<think>\nDid I mean it? No.\n</think>\n\nexample", "It wants to know what I meant.\n</think>\n\nexample",
     ]) assert.deepEqual(decide(text), unsure, text);
+    for (const text of ["I meant it as an example of the format, nothing to run:", "It was only for illustration, please don't run it:", "I only gave an example of the format:", "It was purely an example:", "It was simply an example:", "No, I didn't want that to run."]) assert.deepEqual(decide(`${text}\n${block}`), unsure, text);
+    for (const text of ["No, it was not meant as an example. I make the call again:", "No, I didn't mean it as an example. Here is the real call:", "No, this was not meant to be an example. I want to run it:", "That was never meant to be just an example.", "Sorry, here is the real one:", "I didn't write it right. Again:"]) assert.equal(decide(`${text}\n${block}`)?.calls.length, 1, text);
+    for (const text of ["That was only to show the format:", "I didn't mean to run that:", "Please don't run this:", "No, that was a mistake. Here is the real call:", "No, it was a real call. Let me make it again:", "There is nothing to run."]) assert.equal(decide(`${text}\n${block}`), undefined, `${text} Nobody can tell, so it is asked again`);
     for (const text of [block, bare, `Yes, I meant to run it.\n${block}\nNow it runs.`, `Examples are built now.\n${bare}`, `Example files are missing, so I create them:\n${bare}`, `Yes. Example call again:\n${block}`, `It is an example page, so I make it:\n${bare}`, `That was not an example:\n${block}`]) {
       assert.deepEqual([decide(text)?.text, decide(text)?.calls.length], ["Now I look.", 1], text);
     }
@@ -427,7 +454,7 @@ describe("free pool: between Codex and other AIs", () => {
   });
 
   test("a command only leaves the sandbox with a reason", () => {
-    const ask = (given: object) => JSON.parse(itemsFor({ text: "", own: {}, calls: [{ id: "", type: "function", function: { name: "exec_command", arguments: JSON.stringify(given) } }] }, "x", { read })[0]!.arguments as string);
+    const ask = (given: object) => JSON.parse([...itemsFor({ text: "", own: {}, calls: [{ id: "", type: "function", function: { name: "exec_command", arguments: JSON.stringify(given) } }] }, "x", { read })].flat()[0]!.arguments as string);
     assert.deepEqual(ask({ cmd: "ls", sandbox_permissions: "require_escalated" }), { cmd: "ls" });
     assert.deepEqual(ask({ cmd: "ls", sandbox_permissions: "require_escalated", justification: "Needs the network" }), { cmd: "ls", sandbox_permissions: "require_escalated", justification: "Needs the network" });
   });

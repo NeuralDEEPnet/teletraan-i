@@ -611,7 +611,9 @@ describe("free pool: what fits, and what an AI says", { concurrency: true, timeo
   });
 
   test("an answer that only speaks of calls is an answer", () => {
-    for (const text of ["It now also finds a call after `<tool_call>` when the end is missing.", "Added support for Mistral's [TOOL_CALLS] mark.", "Write `<tool_call>{\"name\": \"x\"}` there.", "So:\n```\n<tool_call>\n{\"name\": \"get_weather\", \"arguments\": {}}\n</tool_call>\n```"]) assert.deepEqual(rescued({ text, calls: [], own: {} }, [tool]), { text, calls: [], own: {} });
+    for (const text of ["It now also finds a call after `<tool_call>` when the end is missing.", "Added support for Mistral's [TOOL_CALLS] mark."]) assert.deepEqual(rescued({ text, calls: [], own: {} }, [tool]), { text, calls: [], own: {} });
+    // Weak ones also make tools up. So a call to one that isn't there can be an example, or work that isn't done.
+    for (const text of ["Write `<tool_call>{\"name\": \"x\"}` there.", "So:\n```\n<tool_call>\n{\"name\": \"get_weather\", \"arguments\": {}}\n</tool_call>\n```"]) assert.deepEqual(rescued({ text, calls: [], own: {} }, [tool]), { text, calls: [], own: {}, isUnsure: true });
   });
 
   test("a long answer whose second question no longer fits goes to one with more room", async (t) => {
@@ -642,6 +644,21 @@ test("free pool: a hostile answer doesn't keep us busy", async (t) => {
 });
 
 describe("free pool: the files of an agent", { concurrency: true, timeout: 90_000 }, () => {
+  test("the calls of one answer run one after the other, as the AI expects", async (t) => {
+    const run = (cmd: string, more = {}) => ["exec_command", { cmd, ...more }] as [string, object];
+    const { url, asked } = await service(t, (_, count) => (count === 1
+      ? { calls: [run("sleep 0.5 && printf '2%%\\rmore\\n' > bar.log && echo first >> a.txt"), run("echo second >> a.txt"), ["edit_file", { path: "bar.log", old_text: "more", new_text: "less" }]] }
+      : count === 2 ? { calls: [run("sleep 3; echo late", { yield_time_ms: 250 }), run("echo early >> a.txt")] } : { say: "Done." }));
+    const { cwd, outcome } = await work(openPoolWith(t, [free("one", url)]), { "a.txt": "old\n", "bar.log": "1%\rmore\n" });
+    assert.equal(outcome, "completed");
+    assert.equal(readFileSync(join(cwd, "a.txt"), "utf8"), "old\nfirst\nsecond\n", "what comes after one that takes long is for the AI to decide");
+    assert.equal(readFileSync(join(cwd, "bar.log"), "utf8"), "2%\rless\n");
+    assert.equal(asked.length, 3, "nobody has to be asked in between");
+    const [said, ...answers] = asked[1]!.body.messages.slice(-4);
+    assert.deepEqual([said.tool_calls.length, answers.map(({ role }: any) => role)], [3, ["tool", "tool", "tool"]]);
+    assert.equal(asked[2]!.body.messages.findLast(({ tool_calls }: Message) => tool_calls).tool_calls.length, 1, "it only hears of what was done");
+  });
+
   test("every change of an answer counts for the next one, and files keep the line ends of Windows", async (t) => {
     const { url, asked } = await service(t, (_, count) => (count > 1 ? { say: "Done." } : { calls: [
       ["edit_file", { path: "a.js", old_text: "a,", new_text: "A," }], ["edit_file", { path: "./a.js", old_text: "b)", new_text: "B)" }],

@@ -104,6 +104,8 @@ class Notes {
   waiting = 0;
   /** When something last came. */
   moved = Date.now();
+  /** How often the page went on to another one. */
+  moves = 0;
   readonly missing = new Set<string>();
   readonly refused = new Set<string>();
   readonly said: string[] = [];
@@ -124,8 +126,13 @@ const quiet = 300;
 async function settle(window: BrowserWindow, notes: Notes): Promise<boolean> {
   const deadline = Date.now() + 8000;
   notes.moved = Date.now();
-  while (Date.now() < deadline && (notes.waiting > 0 || Date.now() - notes.moved < quiet)) await sleep(50);
-  return (await inPage(window, "document.fonts.ready.then(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true)))))")) === true;
+  for (;;) {
+    const { moves } = notes;
+    while (Date.now() < deadline && (notes.waiting > 0 || Date.now() - notes.moved < quiet)) await sleep(50);
+    const isDrawn = (await inPage(window, "document.fonts.ready.then(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true)))))")) === true;
+    // At the last moment, another page can have begun, and it isn't there yet.
+    if (Date.now() >= deadline || (notes.waiting === 0 && notes.moves === moves)) return isDrawn;
+  }
 }
 
 /** Runs this next to the page's own code, which can't change what it does. */
@@ -241,8 +248,8 @@ async function lookOnce(what: Look, end: number): Promise<Seen> {
   const { webContents } = window;
   /** What it does now, for whoever wonders why it takes so long. */
   let doing = "opening a window";
-  /** How often it went on to another page, and who waits for that. */
-  let [moves, onMove] = [0, () => {}];
+  /** Who waits for the page to go on to another one. */
+  let onMove = () => {};
   try {
     webContents.setAudioMuted(true);
     webContents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
@@ -253,7 +260,7 @@ async function lookOnce(what: Look, end: number): Promise<Seen> {
       event.preventDefault();
       notes.said.push(`It wanted to go to ${event.url.slice(0, 200)}`);
     });
-    webContents.on("did-navigate", () => (moves++, onMove()));
+    webContents.on("did-navigate", () => (notes.moves++, onMove()));
     webContents.on("console-message", ({ level, message }) => {
       const kind = levels[level];
       if (kind && !message.includes("Electron Security Warning")) notes.said.push(kind + message.slice(0, 400));
@@ -296,23 +303,25 @@ async function lookOnce(what: Look, end: number): Promise<Seen> {
       await settle(window, notes);
     }
     doing = "taking the picture";
-    for (;;) {
+    let shown = height;
+    for (let round = 1; ; round++) {
       const url = webContents.getURL();
       const nextMove = () => new Promise<undefined>((resolve) => (onMove = () => resolve(undefined)));
-      let [before, moved] = [moves, nextMove()];
+      let [before, moved] = [notes.moves, nextMove()];
       /** If the page goes on to another one meanwhile, most of these never come to an end. Then it is undefined. */
       const unlessMoved = async (name: string, params?: object): Promise<any> =>
-        moves === before ? Promise.race([command(name, params), moved]).catch((error: Error) => {
+        notes.moves === before ? Promise.race([command(name, params), moved]).catch((error: Error) => {
           // The other one is just about to come.
           if (!/Not attached to an active page/.test(error.message)) throw error;
         }) : undefined;
       const length = isWhole && (await unlessMoved("Page.getLayoutMetrics"))?.cssContentSize.height;
-      const shown = isWhole ? Math.min(6000, Math.max(height, Math.ceil(length || 0))) : height;
-      if (shown !== height) {
-        await measure(shown);
+      const wanted = isWhole ? Math.min(6000, Math.max(shown, Math.ceil(length || 0))) : height;
+      if (wanted !== shown) {
+        await measure((shown = wanted));
         await settle(window, notes);
-        // Some load themselves again when their size changes. That is over now, and would happen each time.
-        if (webContents.getURL() === url) [before, moved] = [moves, nextMove()];
+        // Some load themselves again when their size changes. That is over now, and would happen each time. Any other page can
+        // be the one that the first one led to, and then it has a size of its own. But if it is so again, it also comes from this.
+        if (round > 1 || webContents.getURL() === url) [before, moved] = [notes.moves, nextMove()];
       }
       const capture = async (params: object): Promise<Buffer | undefined> => {
         const taken = await unlessMoved("Page.captureScreenshot", params);
@@ -322,9 +331,11 @@ async function lookOnce(what: Look, end: number): Promise<Seen> {
       // More than this, no model looks at.
       const scale = Math.min(1, 1568 / Math.max(width, shown)) / 2;
       const [sharp, small] = [await capture({ format: "webp", quality: 88 }), await capture({ format: "jpeg", quality: 85, clip: { ...area, scale } })];
-      if (sharp && small && moves === before) return { title: webContents.getTitle(), notes: notes.read(), width, height: shown, sharp, small };
-      // That other one is what somebody would see now. A picture that never came to an end can also have left its own size behind.
-      await measure(height);
+      if (sharp && small && notes.moves === before) return { title: webContents.getTitle(), notes: notes.read(), width, height: shown, sharp, small };
+      // That other one is what somebody would see now, and it can be shorter. From then on, the size stays, because some pages
+      // answer each change of it. It is said again because a picture that never came to an end can have left its own behind.
+      if (round === 1) shown = height;
+      await measure(shown);
       await settle(window, notes);
     }
   }

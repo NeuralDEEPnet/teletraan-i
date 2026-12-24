@@ -134,7 +134,7 @@ export function openPool(pool = new Pool(), folder = join(homedir(), ".teletraan
         const room = await pool.room(wish, abort.signal);
         // It asks before each command where it has no sandbox.
         const isOpen = await asksFirst(options.env, options.executable);
-        const answer = pool.open({ room, project: options.origin ?? options.cwd, wish, read: (path) => readInside(options.cwd, path), folder: options.cwd, agree, tell: (text) => options.onEvent({ type: "notice", text }), signal: abort.signal });
+        const answer = pool.open({ room, project: options.origin ?? options.cwd, wish, read: (path) => readInside(options.cwd, path), agree, tell: (text) => options.onEvent({ type: "notice", text }), signal: abort.signal });
         const board = await openSwitchboard((question) => {
           reason = undefined;
           return answer(question);
