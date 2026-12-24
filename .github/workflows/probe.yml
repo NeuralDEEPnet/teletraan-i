@@ -7,10 +7,6 @@ concurrency:
   cancel-in-progress: true
 jobs:
   narrow:
-    strategy:
-      fail-fast: false
-      matrix:
-        shell: [pwsh, powershell]
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
@@ -20,11 +16,44 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: From PowerShell 7
-        if: matrix.shell == 'pwsh'
+      - run: npm ci --omit=optional
+      - run: node --test test/toolbox.test.ts
         shell: pwsh
-        run: node probe/install.mjs
-      - name: From the PowerShell of Windows
-        if: matrix.shell == 'powershell'
+  live:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --omit=optional
+      - run: npm install --global @anthropic-ai/claude-code@2.1.354
+      - run: git archive --format=tar.gz --prefix=teletraan-i/ --output=program.tar.gz HEAD
+      - name: Install this version
         shell: powershell
-        run: node probe/install.mjs
+        run: |
+          $env:TELETRAAN_FROM = "program.tar.gz"
+          Get-Content install.ps1 -Raw | Invoke-Expression
+          Add-Content $env:GITHUB_PATH "$env:APPDATA\npm"
+      - name: The app, from PowerShell 7
+        shell: pwsh
+        run: node probe/live.mjs
+      - name: Tools in the terminal, afterwards
+        if: always()
+        shell: pwsh
+        run: |
+          mkdir "$HOME\plain" | Out-Null
+          cd "$HOME\plain"
+          teletraan tools
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots-${{ matrix.os }}
+          path: shots

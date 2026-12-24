@@ -33,7 +33,16 @@ export function commandFor(name: string, path?: string): [program: string, ...ar
 export function installWith({ posix, windows }: { posix: string; windows: string }): { line: string; command: [program: string, ...args: string[]] } {
   if (process.platform !== "win32") return { line: posix, command: ["sh", "-c", posix] };
   const powershell = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-  return { line: windows, command: [powershell, "-NoProfile", "-ExecutionPolicy", "ByPass", "-Command", windows] };
+  // By itself, PowerShell would say in six lines what went wrong, with the reason somewhere in the middle.
+  return { line: windows, command: [powershell, "-NoProfile", "-ExecutionPolicy", "ByPass", "-Command", `try { ${windows} } catch { $_.Exception.Message; exit 1 }`] };
+}
+
+/**
+ * In a terminal with a newer PowerShell, every program hears where that one keeps its parts. The PowerShell that comes
+ * with Windows then takes those for its own, can't load them, and installers stop. Each one finds its own when nothing is said.
+ */
+export function forgetNewerPowerShell(): void {
+  delete process.env.PSModulePath;
 }
 
 /** Also looks where the makers' own installers put their tools. What was open before such an installer ran doesn't know these places. */
