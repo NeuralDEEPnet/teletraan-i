@@ -12,7 +12,7 @@ declare global {
 }
 
 /** The app as it is now. */
-export let view: View = { tools: [], recent: [], speaks: false };
+export let view: View = { tools: [], recent: [], speaks: false, speech: { state: "missing", bytes: 0, here: 0 }, isNew: [] };
 
 /** What every agent did, oldest first. */
 export const trails = new Map<string, Entry[]>();
@@ -24,7 +24,13 @@ export const ui = {
   selected: undefined as string | undefined,
   tab: "activity" as "activity" | "changes" | "limits",
   drawer: undefined as "log" | "command" | undefined,
-  dialog: undefined as "launch" | "tools" | "help" | "push" | undefined,
+  dialog: undefined as "launch" | "race" | "tools" | "help" | "push" | "talk" | "picture" | "memory" | "new" | undefined,
+  /** The picture that is open, and where the person goes when they close it. */
+  picture: undefined as { agent: string; name: string; from?: "race" } | undefined,
+  /** Whether the person is about to launch a race, and not one agent. */
+  isRace: false,
+  /** The first agent of a race that the person doesn't need to see any more. */
+  closedRace: undefined as string | undefined,
   /** Whether something goes into the person's files right now, or out of them again. */
   isMerging: false,
   /** The last answer from the app that the person should read. */
@@ -33,6 +39,14 @@ export const ui = {
   armed: undefined as { number: number; at?: number } | undefined,
   /** Requests that the person had on screen up to the end, and since when. */
   seen: new Map<number, number>(),
+  /** What the microphone is for right now. */
+  talk: undefined as "starting" | "listening" | "understanding" | undefined,
+  /** What the person says, or said last. */
+  heard: "",
+  /** What a voice says, or said last. */
+  said: undefined as { who: string; text: string } | undefined,
+  /** Why nobody can be heard. */
+  trouble: undefined as string | undefined,
   /** The command line's lines. */
   lines: [] as { typed: boolean; text: string }[],
 };

@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { clearLine, createInterface, cursorTo } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs, styleText } from "node:util";
+import { hasCamera, openCamera } from "./app/camera.ts";
 import { github, outcomeOf } from "./builds.ts";
 import { clean, describeBuilds, describeSteps, help, readLine, words } from "./console.ts";
 import { isBusy } from "./core.ts";
@@ -11,8 +12,9 @@ import { isHome, problemWith, projectAt } from "./folder.ts";
 import type { Step } from "./next.ts";
 import { openApp } from "./open-app.ts";
 import { homeOf, isInside } from "./reach.ts";
-import { canMakeSandbox, openRoom, providers, sandboxStep } from "./room.ts";
+import { canMakeSandbox, folder, openRoom, providers, sandboxStep } from "./room.ts";
 import { allDone } from "./store.ts";
+import { newParts, newSince } from "./whats-new.ts";
 import { commandFor, installWith, lookInNewPlaces } from "./which.ts";
 import { mendFolder } from "./workspace.ts";
 
@@ -79,7 +81,12 @@ if (command[0] === "help") {
 if (command[0] === "update") {
   const from = "https://raw.githubusercontent.com/NeuralDEEPnet/teletraan-i/main/install";
   const [program, ...args] = installWith({ posix: `curl -fsSL ${from}.sh | sh`, windows: `irm ${from}.ps1 | iex` }).command;
-  process.exit(spawnSync(program, args, { stdio: "inherit" }).status ?? 1);
+  const { status } = spawnSync(program, args, { stdio: "inherit" });
+  // By now, the new version is where this one was.
+  const now = await import(new URL("whats-new.ts?now", import.meta.url).href).catch(() => ({}));
+  const news = status === 0 && now.newParts && newSince(newParts, now.newParts);
+  if (news) console.log(news);
+  process.exit(status ?? 1);
 }
 lookInNewPlaces();
 if (command[0] === "app") {
@@ -164,6 +171,8 @@ const { room, console: desk, autopilot, builds } = openRoom({
   attended: terminal !== undefined,
   maxAgents,
   maxMinutes,
+  // It ends by itself together with us.
+  camera: hasCamera() ? openCamera(folder) : undefined,
   onEvent(entry) {
     // From here on, the list on the screen is an old one, and so is one that is not on it yet.
     if (entry.type === "launched" || entry.type === "told") [offered, moment] = [[], moment + 1];

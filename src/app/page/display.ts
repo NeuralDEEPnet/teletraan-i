@@ -1,10 +1,11 @@
 import type { AgentView, ToolView } from "../view.ts";
-import { agents, view } from "./state.ts";
+import { levels } from "./sound.ts";
+import { agents, ui, view } from "./state.ts";
 
 // The main display. Teletraan I is in the middle. Every tool has its own part of the circle, with its agents in it, and the
 // rim there shows how much is left of the person's plan. The closer an agent is to the middle, the more it needs the person.
 
-const colours = { ink: "#eaf7ff", work: "#86d3ff", faint: "rgba(134,211,255,.3)", hot: "#ffffff", red: "#ff9b8c" };
+const colours = { amber: "#ffb95c", ink: "#eaf7ff", work: "#86d3ff", faint: "rgba(134,211,255,.3)", hot: "#ffffff", red: "#ff9b8c" };
 const turn = Math.PI * 2;
 const rings = [0.43, 0.69, 0.85];
 
@@ -77,7 +78,9 @@ export function startDisplay(box: HTMLElement): void {
   let [width, height, reach, middleX, middleY, sharpness] = [0, 0, 0, 0, 0, 1];
   let [lastTime, clock, core] = [0, 0, 0];
   /** What each tool's rim shows now, from 0 to 1. */
-  const levels = new Map<string, number>();
+  const rims = new Map<string, number>();
+  /** How long each of the bars around the middle is, from 0 to 1. */
+  const bars = new Array<number>(28).fill(0);
 
   const at = (radius: number, angle: number): [number, number] => [middleX + reach * radius * Math.cos(angle), middleY + reach * radius * Math.sin(angle)];
   const arc = (to: CanvasRenderingContext2D, radius: number, from: number, until: number, colour: string, thickness: number) => {
@@ -147,8 +150,8 @@ export function startDisplay(box: HTMLElement): void {
     const isWorking = agents().some(({ provider, standing }) => provider === tool.id && standing === "working");
     const { percent } = tool.left ?? { percent: 100 };
     const share = percent / 100;
-    const level = levels.get(tool.id) ?? share;
-    levels.set(tool.id, level + (share - level) * ease);
+    const level = rims.get(tool.id) ?? share;
+    rims.set(tool.id, level + (share - level) * ease);
     const [length, isFromStart] = [(until - from) * level * rise, Math.sin(from) > Math.sin(until)];
     const start = isFromStart ? from : until - length;
     const top = isFromStart ? from + length : start;
@@ -199,6 +202,37 @@ export function startDisplay(box: HTMLElement): void {
     arc(pen, radius, -turn / 4, -turn / 4 + turn * rest, colours.hot, 5);
   }
 
+  /** Around the middle: bars that move with whoever talks. White is the person, and amber is a voice of ours. */
+  function drawVoice(seconds: number): boolean {
+    const { levels: heard, isPerson } = levels(bars.length) ?? {};
+    // They jump up at once, and sink slowly.
+    bars.forEach((bar, index) => (bars[index] = Math.max(heard?.[index] ?? 0, bar - seconds * 3)));
+    const radius = core / 2 + 9;
+    if (ui.talk === "starting" || ui.talk === "understanding") {
+      const from = isCalm.matches ? 0 : clock * 5;
+      arc(pen, radius, 0, turn, colours.faint, 5);
+      arc(pen, radius, from, from + 1.9, colours.hot, 5);
+      return true;
+    }
+    if (!ui.talk && !heard && bars.every((bar) => bar === 0)) return false;
+    pen.strokeStyle = isPerson ?? ui.talk ? colours.hot : colours.amber;
+    pen.lineWidth = Math.max(2.5, (radius * turn) / bars.length / 2 / 2.1);
+    pen.lineCap = "round";
+    pen.beginPath();
+    bars.forEach((bar, index) => {
+      // The same on both sides, with the deepest sounds at the bottom.
+      for (const side of [-1, 1]) {
+        const angle = turn / 4 + (side * (index + 0.5) * turn) / 2 / bars.length;
+        const length = 1 + bar * reach * 0.17;
+        pen.moveTo(middleX + radius * Math.cos(angle), middleY + radius * Math.sin(angle));
+        pen.lineTo(middleX + (radius + length) * Math.cos(angle), middleY + (radius + length) * Math.sin(angle));
+      }
+    });
+    pen.stroke();
+    pen.lineCap = "butt";
+    return true;
+  }
+
   /** Gives every agent its place. A new one flies out from the middle. */
   function place(): ReturnType<typeof sectors> {
     const team = agents().filter(({ coordinates }) => !coordinates);
@@ -217,13 +251,14 @@ export function startDisplay(box: HTMLElement): void {
   }
 
   /** A line between two agents, bent around the middle so that it doesn't cross what is written there. */
-  function drawBend(from: Dot, to: Dot): void {
+  function drawBend(from: Dot, to: Dot, colour = colours.red, move = 0): void {
     let [bendX, bendY] = [(from.x + to.x) / 2 - middleX, (from.y + to.y) / 2 - middleY];
     const length = Math.hypot(bendX, bendY) || 1;
     const wanted = Math.max(length, reach * 0.62) / length;
-    pen.strokeStyle = colours.red;
+    pen.strokeStyle = colour;
     pen.lineWidth = 2;
     pen.setLineDash([2, 6]);
+    pen.lineDashOffset = isCalm.matches ? 0 : clock * move;
     pen.beginPath();
     pen.moveTo(from.x, from.y);
     pen.quadraticCurveTo(middleX + bendX * wanted, middleY + bendY * wanted, to.x, to.y);
@@ -232,9 +267,12 @@ export function startDisplay(box: HTMLElement): void {
   }
 
   /** The line from the middle to an agent: bright when it needs the person, thin when it only works for the coordinator. */
-  function drawTie({ agent, angle, x, y }: Dot): void {
-    const { standing, onTeam } = agent;
+  function drawTie(dot: Dot): void {
+    const { agent: { standing, onTeam }, angle, x, y } = dot;
     const isUrgent = standing === "needs you" || standing === "stuck";
+    // In a race, a line leads from someone who tests to what they test.
+    const tested = standing === "working" && dots.get(view.desk?.race?.lanes.find(({ tester }) => tester === dot.agent.id)?.racer ?? "");
+    if (tested) return drawBend(dot, tested, colours.hot, -20);
     if (!isUrgent && !(onTeam && standing === "working")) return;
     pen.strokeStyle = standing === "needs you" ? colours.hot : standing === "stuck" ? colours.red : colours.faint;
     pen.lineWidth = isUrgent ? 3 : 1.5;
@@ -309,7 +347,7 @@ export function startDisplay(box: HTMLElement): void {
     pen.drawImage(back, 0, 0, width, height);
     pen.restore();
     parts.forEach((part) => drawRim(part, parts.length > 1, partOf(awake, 0.3, 1), ease));
-    drawAutopilot();
+    if (!drawVoice(seconds)) drawAutopilot();
 
     for (const dot of dots.values()) {
       dot.radius += (dot.toRadius - dot.radius) * ease;

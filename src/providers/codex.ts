@@ -1,6 +1,6 @@
 import { readFileSync, readlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { sources } from "../gate.ts";
 import { outputOf } from "../process.ts";
@@ -141,13 +141,24 @@ export function withoutShell(line: string): string {
   return shells.some((shell) => shell.test(program)) && ["-c", "-lc", "-Command", "-NoProfile -Command"].includes(options) ? command : line;
 }
 
+interface FileChange {
+  detail: string;
+  /** Whether all of it is in the agent's copy, and nothing that Git or Codex itself goes by. */
+  isOwn: boolean;
+}
+
+function isOwn(copy: string, path: string): boolean {
+  const [top, place] = [realTarget(copy), realTarget(resolve(copy, path))];
+  return isInside(top, place) && !/(^|[\\/])\.(git|codex|agents)([\\/]|$)/i.test(relative(top, place));
+}
+
 /** Says exactly what an approval covers, or returns undefined when Codex did not tell us. */
-function describe(params: any, fileChanges: Map<string, string>): string | undefined {
+function describe(params: any, fileChanges: Map<string, FileChange>): string | undefined {
   if (params.networkApprovalContext) {
     const { protocol, host } = params.networkApprovalContext;
     return `Connect to ${host} over ${protocol}`;
   }
-  const detail: string | undefined = params.command ? withoutShell(params.command) : fileChanges.get(params.itemId);
+  const detail: string | undefined = params.command ? withoutShell(params.command) : fileChanges.get(params.itemId)?.detail;
   if (!detail) return undefined;
   const extras = [
     params.grantRoot && `and write anywhere in ${params.grantRoot} from now on`,
@@ -189,6 +200,9 @@ function open(executable: string, cwd: string, env: NodeJS.ProcessEnv, handlers?
 }
 
 /** Drives the user's own Codex through `codex app-server`. Sign-in stays inside Codex. */
+/** Its models write code that calls the tools, and there the picture comes as one very long line of text. */
+export const howToSee = 'From code, the answer is a text with the picture as its last line. To see it, write: const lines = answer.split("\\n"); image(lines.pop()); text(lines.join("\\n"));';
+
 export const codex: Provider = {
   id: "codex",
   name: "Codex",
@@ -237,7 +251,7 @@ export const codex: Provider = {
     const env = { ...own, ...(options.packages && { ...storesIn(options.packages.folder, own), ...(isTemporary(options.origin) && { TMPDIR: options.packages.folder }) }) };
     const executable = options.executable ?? findExecutable("codex", pathOf(env));
     const abort = new AbortController();
-    const fileChanges = new Map<string, string>();
+    const fileChanges = new Map<string, FileChange>();
     let threadId: string | undefined;
     let turnId: string | undefined;
     /** When a used up plan has something left again, as an ISO time. */
@@ -257,23 +271,26 @@ export const codex: Provider = {
       settle(result);
     };
 
-    const runHostTool = async ({ tool: name, arguments: given }: any): Promise<{ success: boolean; text: string }> => {
+    const runHostTool = async ({ tool: name, arguments: given }: any): Promise<{ success: boolean; text: string; picture?: Buffer }> => {
       const tool = options.tools?.find((tool) => tool.name === name);
       if (!tool) return { success: false, text: `There is no tool called ${name}` };
       const input = z.object(tool.input).safeParse(given);
       if (!input.success) return { success: false, text: z.prettifyError(input.error) };
-      return tool.run(input.data).then((text) => ({ success: true, text }), (error: Error) => ({ success: false, text: error.message }));
+      return tool.run(input.data).then((answer) => ({ success: true, ...(typeof answer === "string" ? { text: answer } : answer) }), (error: Error) => ({ success: false, text: error.message }));
     };
 
     const onRequest = async ({ method, params }: Request) => {
       if (method === "item/tool/call") {
-        const { success, text } = await runHostTool(params);
-        return { success, contentItems: [{ type: "inputText", text }] };
+        const { success, text, picture } = await runHostTool(params);
+        const image = picture && [{ type: "inputImage", imageUrl: `data:image/jpeg;base64,${picture.toString("base64")}` }];
+        return { success, contentItems: [{ type: "inputText", text }, ...(image ?? [])] };
       }
       if (method !== "item/commandExecution/requestApproval" && method !== "item/fileChange/requestApproval") {
         // Anything we do not understand is refused, never waved through.
         throw new Error(`Unsupported request: ${method}`);
       }
+      // Where Codex has no sandbox, it asks before every change, also in the copy that is there to be changed.
+      if (method === "item/fileChange/requestApproval" && fileChanges.get(params.itemId)?.isOwn && !params.grantRoot) return { decision: "accept" };
       const detail = describe(params, fileChanges);
       const request: ApprovalRequest = {
         action: method === "item/fileChange/requestApproval" ? "file change" : params.kind === "writeStdin" ? "terminal input" : "command",
@@ -304,7 +321,7 @@ export const codex: Provider = {
         const detail = item.changes
           .map(({ kind, path, diff }: any) => `${kind.type} ${showPath(path)}\n${diff}${kind.move_path ? `\nmoves to ${showPath(kind.move_path)}` : ""}`)
           .join("\n");
-        fileChanges.set(item.id, detail);
+        fileChanges.set(item.id, { detail, isOwn: item.changes.every(({ kind, path }: any) => [path, kind.move_path].every((place) => !place || isOwn(options.cwd, place))) });
         options.onEvent({ type: "tool", tool: "file change", detail });
       } else if (method === "turn/started" && isMain) {
         turnId = params.turn.id;
@@ -337,7 +354,9 @@ export const codex: Provider = {
         permissions: "teletraan",
         approvalPolicy: "on-request",
         approvalsReviewer: "user",
-        dynamicTools: options.tools?.map(({ name, description, input }) => ({ type: "function", name, description, inputSchema: z.toJSONSchema(z.object(input)) })),
+        dynamicTools: options.tools?.map(({ name, description, input, isVisual }) => ({
+          type: "function", name, description: isVisual ? `${description} ${howToSee}` : description, inputSchema: z.toJSONSchema(z.object(input)),
+        })),
         config: limits(options, env, programFolders(server.pid), config, hasGate, await hasContainers(executable, env)),
       });
       // An older Codex ignores what it does not know, and would run with the user's own settings instead.

@@ -25,6 +25,13 @@ async function carryOn(): Promise<void> {
   if (agents().length === 0) change({ note: text });
 }
 
+/** Does the step that has this number now, and returns it. */
+export function takeStep(number: number): Step | undefined {
+  const step = steps()[number - 1];
+  if (step) take(step);
+  return step;
+}
+
 /** Does one of the steps. */
 function take({ does }: Step): void {
   if ("message" in does) return void call("say", does.message).then((note) => note && change({ note }));

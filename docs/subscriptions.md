@@ -42,6 +42,7 @@ What the official programs don't allow either: taking their sign-in and using it
 - **If something ran without asking**, the run is ended and you are told. This is a tripwire, not a wall: by then it has happened once.
 - **In a folder that is too big to copy**, such as a whole drive, it gets the parts that Teletraan I has. It can't ask you for others by itself.
 - **It can't be the coordinator yet.** It works for one that runs on Claude Code or Codex. Autopilot doesn't hand the lead to it either.
+- **It reads the notes** that Teletraan I keeps for later jobs, like every agent on this computer. But it doesn't race and takes no pictures, because Teletraan I's own tools don't reach it yet.
 - **It doesn't show what is left of your plan yet**, and neither does Perplexity.
 
 ## Perplexity
@@ -49,6 +50,7 @@ What the official programs don't allow either: taking their sign-in and using it
 `src/providers/perplexity.ts` drives the [Perplexity CLI](https://github.com/perplexityai/perplexity). It does research in Perplexity's cloud and comes back with an answer and its sources. It can't see your files or your computer.
 
 - **Each use asks first**, and shows the full question, because it leaves your computer and uses your plan's Computer allowance or credits. You can't allow it every time.
+- **It doesn't get the notes** that Teletraan I keeps for later jobs. They would leave your computer without you seeing that.
 - **What it asks for on the way is refused**, such as using your mail or files.
 - **Stop also stops it in the cloud**, so it doesn't work on and use credits.
 

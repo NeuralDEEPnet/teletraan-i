@@ -7,6 +7,7 @@ import { BuildWatch } from "../src/builds.ts";
 import { createConsole, describeSteps, readLine } from "../src/console.ts";
 import { ControlRoom, type Entry } from "../src/core.ts";
 import { openLog } from "../src/log.ts";
+import { openMemory } from "../src/memory.ts";
 import { nextSteps, type Situation } from "../src/next.ts";
 import { allDone } from "../src/store.ts";
 import type { Provider } from "../src/types.ts";
@@ -28,10 +29,11 @@ describe("console", { concurrency: 4, timeout: 120_000 }, () => {
       screen.push(desk.headline(entry));
     };
     const providers = [provider, ...more.map((changes) => ({ ...provider, ...changes }))];
-    const room = new ControlRoom({ providers, record, attended: true, worktrees });
+    const memory = openMemory(join(home, ".teletraan", "memory"), repo);
+    const room = new ControlRoom({ providers, record, attended: true, worktrees, memory: () => memory });
     const autopilot = new Autopilot(room, { pause: 0 });
     const builds = new BuildWatch(repo, { pause: 50, env: { ...process.env, PATH: [join(home, "github"), process.env.PATH].join(delimiter) } });
-    const desk = createConsole(room, { repo, logFile, autopilot, builds, earlier: async () => [] });
+    const desk = createConsole(room, { repo, logFile, autopilot, builds, memory, earlier: async () => [] });
     const type = (line: string) => {
       const typed = readLine(line);
       return "message" in typed ? desk.say(typed.message) : desk.run(typed.command);
@@ -271,7 +273,7 @@ describe("console", { concurrency: 4, timeout: 120_000 }, () => {
     const { type, room, runs } = open(t, [{ id: "second" }, { id: "third", name: "Third", helperOnly: true }]);
     assert.match(await type("/use third"), /^Third can work for Teletraan, but can't run it\..*\/launch --tool third/);
     assert.throws(() => room.direct("Renew the page", { provider: "third", repo: "." }), /can't run it/);
-    assert.throws(() => room.direct("The build failed, and here is why.", { provider: "third", repo: "." }, "Fix what failed"), /can't run it/);
+    assert.throws(() => room.direct("The build failed, and here is why.", { provider: "third", repo: "." }, { title: "Fix what failed" }), /can't run it/);
     await type("/launch --tool third Look it up");
     assert.equal(room.agents[0]!.provider, "third");
     await until(() => runs.length === 1);
@@ -354,6 +356,59 @@ describe("console", { concurrency: 4, timeout: 120_000 }, () => {
   test("a line is a command when it can't be anything else", () => {
     for (const [line, ...command] of [["/quit", "quit"], ["exit", "quit"], ["/exit --yes", "quit", "--yes"], ["help", "help"], [" approve 2 ", "approve", "2"]]) assert.deepEqual(readLine(line!), { command });
     for (const line of ["exit the full screen with Esc", "help me with the login page", "approve the plan"]) assert.deepEqual(readLine(line), { message: line });
+  });
+
+  test("a race starts with a goal, and shows who does what and who won", async (t) => {
+    const { type, room, runs, screen } = open(t, [{ id: "second", name: "Second" }]);
+    assert.match(await type("/race"), /^There was no race yet\. To start one: \/race <what you want done>/);
+    assert.equal(await type('/race Renew the "front" page, and leave the rest'), "");
+    await until(() => runs.length === 1);
+    assert.match(runs[0]!.options.prompt, /^Renew the "front" page, and leave the rest\n\n\(The person wants a race/);
+    const use = (run: number, name: string, input: object) => runs[run]!.options.tools!.find((tool) => tool.name === name)!.run(input);
+    await use(0, "start_race", { task: "Renew the front page" });
+    await until(() => runs.length === 3);
+    assert.match(await type("/race"), /^Race: Renew the front page\n {2}Heron {3}(Puppet|Second) {3}does the task\n {2}Swift {3}(Puppet|Second) {3}does the task$/);
+    runs[0]!.finish();
+    for (const run of runs.slice(1, 3)) {
+      putFiles(run.options.cwd, { "page.txt": "new\n" });
+      run.finish();
+    }
+    await until(() => runs.length === 5);
+    for (const run of [3, 4]) {
+      await use(run, "report_faults", { tried: "I opened it.", faults: [] });
+      runs[run]!.finish();
+    }
+    await until(() => runs.length === 6);
+    assert.match(await type("/race"), /\n {2}Heron .* (Plover|Merlin) found no fault\n {2}Swift .* (Plover|Merlin) found no fault\nTeletraan compares them now\.$/);
+    await use(5, "name_winner", { name: "Swift", why: "It is smaller." });
+    assert.equal(screen.at(-1), "Race: Swift wins the race. It is smaller.");
+    runs[5]!.finish();
+    await until(() => room.coordinator!.state === "completed");
+    assert.match(await type("/race"), /\nSwift won\. It is smaller\.\nTo have another one instead, say so\.\nHere so far: (Puppet|Second) won 1 of 1 race, (Puppet|Second) won 0 of 1 race\.$/);
+  });
+
+  test("it keeps in mind what it learns and what the person says, until they want something else", async (t) => {
+    const { type, runs, screen } = open(t);
+    assert.match(await type("/memory"), /^Nothing yet\./);
+    assert.match(await type("/remember"), /^Add what to keep in mind/);
+    const own = (await type('/remember The "old" shop is closed')).match(/^Every agent in this project knows that from now on\. .*: \/memory everywhere (\w+)$/)?.[1];
+    assert.ok(own);
+    assert.match(await type("/remember My token is abc123def"), /password or a key/);
+
+    await type("Renew the page");
+    await until(() => runs.length === 1);
+    assert.match(runs[0]!.options.instructions!, /- The "old" shop is closed/);
+    await runs[0]!.options.tools!.find(({ name }) => name === "remember")!.run({ note: "Prices are in cents" });
+    const id = screen.at(-1)!.match(/^Teletraan keeps this in mind: Prices are in cents\n {2}If that is wrong, type: \/memory forget (\w+)$/)?.[1];
+    assert.ok(id, screen.at(-1));
+
+    const all = await type("/memory");
+    assert.match(all, new RegExp(`^Every agent in this project knows:\\n {2}${own} {2}The "old" shop is closed\\n {2}${id} {2}Prices are in cents {2}\\(learned\\)\\nTo change one, type`));
+    assert.equal(await type(`/memory everywhere ${own}`), 'This counts for all of your projects now: The "old" shop is closed');
+    assert.match(await type("/memory"), /\nAnd in all of your projects:\n {2}\w+ {2}The "old" shop is closed\n/);
+    assert.equal(await type(`/memory forget ${id}`), "Forgotten: Prices are in cents");
+    assert.match(await type("/memory forget"), /^To change one, type/);
+    assert.equal(await type(`/memory forget ${id}`), `There is no note called ${id}.`);
   });
 
   test("plain words go to the coordinator, and only what matters is shown", async (t) => {

@@ -23,7 +23,7 @@ async function forMac(): Promise<string> {
   await mkdir(dirname(made), { recursive: true });
   await rm(made, { recursive: true, force: true });
   await cp(join(electron(), "..", "..", ".."), made, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE });
-  const names = { CFBundleName: "Teletraan I", CFBundleDisplayName: "Teletraan I", CFBundleIdentifier: appId, CFBundleIconFile: "icon.icns", CFBundleShortVersionString: version, LSApplicationCategoryType: "public.app-category.developer-tools" };
+  const names = { CFBundleName: "Teletraan I", CFBundleDisplayName: "Teletraan I", CFBundleIdentifier: appId, CFBundleIconFile: "icon.icns", CFBundleShortVersionString: version, LSApplicationCategoryType: "public.app-category.developer-tools", NSMicrophoneUsageDescription: "While you hold the Talk key, Teletraan I listens. What you say stays on this computer." };
   for (const [name, value] of Object.entries(names)) execFileSync("plutil", ["-replace", name, "-string", value, join(inside, "Info.plist")]);
   // So that a project can be dropped on the icon.
   const folders = [{ CFBundleTypeName: "Folder", CFBundleTypeRole: "Editor", LSHandlerRank: "Alternate", LSItemContentTypes: ["public.folder"] }];

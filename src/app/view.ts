@@ -1,9 +1,15 @@
 import type { Build, Builds } from "../builds.ts";
+import type { How } from "../console.ts";
 import type { Agent, Entry, Pending, Standing } from "../core.ts";
 import type { Step } from "../next.ts";
+import type { Picture } from "../pictures.ts";
 import type { Left } from "../plan.ts";
+import type { Note, Notes, Scope } from "../memory.ts";
+import type { Lane, Race } from "../race.ts";
 import type { Unsent } from "../remote.ts";
 import type { ApprovalRequest, Readiness } from "../types.ts";
+import type { NewPart } from "../whats-new.ts";
+import type { Heard } from "./listener.ts";
 
 // What crosses over between the app and the page in its window. All of it is plain data, and what an agent wrote is cleaned first.
 
@@ -54,6 +60,8 @@ export interface DeskView {
   everyTime: string[];
   /** Files that more than one agent changed. */
   clashes: { file: string; names: string[] }[];
+  /** The last race, if there was one since the project was opened. */
+  race?: RaceView;
   /** What the person can do next, the most useful first. */
   next: Step[];
   /** Missing while it is off. */
@@ -64,6 +72,28 @@ export interface DeskView {
   buildsMissing?: "signed out" | "not installed";
   /** What GitHub runs for the branch that the person is on, if it runs something. */
   builds?: BuildsView;
+  memory: MemoryView;
+}
+
+/** What is kept in mind from one job to the next. */
+export interface MemoryView extends Notes {
+  /** Why the notes can't be read. */
+  problem?: string;
+}
+
+/** Agents that do the same task, and those who test what came of it. All of them are named by their ids. */
+export interface RaceView extends Pick<Race, "task" | "phase" | "why"> {
+  lanes: LaneView[];
+  winner?: string;
+  /** How often each tool won here so far, in words. */
+  scores: string;
+}
+
+export interface LaneView extends Pick<Lane, "state" | "faults" | "tried" | "trouble" | "said"> {
+  racer: string;
+  tester?: string;
+  /** How it stands, in words. */
+  about: string;
 }
 
 export interface BuildsView extends Omit<Builds, "list"> {
@@ -92,6 +122,13 @@ export interface AgentView extends Pick<Agent, "id" | "name" | "provider" | "tas
   branch?: string;
   /** Whether it can see the names of everything in the person's folder, because that is too big for a copy. */
   seesNames: boolean;
+  /** What it took for the person to see, the newest one last. */
+  pictures: PictureView[];
+}
+
+/** A picture of a page that an agent made. The page gets it at /pictures/, then the agent's id, then its name. */
+export interface PictureView extends Pick<Picture, "text" | "width" | "height"> {
+  name: string;
 }
 
 export interface RequestView extends ApprovalRequest, Pick<Pending, "number" | "risks" | "isRepeat" | "asksFirst"> {
@@ -118,6 +155,19 @@ export interface View extends ToolsView {
   recent: string[];
   /** Whether it says out loud when an agent needs the person. */
   speaks: boolean;
+  speech: SpeechView;
+  /** What came with an update, and what the person has not seen yet. */
+  isNew: NewPart[];
+}
+
+/** What it takes to talk with Teletraan I: a program and what it learned, on this computer. */
+export interface SpeechView {
+  state: "missing" | "getting" | "ready";
+  /** How many bytes it is, and how many of them are here. */
+  bytes: number;
+  here: number;
+  /** Why it is not here, or why it doesn't run. */
+  problem?: string;
 }
 
 /** What the page hears. */
@@ -131,8 +181,8 @@ export interface News {
 // What the page can ask for. Text that comes back is for the person to read. It is empty when there is nothing to say.
 
 export interface DeskCalls {
-  /** Passes a message on to the coordinator. */
-  say(message: string): Promise<string>;
+  /** Passes a message on to the coordinator, or to another agent. */
+  say(message: string, how?: How): Promise<string>;
   /** Does what a command says, exactly as in the command line. */
   run(words: string[]): Promise<string>;
   /** Reads a line as if it was typed into the command line. */
@@ -141,6 +191,11 @@ export interface DeskCalls {
   /** What an agent changed in one file. */
   diff(agent: string, file: string): Promise<string>;
   searchLog(words: string): Promise<{ at: string; text: string }[]>;
+  /** Keeps something in mind that the person wrote or said. */
+  remember(text: string): Promise<Note>;
+  forgetNote(id: string): Promise<Note>;
+  /** Has a note count for all projects, or for this one alone. */
+  moveNote(id: string, to: Scope): Promise<Note>;
   /** The part of a build's log that says why it failed. */
   reason(job: number): Promise<string>;
   /** Looks at what a push would send. Undefined if there is nothing. */
@@ -161,8 +216,29 @@ export interface WindowCalls {
   openProject(path?: string): Promise<string>;
   /** Turns the voice on or off, in every window and from now on. */
   setVoice(speaks: boolean): void;
+  /** The person has seen what is new. */
+  sawNew(): void;
   /** Shows a page in the person's own browser: where to get a tool, where to sign in to it, or the builds on GitHub. */
   openPage(about: "get" | "sign in" | "builds" | "wsl", tool?: string): void;
+  /** Shows where the system keeps who may use the microphone. */
+  openMicrophoneSettings(): void;
 }
 
-export type Calls = DeskCalls & ToolCalls & WindowCalls;
+export interface SpeechCalls {
+  /** Gets what it takes to talk, once for all windows. */
+  getSpeech(): void;
+  /** Stops getting it. What is here stays, so that it can go on from there. */
+  stopSpeech(): void;
+  /** Starts to listen, and forgets what was said before. Returns true once it does. */
+  listen(): Promise<boolean>;
+  /** Takes what the microphone heard since the last time: one channel with 16,000 numbers a second. */
+  hear(sound: Int16Array): Promise<Heard>;
+  /** The person is done. Returns every word. */
+  understand(): Promise<string>;
+  /** The person thought better of it. */
+  forget(): Promise<void>;
+  /** Makes speech out of a text, with one of ten voices. */
+  speak(text: string, speaker: number): Promise<{ sound: Int16Array; rate: number }>;
+}
+
+export type Calls = DeskCalls & ToolCalls & WindowCalls & SpeechCalls;

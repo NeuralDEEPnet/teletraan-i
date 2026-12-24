@@ -6,12 +6,17 @@ export interface Team {
   start(task: string, tool?: string): Promise<string>;
   message(name: string, text: string): Promise<string>;
   stop(name: string): Promise<string>;
+  /** Has several agents do the same task. */
+  race(task: string, check?: string, tools?: string[]): Promise<string>;
+  /** Says who won, and why. */
+  choose(name: string, why: string): Promise<string>;
   suggest(ideas: string[]): Promise<string>;
 }
 
 const name = z.string().describe("The agent's name, such as Heron");
 
-export const teamTools = (team: Team, tools: string[]): HostTool[] => [
+/** Agents can run on any of these tools, but not every tool can race. */
+export const teamTools = (team: Team, tools: string[], racers: string[]): HostTool[] => [
   {
     name: "start_agent",
     description: "Starts an agent on a task, in its own copy of the repository as yours is now. Returns its name at once. You are told when it is finished.",
@@ -32,6 +37,22 @@ export const teamTools = (team: Team, tools: string[]): HostTool[] => [
     description: "Stops one of your agents now. Its copy stays as it is.",
     input: { name },
     run: ({ name }) => team.stop(name),
+  },
+  {
+    name: "start_race",
+    description: "Has two agents do the same task, each in its own copy as yours is now, and apart from each other. Other agents then try to break each result, and whoever made it mends that. You are told everything once all of that is over, and choose. It uses several times as much of the person's plans as one agent, so only call it when the person asks for a race.",
+    input: {
+      task: z.string().describe("Everything they need to know, and what must be true in the end. They see nothing else, and nobody answers questions"),
+      check: z.string().optional().describe("How to see that it works, such as a command to run or steps to take"),
+      tools: z.array(z.enum(racers)).min(2).max(4).optional().describe("What each of them runs on. Leave this out unless the person named tools, or wants more than two"),
+    },
+    run: ({ task, check, tools }) => team.race(task, check, tools),
+  },
+  {
+    name: "name_winner",
+    description: "Tells the person who won the race, once its result is in your copy and you saw it work.",
+    input: { name: z.string().describe('The agent\'s name, or "none" if no result is good enough'), why: z.string().describe("What decided it, in one or two short sentences that the person understands without reading code") },
+    run: ({ name, why }) => team.choose(name, why),
   },
   {
     name: "suggest_next",

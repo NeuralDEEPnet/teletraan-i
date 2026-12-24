@@ -4,16 +4,19 @@ import { stripTypeScriptTypes } from "node:module";
 import { extname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, powerSaveBlocker, protocol, screen, session, shell, type IpcMainInvokeEvent, type Rectangle } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, Notification, powerSaveBlocker, protocol, screen, session, shell, systemPreferences, type IpcMainInvokeEvent, type Rectangle } from "electron";
 import { github } from "../builds.ts";
 import type { Entry } from "../core.ts";
 import { nameOf, projectAt } from "../folder.ts";
-import { providers } from "../room.ts";
+import { folder as ownFolder, providers } from "../room.ts";
 import { allDone } from "../store.ts";
+import { newParts } from "../whats-new.ts";
 import { lookInNewPlaces } from "../which.ts";
 import { mendFolder } from "../workspace.ts";
+import { openCamera } from "./camera.ts";
 import { openDesk, type Desk } from "./desk.ts";
 import { appId, iconFile, toastId } from "./identity.ts";
+import { openSpeech, type Speech } from "./speech.ts";
 import { terminalMark, terminalSettings } from "./terminal.ts";
 import { openToolbox, type Toolbox } from "./toolbox.ts";
 import type { News, WindowCalls } from "./view.ts";
@@ -37,6 +40,8 @@ interface Open {
 }
 const windows = new Map<number, Open>();
 let toolbox: Toolbox;
+let speech: Speech;
+let camera: ReturnType<typeof openCamera>;
 /** Nothing looks for a program before this is done. */
 let settled: Promise<void>;
 
@@ -50,12 +55,14 @@ const settings = {
   place: undefined as (Rectangle & { isMaximized: boolean }) | undefined,
   /** How big the person wants letters and everything else. */
   size: 1,
+  /** The new parts that the person knows of. For somebody who starts today, nothing is new. */
+  seen: newParts.map(({ id }) => id as string),
 };
 const settingsFile = () => join(app.getPath("userData"), "settings.json");
 function recall(): void {
   try {
-    const { recent, speaks, place, size } = JSON.parse(readFileSync(settingsFile(), "utf8"));
-    Object.assign(settings, { recent: recent.filter(existsSync), speaks: speaks === true, place, size: size || 1 });
+    const { recent, speaks, place, size, seen = [] } = JSON.parse(readFileSync(settingsFile(), "utf8"));
+    Object.assign(settings, { recent: recent.filter(existsSync), speaks: speaks === true, place, size: size || 1, seen });
   } catch {
     // This is the first start.
   }
@@ -192,7 +199,7 @@ function openWindow(repo?: string): void {
       isSending = false;
       if (window.isDestroyed()) return;
       const news: News = {
-        view: { ...toolbox.view(), desk: open.desk?.view(), opening: open.opening, recent: settings.recent, speaks: settings.speaks },
+        view: { ...toolbox.view(), desk: open.desk?.view(), opening: open.opening, recent: settings.recent, speaks: settings.speaks, speech: speech.view(), isNew: newParts.filter(({ id }) => !settings.seen.includes(id)) },
         entries: isNewTrail ? open.desk?.trail ?? [] : fresh,
         isAll: isNewTrail,
       };
@@ -246,7 +253,7 @@ function openWindow(repo?: string): void {
         isNewTrail ||= isNew;
         send();
       },
-    });
+    }, camera);
     isNewTrail = true;
     send();
     return "";
@@ -271,9 +278,17 @@ function openWindow(repo?: string): void {
         keep({ speaks: speaks === true });
         sendAll();
       },
+      sawNew() {
+        keep({ seen: newParts.map(({ id }) => id) });
+        sendAll();
+      },
       openPage(about, tool) {
         const page = { get: [...providers, github].find(({ id }) => id === tool)?.website, "sign in": toolbox.signInPage(tool ?? ""), builds: open.desk?.buildsPage(), wsl: "https://learn.microsoft.com/windows/wsl/install" }[about];
         if (page?.startsWith("https://")) void shell.openExternal(page);
+      },
+      openMicrophoneSettings() {
+        const page = { win32: "ms-settings:privacy-microphone", darwin: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone" }[process.platform as string];
+        if (page) void shell.openExternal(page);
       },
     },
   };
@@ -295,7 +310,9 @@ function openWindow(repo?: string): void {
     isLeaving = true;
     keep({ place: { ...window.getNormalBounds(), isMaximized: window.isMaximized() } });
     window.hide();
-    await closed(open);
+    // On Linux, the app would stay in memory for good if a program of ours still runs when its last window goes.
+    const isLast = windows.size === 1 && process.platform !== "darwin";
+    await Promise.all([closed(open), ...(isLast ? [speech.close(), camera.close()] : [])]);
     window.destroy();
   }
 
@@ -330,10 +347,10 @@ function openWindow(repo?: string): void {
   });
 }
 
-const types: Record<string, string> = { ".html": "text/html", ".css": "text/css", ".ts": "text/javascript", ".woff2": "font/woff2" };
+const types: Record<string, string> = { ".html": "text/html", ".css": "text/css", ".ts": "text/javascript", ".woff2": "font/woff2", ".webp": "image/webp" };
 // The page can load its own files and nothing else, and can't turn text into markup or code.
 const rules = [
-  "default-src 'none'", "script-src 'self'", "style-src 'self'", "font-src 'self'", "img-src data:",
+  "default-src 'none'", "script-src 'self'", "style-src 'self'", "font-src 'self'", "img-src 'self' data:",
   "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'", "require-trusted-types-for 'script'", "trusted-types 'none'",
 ].join("; ");
 
@@ -348,28 +365,50 @@ function withoutTypes(code: string): string {
   }
 }
 
-/** Hands the page its own files, and nothing else. */
+/** Finds what a window may have: the page's own files, and the pictures that its agents took for the person. */
+function fileFor(url: string): string | undefined {
+  const { host, pathname } = new URL(url);
+  const name = pathname.slice(1) || "index.html";
+  const [, agent, picture] = /^pictures\/([\w-]+)\/(\d+\.webp)$/.exec(name) ?? [];
+  if (agent) return windows.get(Number(host.replace("window-", "")))?.desk?.pictureFile(agent, picture!);
+  if (name === "preact.mjs") return fileURLToPath(import.meta.resolve("preact"));
+  return /^(fonts\/)?[\w-]+\.(html|css|ts|woff2)$/.test(name) ? inPage(name) : undefined;
+}
+
+/** Hands the page those files, and nothing else. */
 async function serve({ url }: Request): Promise<Response> {
-  const name = new URL(url).pathname.slice(1) || "index.html";
-  if (name !== "preact.mjs" && !/^(fonts\/)?[\w-]+\.(html|css|ts|woff2)$/.test(name)) return new Response(null, { status: 404 });
-  const file = name === "preact.mjs" ? fileURLToPath(import.meta.resolve("preact")) : inPage(name);
-  const content = await readFile(file).catch(() => undefined);
+  const file = fileFor(url);
+  const content = file && (await readFile(file).catch(() => undefined));
   if (!content) return new Response(null, { status: 404 });
-  const body = name.endsWith(".ts") ? withoutTypes(String(content)).replaceAll('from "preact"', 'from "/preact.mjs"') : new Uint8Array(content);
-  return new Response(body, { headers: { "content-type": types[extname(name)] ?? "text/javascript", "content-security-policy": rules } });
+  const body = file.endsWith(".ts") ? withoutTypes(String(content)).replaceAll('from "preact"', 'from "/preact.mjs"') : new Uint8Array(content);
+  return new Response(body, { headers: { "content-type": types[extname(file)] ?? "text/javascript", "content-security-policy": rules } });
 }
 
 /** Does what the page asks for. An error comes back as text for the person. */
 async function onCall(event: IpcMainInvokeEvent, name: string, args: unknown[]): Promise<{ value?: unknown; problem?: string }> {
   const open = windows.get(event.sender.id);
   if (!open || event.senderFrame?.parent !== null || !event.senderFrame.url.startsWith(addressOf(event.sender.id))) throw new Error("Only the app's own page can ask for something");
-  const calls: Record<string, (...args: any[]) => unknown> = { ...open.calls, ...toolbox.calls, ...open.desk?.calls };
+  const calls: Record<string, (...args: any[]) => unknown> = { ...open.calls, ...toolbox.calls, ...speech.calls, ...open.desk?.calls };
   if (!Object.hasOwn(calls, name)) throw new Error(`There is no call ${name}`);
   try {
     return { value: await calls[name]!(...args) };
   } catch (error) {
     return { problem: error instanceof Error ? error.message : String(error) };
   }
+}
+
+/** Chromium asks us before a page gets at something of the computer. Ours can use the microphone and copy a text, and that is all. */
+function limitPages(): void {
+  const isOurs = (page: number | undefined, url: string | undefined) => page !== undefined && windows.has(page) && url?.startsWith(addressOf(page)) === true;
+  session.defaultSession.setPermissionCheckHandler((page, permission, _origin, { requestingUrl, mediaType }) =>
+    isOurs(page?.id, requestingUrl) && (permission === "clipboard-sanitized-write" || (permission === "media" && mediaType === "audio")));
+  session.defaultSession.setPermissionRequestHandler(async (page, permission, answer, details) => {
+    const kinds = "mediaTypes" in details ? details.mediaTypes ?? [] : [];
+    const isMicrophone = permission === "media" && kinds.length > 0 && kinds.every((kind) => kind === "audio");
+    if (!isOurs(page.id, details.requestingUrl) || !(isMicrophone || permission === "clipboard-sanitized-write")) return answer(false);
+    // A Mac asks the person itself, the first time.
+    answer(process.platform !== "darwin" || !isMicrophone || (await systemPreferences.askForMediaAccess("microphone")));
+  });
 }
 
 /** The folder that the person named when they started the app, if any. */
@@ -413,7 +452,7 @@ async function leaveNow(): Promise<void> {
   // Electron shows an error in a box, and waits until somebody closes it.
   process.on("uncaughtException", (error) => console.error(error));
   toolbox.close();
-  await Promise.all([...windows.values()].map(closed));
+  await Promise.all([speech.close(), camera.close(), ...[...windows.values()].map(closed)]);
   app.exit();
 }
 
@@ -431,6 +470,7 @@ else {
     for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => void leaveNow());
     protocol.handle("teletraan", serve);
     session.defaultSession.setSpellCheckerEnabled(false);
+    limitPages();
     ipcMain.handle("call", onCall);
     Menu.setApplicationMenu(Menu.buildFromTemplate([
       ...(process.platform === "darwin" ? [{ role: "appMenu" as const }] : []),
@@ -454,11 +494,13 @@ else {
       sendAll();
       windows.forEach(({ desk }) => void desk?.refresh());
     });
+    speech = openSpeech({ folder: ownFolder, get: (url, options) => net.fetch(url, options), onChange: sendAll });
+    camera = openCamera(ownFolder, app.commandLine.hasSwitch("no-sandbox") ? ["--no-sandbox"] : []);
     settled = settle();
     openWindow(givenFolder() ?? dropped ?? settings.recent[0]);
     offerRecent();
     await settled;
     await toolbox.look();
   });
-  app.on("will-quit", () => toolbox?.close());
+  app.on("will-quit", () => [toolbox, speech, camera].forEach((part) => void part?.close()));
 }

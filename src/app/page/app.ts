@@ -1,20 +1,25 @@
 import { h, render, type ComponentChild } from "preact";
 import type { Entry } from "../../core.ts";
-import type { AgentView } from "../view.ts";
+import type { AgentView, RequestView } from "../view.ts";
+import { canStop, open, showNext, stop, stopAll } from "./acts.ts";
 import { board, push, pushForm, showBuilds, summary } from "./builds.ts";
-import { sendWave, spark, startDisplay } from "./display.ts";
+import { spark, startDisplay } from "./display.ts";
+import { drawer, search, toggleDrawer } from "./drawer.ts";
+import { picturePage, turn } from "./gallery.ts";
+import { memoryPage, showMemory } from "./memory.ts";
 import { metalTile } from "./metal.ts";
 import { firstStep, planned, pressNumber, toggleAutopilot } from "./next.ts";
 import { approve, panel, refuse, shownRequests } from "./panel.ts";
-import { drawPulses, firstLine, icon, iconFor, kick, lookOf, mark, styleOf, wordFor } from "./parts.ts";
-import { agents, begin, call, canSignIn, change, coordinator, firstTitle, isAnyReady, isLooking, needy, plural, run, selected, toolName, toolNames, ui, view } from "./state.ts";
+import { drawPulses, firstLine, icon, iconFor, kick, mark, styleOf, wordFor } from "./parts.ts";
+import { agents, begin, call, canSignIn, change, coordinator, firstTitle, isAnyReady, isLooking, mainTools, needy, plural, run, selected, toolName, toolNames, ui, view } from "./state.ts";
+import { racePage, raceStrip, sentence } from "./race.ts";
+import { cancel, press, release } from "./talk.ts";
+import { captions, talkKey, talkPage } from "./talk-parts.ts";
 import { iconOf, toolList } from "./tools.ts";
 import { tell, tellBuilds, toggleVoice } from "./voice.ts";
+import { newPage } from "./whats-new.ts";
 
 // The console: the hood on top, the agents, the main display and the panel in the middle, and the desk with the keys below.
-
-const isBusy = ({ standing }: AgentView) => ["working", "needs you", "in line"].includes(standing);
-const open = (agent: AgentView) => change({ selected: agent.id, armed: undefined, tab: lookOf(agent) === "to look over" ? "changes" : "activity" });
 
 // ---------- The hood ----------
 
@@ -27,6 +32,7 @@ const hood = () =>
         h("span", { key: id, class: state.replaceAll(" ", "-") }, icon(iconOf(state)), name)),
       view.tools.every(({ state }) => state === "not installed") && h("span", null, "No tools found")),
     h("button", { class: "cap", "aria-pressed": view.speaks, title: "Says out loud when an agent needs you", onClick: () => void toggleVoice() }, "Voice"),
+    view.desk && h("button", { class: "cap", title: "What Teletraan keeps in mind for later jobs", onClick: showMemory }, "Memory"),
     h("button", { class: "cap", onClick: () => change({ dialog: "help" }) }, "Help"));
 
 async function openProject(path?: string): Promise<void> {
@@ -75,6 +81,9 @@ function headline(): { text: string; about?: string; agent?: AgentView } {
   const builds = view.desk?.builds;
   const broken = builds?.isBeingFixed ? undefined : builds?.list.find(({ state }) => state === "failed");
   if (broken) return { text: "The build failed", about: `${broken.name}${broken.about ? `, ${broken.about}` : ""}` };
+  const { race } = view.desk ?? {};
+  const runs = race && race.phase !== "over" ? race.lanes.map(sentence).join(" ") : "";
+  if (runs) return { text: "The race is on", about: race!.phase === "choosing" ? "Teletraan compares the results now." : runs };
   const working = agents().filter(({ standing }) => standing === "working");
   const left = view.desk?.autopilot?.left;
   const then = left === undefined ? "Nobody needs you." : `Autopilot takes ${plural(left, "more step")} after this.`;
@@ -89,6 +98,7 @@ function core(): ComponentChild {
   const asking = view.desk?.requests.length ?? 0;
   const stuck = agents().filter(({ standing, onTeam }) => standing === "stuck" && !onTeam).length;
   const lead = coordinator();
+  if (ui.talk) return h("button", { class: "core", title: "Done", onClick: press }, mark(ui.talk !== "listening"), h("span", null, ui.talk === "understanding" ? "One moment" : ui.talk === "starting" ? "Wait" : "Listening"));
   const [look, content] = asking > 0
     ? ["hot", [h("b", null, asking), h("span", null, asking === 1 ? "needs you" : "need you")]]
     : stuck > 0
@@ -106,8 +116,9 @@ const middle = () =>
         agents().filter(({ coordinates }) => !coordinates).map((agent) =>
           h("button", { key: agent.id, "data-agent": agent.id, class: `node ${styleOf(agent)}`, "aria-pressed": agent === selected(), tabIndex: -1, onClick: () => open(agent) },
             iconFor(agent), h("span", null, h("b", null, agent.name), h("em", null, wordFor(agent))))),
-        core()),
-      h("p", { class: "how" }, h("span", null, "The closer to the middle, the more an agent needs you."), h("span", null, "Each part of the circle is one of your tools."))));
+        core(),
+        captions() ?? h("p", { class: "how" }, h("span", null, "The closer to the middle, the more an agent needs you."), h("span", null, "Each part of the circle is one of your tools."))),
+      raceStrip()));
 
 let shown: HTMLElement | undefined;
 function showDisplay(box: HTMLElement | null): void {
@@ -116,81 +127,9 @@ function showDisplay(box: HTMLElement | null): void {
   startDisplay(box);
 }
 
-/** Goes to the next agent that needs the person, or to the coordinator. */
-function showNext(): void {
-  const list = needy();
-  const next = list[(list.findIndex((agent) => agent === selected()) + 1) % list.length] ?? coordinator();
-  if (next) open(next);
-}
-
-// ---------- The drawer: the log, or the command line ----------
-
-let found: { at: string; text: string }[] = [];
-async function search(words = ""): Promise<void> {
-  found = (await call("searchLog", words)) ?? [];
-  change();
-}
-
-const typedBefore: string[] = [];
-let back = 0;
-async function type(event: Event): Promise<void> {
-  event.preventDefault();
-  const box = (event.currentTarget as HTMLFormElement).querySelector("input")!;
-  const line = box.value.trim();
-  if (!line) return;
-  box.value = "";
-  typedBefore.push(line);
-  back = 0;
-  change({ lines: [...ui.lines, { typed: true, text: line }] });
-  const login = line.match(/^\/?login\b\s*(\S*)/);
-  if (login) {
-    const isGitHub = login[1] === "github";
-    if (isGitHub) void call("signIn", "github");
-    else view.tools.filter(({ id, state }) => (login[1] ? id === login[1] : state === "signed out")).forEach(({ id }) => void call("signIn", id));
-    return change({ lines: [...ui.lines, { typed: false, text: isGitHub ? "The code for GitHub is on the screen called Builds." : "Finish signing in, in your browser." }] });
-  }
-  const text = (await call("type", line)) ?? "";
-  change({ lines: [...ui.lines, ...(text ? [{ typed: false, text }] : [])] });
-}
-/** Brings back what was typed before, with the arrow keys. */
-function recall(event: KeyboardEvent): void {
-  if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
-  event.preventDefault();
-  back = Math.max(0, Math.min(typedBefore.length, back + (event.key === "ArrowUp" ? 1 : -1)));
-  (event.currentTarget as HTMLInputElement).value = back > 0 ? typedBefore.at(-back)! : "";
-}
-
-const drawer = () =>
-  h("section", { class: "screen drawer", key: ui.drawer, "aria-label": ui.drawer === "log" ? "Log" : "Command line" },
-    h("header", null,
-      h("h2", null, ui.drawer === "log" ? "Log" : "Command line"),
-      ui.drawer === "log" && h("input", { id: "search", placeholder: "Search everything that ever happened", "aria-label": "Search the log", spellcheck: false, onInput: (event: Event) => void search((event.currentTarget as HTMLInputElement).value) }),
-      h("button", { class: "small", onClick: () => change({ drawer: undefined }) }, "Close")),
-    ui.drawer === "log"
-      ? h("div", { class: "lines", "data-follow": true }, found.map(({ at, text }) => h("p", null, h("time", null, new Date(at).toLocaleString()), text)), found.length === 0 && h("p", null, "Nothing in the log matches that."))
-      : [
-          h("div", { class: "lines", "data-follow": true }, ui.lines.length === 0 && h("p", null, "Everything the app can do works here too, with the same commands as in your terminal. Type /help to see them."), ui.lines.map(({ typed, text }) => h("p", { class: typed ? "typed" : "" }, text))),
-          h("form", { onSubmit: type }, h("span", null, "teletraan"), h("input", { id: "command", "aria-label": "Command", spellcheck: false, autocomplete: "off", onKeyDown: recall })),
-        ]);
-
-function toggle(which: "log" | "command"): void {
-  change({ drawer: ui.drawer === which ? undefined : which });
-  if (ui.drawer === "log") void search();
-  requestAnimationFrame(() => document.querySelector<HTMLElement>(".drawer input")?.focus());
-}
-
 // ---------- The desk ----------
 
-function stop(): void {
-  const agent = selected();
-  if (agent && (isBusy(agent) || agent.standing === "leading")) void run("stop", agent.name);
-}
-function stopAll(): void {
-  if (!agents().some((agent) => isBusy(agent) || agent.standing === "leading")) return;
-  sendWave();
-  void run("stop", "all");
-}
-function answer(give: typeof approve): void {
+function answer(give: (request: RequestView) => void): void {
   const [request] = shownRequests();
   if (request) give(request);
   else if (view.desk?.requests.length) showNext();
@@ -202,9 +141,7 @@ const key = (label: string, letter: string, press: () => void, isOn = true, look
 function desk(): ComponentChild {
   const { text, about, agent } = headline();
   const [request] = shownRequests();
-  const isAnyBusy = agents().some((agent) => isBusy(agent) || agent.standing === "leading");
   const current = selected();
-  const canStop = current && (isBusy(current) || current.standing === "leading");
   const { autopilot } = view.desk!;
   // While someone asks something, answering that comes first.
   const step = view.desk!.requests.length === 0 && !autopilot?.plan && firstStep();
@@ -213,45 +150,68 @@ function desk(): ComponentChild {
       h("div", null, h("b", null, text), about && h("span", null, about)),
       step || (agent && agent !== selected() && h("button", { class: "go", onClick: () => open(agent) }, h("span", null, "Show"), h("kbd", null, "N")))),
     h("div", { class: "keys" },
+      talkKey(),
       key(request && ui.armed?.number === request.number ? "Confirm" : "Approve", "A", () => answer(approve), Boolean(view.desk?.requests.length), request && ui.armed?.number === request.number ? "all" : "yes"),
       key("Refuse", "R", () => answer(refuse), Boolean(request)),
-      key("Stop", "S", stop, Boolean(canStop)),
+      key("Stop", "S", () => stop(), current && canStop(current)),
       key("Auto", autopilot ? `P, ${autopilot.left} left` : "P", toggleAutopilot, true, autopilot ? "down" : ""),
       key("Launch", "L", () => change({ dialog: "launch" })),
-      key("Log", "G", () => toggle("log"), true, ui.drawer === "log" ? "down" : ""),
-      key("Command", "C", () => toggle("command"), true, ui.drawer === "command" ? "down" : ""),
-      key("Stop all", "Shift S", stopAll, isAnyBusy, "all")));
+      key("Log", "G", () => toggleDrawer("log"), true, ui.drawer === "log" ? "down" : ""),
+      key("Command", "C", () => toggleDrawer("command"), true, ui.drawer === "command" ? "down" : ""),
+      key("Stop all", "Shift S", stopAll, agents().some(canStop), "all")));
 }
 
 // ---------- Dialogs ----------
 
-const shut = () => change({ dialog: undefined });
+const shut = () => {
+  if (ui.dialog === "new") void call("sawNew");
+  change({ dialog: ui.dialog === "picture" ? ui.picture?.from : undefined, ...(ui.dialog === "memory" && { note: "" }) });
+};
 
 function launch(event: Event): void {
   event.preventDefault();
   const { task, tool, model } = Object.fromEntries(new FormData(event.currentTarget as HTMLFormElement)) as Record<string, string>;
   if (!task?.trim()) return;
   shut();
+  if (ui.isRace) {
+    change({ selected: undefined, tab: "activity" });
+    return void call("say", task.trim(), { isRace: true }).then((note) => note && change({ note }));
+  }
   void run("launch", "--tool", tool!, ...(model?.trim() ? ["--model", model.trim()] : []), "--", task.trim());
 }
 
+/** Which tools a race runs on, for a person who thinks about one. */
+function aboutRacers(): string {
+  const ready = mainTools().map(({ name }) => name);
+  if (ready.length > 1) return `Each result is tested by the other tool, because another model finds other faults.`;
+  return `Only ${ready[0] ?? "one tool"} is ready, so it races against itself. With a second tool, each result would be tested by the other one.`;
+}
+
+const choice = (isRace: boolean, title: string, about: string) =>
+  h("label", { class: "choice" },
+    h("input", { type: "radio", name: "kind", checked: ui.isRace === isRace, onChange: () => change({ isRace }) }), h("span", null, h("b", null, title), about));
+
 const launchForm = () =>
   h("form", { onSubmit: launch },
-    h("h2", null, "Launch an agent yourself"),
-    h("p", { class: "quiet" }, "It works on one task, apart from Teletraan and its agents."),
-    h("label", { for: "task" }, "What should it do?"), h("textarea", { id: "task", name: "task", rows: 3, autofocus: true }),
-    h("label", { for: "tool" }, "Which tool?"),
-    h("select", { id: "tool", name: "tool" }, view.tools.map(({ id, name, state }) => h("option", { value: id, disabled: state !== "ready", selected: state === "ready" && id === view.desk?.tool }, state === "ready" ? name : `${name} (${state})`))),
-    h("label", { for: "model" }, "Which model? Leave this empty for the tool’s own choice."), h("input", { id: "model", name: "model", spellcheck: false, autocomplete: "off" }),
-    h("div", { class: "actions" }, h("button", { class: "go" }, "Launch"), h("button", { type: "button", onClick: shut }, "Cancel")));
+    h("h2", null, "Launch"),
+    h("div", { class: "choices", role: "radiogroup", "aria-label": "What to launch" },
+      choice(false, "One agent", "It works on one task, apart from Teletraan and its agents."),
+      choice(true, "A race", "Two agents do the same task. Others try to break each result, and Teletraan takes the better one. It uses several times as much of your plans.")),
+    h("label", { for: "task" }, ui.isRace ? "What should they do?" : "What should it do?"), h("textarea", { id: "task", name: "task", rows: 3, autofocus: true }),
+    ui.isRace ? h("p", { class: "hint" }, aboutRacers()) : [
+      h("label", { for: "tool" }, "Which tool?"),
+      h("select", { id: "tool", name: "tool" }, view.tools.map(({ id, name, state }) => h("option", { value: id, disabled: state !== "ready", selected: state === "ready" && id === view.desk?.tool }, state === "ready" ? name : `${name} (${state})`))),
+      h("label", { for: "model" }, "Which model? Leave this empty for the tool’s own choice."), h("input", { id: "model", name: "model", spellcheck: false, autocomplete: "off" }),
+    ],
+    h("div", { class: "actions" }, h("button", { class: "go" }, ui.isRace ? "Start the race" : "Launch"), h("button", { type: "button", onClick: shut }, "Cancel")));
 
 const keySheet = [
-  ["N", "Show the next agent that needs you"], ["A, R", "Approve or refuse. What can’t be undone takes a second press."], ["S", "Stop the open agent. Its files stay."], ["Shift S", "Stop every agent at once"],
+  ["Space", "Hold it and talk, or tap it and then talk. Say “help” to hear what you can say."], ["N", "Show the next agent that needs you"], ["A, R", "Approve or refuse. What can’t be undone takes a second press."], ["S", "Stop the open agent. Its files stay."], ["Shift S", "Stop every agent at once"],
   ["1 to 9", "Do one of the next steps on the list"], ["P", "Autopilot: Teletraan goes on with its own best idea, for 5 steps"],
-  ["T", "Write to the open agent"], ["H", "Back to Teletraan"], ["B", "Your builds on GitHub"], ["J, K", "Next or previous agent"], ["V", "Activity, changes or limits of the open agent"], ["L, G, C", "Launch, log, command line"], ["M", "Turn the voice on or off. It says when an agent needs you."], ["Esc", "Leave a text box, or close what is open"],
+  ["T", "Write to the open agent"], ["H", "Back to Teletraan"], ["B", "Your builds on GitHub"], ["J, K", "Next or previous agent"], ["V", "Activity, changes or limits of the open agent"], ["L, G, C", "Launch an agent or a race, log, command line"], ["I", "What Teletraan keeps in mind for later jobs"], ["M", "Turn the voice on or off. It says when an agent needs you."], ["Esc", "Forget what you said, leave a text box, or close what is open"],
 ] as const;
 const help = () => [
-  h("h2", null, "Keys"),
+  h("h2", { tabIndex: -1, autofocus: true }, "Keys"),
   h("dl", null, keySheet.map(([keys, about]) => h("div", null, h("dt", null, keys), h("dd", null, about)))),
   h("h3", null, "The main display"),
   h("p", null, "Teletraan I is in the middle. The closer an agent is to it, the more it needs you. Each part of the circle is one of your tools, and its rim shows how much is left of your plan with it, if the tool says. A dashed line is an agent that works for Teletraan. A dotted red line means that two agents changed the same file."),
@@ -264,7 +224,7 @@ const toolsPage = () => [h("h2", null, "Your tools"), h("p", { class: "quiet" },
 function showDialog(dialog: HTMLDialogElement | null): void {
   if (dialog && !dialog.open) dialog.showModal();
 }
-const dialog = () => h("dialog", { class: "screen", key: ui.dialog, ref: (dialog: HTMLDialogElement | null) => showDialog(dialog), onClose: shut }, { launch: launchForm, tools: toolsPage, help, push: pushForm }[ui.dialog!]());
+const dialog = () => h("dialog", { class: "screen", key: ui.dialog, ref: (dialog: HTMLDialogElement | null) => showDialog(dialog), onClose: shut }, { launch: launchForm, race: racePage, tools: toolsPage, help, push: pushForm, picture: () => picturePage(shut), talk: talkPage, memory: () => memoryPage(shut), new: () => newPage(shut) }[ui.dialog!](), captions());
 
 // ---------- Everything together ----------
 
@@ -289,7 +249,8 @@ const start = () => {
     h("main", { class: "start" }, isReady ? [folder, tools] : [tools, folder]);
 };
 
-const note = () => ui.note && h("div", { class: "screen note", role: "status" }, h("p", null, ui.note), h("button", { class: "small", onClick: () => change({ note: "" }) }, "Close"));
+/** The page for the notes shows it itself, because it lies on top of this. */
+const note = () => ui.note && ui.dialog !== "memory" && h("div", { class: "screen note", role: "status" }, h("p", null, ui.note), h("button", { class: "small", onClick: () => change({ note: "" }) }, "Close"));
 
 const everything = () => [
   hood(),
@@ -321,15 +282,31 @@ const step = (by: number) => {
   if (next) open(next);
 };
 const keys: Record<string, () => void> = {
-  a: () => answer(approve), r: () => answer(refuse), s: stop, S: stopAll, n: showNext, j: () => step(1), k: () => step(-1),
-  l: () => change({ dialog: "launch" }), g: () => toggle("log"), c: () => toggle("command"), h: () => change({ selected: undefined, tab: "activity" }),
-  t: () => document.querySelector<HTMLElement>("#message")?.focus(), "?": () => change({ dialog: "help" }), p: toggleAutopilot, m: () => void toggleVoice(), b: showBuilds,
+  a: () => answer(approve), r: () => answer(refuse), s: () => stop(), S: stopAll, n: showNext, j: () => step(1), k: () => step(-1),
+  l: () => change({ dialog: "launch" }), g: () => toggleDrawer("log"), c: () => toggleDrawer("command"), h: () => change({ selected: undefined, tab: "activity" }),
+  t: () => document.querySelector<HTMLElement>("#message")?.focus(), "?": () => change({ dialog: "help" }), p: toggleAutopilot, m: () => void toggleVoice(), b: showBuilds, i: showMemory,
   v: () => change({ tab: ({ activity: "changes", changes: "limits", limits: "activity" } as const)[ui.tab] }),
 };
+
+/** Whether the person got to where they are with the Tab key. Then Space presses the button there. */
+let isTabbing = false;
+/** Whether Space is for talking, and not for a text or a button. */
+const isForTalk = (target: HTMLElement) =>
+  view.desk !== undefined && !(ui.dialog === "talk" && view.speech.state !== "ready") && (target.matches("textarea#message") ? (target as HTMLTextAreaElement).value === "" : !target.matches("input, textarea, select") && !isTabbing);
 
 document.addEventListener("keydown", (event) => {
   const target = event.target as HTMLElement;
   const isTyping = target.matches("input, textarea, select");
+  isTabbing = event.key === "Tab" || (isTabbing && [" ", "Enter", "Shift", "ArrowUp", "ArrowDown"].includes(event.key));
+  if (event.key === "Escape" && ui.talk) {
+    event.preventDefault();
+    return cancel();
+  }
+  if (event.key === " " && !event.ctrlKey && !event.metaKey && !event.altKey && isForTalk(target)) {
+    event.preventDefault();
+    if (!event.repeat) press();
+    return;
+  }
   if (event.key === "Escape" && !ui.dialog) {
     if (isTyping) target.blur();
     else change(ui.armed ? { armed: undefined } : ui.note ? { note: "" } : { drawer: undefined });
@@ -337,12 +314,16 @@ document.addEventListener("keydown", (event) => {
   if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
   // Enter says no here, because somebody can press that before a slow computer shows the question.
   if (ui.dialog === "push" && event.key === "y") return void push();
+  if (ui.dialog === "picture" && event.key === "ArrowRight") return turn(1);
+  if (ui.dialog === "picture" && event.key === "ArrowLeft") return turn(-1);
   if (isTyping || ui.dialog || !view.desk) return;
-  const press = /^[1-9]$/.test(event.key) ? () => pressNumber(event.key) : Object.hasOwn(keys, event.key) ? keys[event.key] : undefined;
-  if (!press) return;
+  const act = /^[1-9]$/.test(event.key) ? () => pressNumber(event.key) : Object.hasOwn(keys, event.key) ? keys[event.key] : undefined;
+  if (!act) return;
   event.preventDefault();
-  press();
+  act();
 });
+document.addEventListener("keyup", (event) => event.key === " " && release());
+document.addEventListener("pointerdown", () => (isTabbing = false));
 
 /** Shows on the display what just happened. */
 function onEntry(entry: Entry): void {
@@ -355,9 +336,12 @@ function onEntry(entry: Entry): void {
     else spark(entry.agent, true);
   }
   if (entry.type === "approval") spark(entry.agent, true, !entry.answer.allow);
-  if (ui.drawer === "log") void search(document.querySelector<HTMLInputElement>("#search")?.value);
+  if (ui.drawer === "log") void search();
 }
 
 document.documentElement.style.setProperty("--metal-tile", `url(${metalTile()})`);
-begin(draw, onEntry, tellBuilds);
+begin(draw, onEntry, (before) => {
+  tellBuilds(before);
+  if (before.isNew.length === 0 && view.isNew.length > 0) ui.dialog ??= "new";
+});
 setInterval(() => document.hidden || drawPulses(agents()), 110);

@@ -1,9 +1,13 @@
+import { basename } from "node:path";
 import { aboutBuild, outcomeOf } from "../builds.ts";
-import { clean, describe, matching, readLine } from "../console.ts";
+import { clean, describe, matching, readLine, type How } from "../console.ts";
 import { isBusy, type Agent, type Entry } from "../core.ts";
 import { nameOf, type Project } from "../folder.ts";
 import { lastEntries } from "../log.ts";
+import type { Note } from "../memory.ts";
 import type { Situation } from "../next.ts";
+import type { Camera } from "../pictures.ts";
+import { standingOf } from "../race.ts";
 import { nameOf as websiteOf, targetOf, unsentOf } from "../remote.ts";
 import { logFile, openRoom } from "../room.ts";
 import { adviceFor, changeCounts, changesTo, lastMerge, standing } from "../workspace.ts";
@@ -22,6 +26,8 @@ export interface Desk {
   lookAgain(): void;
   /** The page on GitHub that shows the builds. */
   buildsPage(): string | undefined;
+  /** Where a picture is that an agent took for the person. */
+  pictureFile(agent: string, name: string): string | undefined;
   /** Stops every agent, and lets go of the project. */
   close(): Promise<void>;
 }
@@ -41,9 +47,10 @@ const most = 4000;
 const cleaned = <T>(value: T): T => JSON.parse(JSON.stringify(value), (_, part) => (typeof part === "string" ? clean(part) : part));
 
 /** Runs one project for one window. Knows nothing about windows. */
-export function openDesk({ top: repo, store }: Project, tools: () => Situation["tools"], { onEntry, onCall, onChange }: Listener): Desk {
-  const { room, console, autopilot, builds, close } = openRoom({
+export function openDesk({ top: repo, store }: Project, tools: () => Situation["tools"], { onEntry, onCall, onChange }: Listener, camera?: Camera): Desk {
+  const { room, console, autopilot, builds, memory, close } = openRoom({
     repo,
+    camera,
     attended: true,
     onPlan: () => onChange(),
     onBuilds: () => void refresh(),
@@ -54,6 +61,8 @@ export function openDesk({ top: repo, store }: Project, tools: () => Situation["
       if (trail.length > most) trail.shift();
       onEntry(shown);
       if (shown.type === "asked") onCall(`${shown.name} needs you`, shown.request.detail);
+      if (shown.type === "race") void lookAtScores();
+      if (shown.type === "note") void lookAtNotes();
       if (shown.type === "launched" || shown.type === "told") void refresh();
       if (shown.type === "finished") {
         void lookAtChanges([shown.agent]);
@@ -70,16 +79,43 @@ export function openDesk({ top: repo, store }: Project, tools: () => Situation["
   const changes = new Map<string, Pick<AgentView, "changes" | "files" | "canUndo">>();
   let clashes: DeskView["clashes"] = [];
   let next: DeskView["next"] = [];
+  let scores = "";
+  let notes: DeskView["memory"] = { here: [], everywhere: [] };
 
   const viewOf = (agent: Agent): AgentView => {
-    const { id, name, provider, task, coordinates, onTeam, asksFirst, message, workspace } = cleaned(agent);
+    const { id, name, provider, task, coordinates, onTeam, asksFirst, message, workspace, pictures = [] } = cleaned(agent);
     const about = changes.get(id) ?? { changes: "none", files: 0, canUndo: false };
-    return { id, name, provider, task, coordinates, onTeam, asksFirst, message, standing: room.standing(agent), branch: workspace?.branch, seesNames: room.seesNames(agent), ...about };
+    return { id, name, provider, task, coordinates, onTeam, asksFirst, message, standing: room.standing(agent), branch: workspace?.branch, seesNames: room.seesNames(agent), pictures: pictures.map(({ text, width, height, file }) => ({ name: basename(file), text, width, height })), ...about };
   };
 
   const viewOfBuilds = (): DeskView["builds"] => {
     const { latest, broken } = builds;
     return latest && cleaned({ ...latest, isBeingFixed: latest.state === "failed" && broken.length === 0, list: latest.list.map((build) => ({ ...build, about: aboutBuild(build) })) });
+  };
+
+  const viewOfRace = (): DeskView["race"] => {
+    const { race } = room;
+    const lanes = race?.lanes.map((lane) => {
+      const { racer, tester, state, faults, tried, trouble, said } = lane;
+      return { racer: racer.id, tester: tester?.id, state, faults, tried, trouble, said, about: standingOf(lane) };
+    });
+    return race && cleaned({ task: race.task, phase: race.phase, why: race.why, winner: race.winner?.id, lanes: lanes!, scores });
+  };
+
+  async function lookAtScores(): Promise<void> {
+    scores = await console.scores();
+    onChange();
+  }
+
+  async function lookAtNotes(): Promise<void> {
+    notes = cleaned(await memory.read().catch(({ message }: Error) => ({ here: [], everywhere: [], problem: message })));
+    onChange();
+  }
+  /** Waits until the page can have what is different now. */
+  const noted = async (change: Promise<Note>): Promise<Note> => {
+    const note = cleaned(await change);
+    await lookAtNotes();
+    return note;
   };
 
   const copyOf = (id: string) => {
@@ -121,18 +157,20 @@ export function openDesk({ top: repo, store }: Project, tools: () => Situation["
       trail.splice(0, trail.length, ...cleaned(await lastEntries(logFile, ({ agent }) => ids.has(agent), most)));
       onChange(true);
     }
-    if (["resume", "keep", "merge", "undo"].includes(words[0]!)) await lookAtChanges();
+    if (["memory", "remember"].includes(words[0]!)) await lookAtNotes();
+    else if (["resume", "keep", "merge", "undo"].includes(words[0]!)) await lookAtChanges();
     else await refresh();
     return text;
   }
 
-  async function say(message: string): Promise<string> {
-    const text = clean(await console.say(message));
+  async function say(message: string, how?: How): Promise<string> {
+    const text = clean(await console.say(message, how));
     onChange();
     return text;
   }
 
   void refresh();
+  void lookAtNotes();
 
   return {
     view: () => ({
@@ -141,11 +179,13 @@ export function openDesk({ top: repo, store }: Project, tools: () => Situation["
       requests: room.pending.map(({ number, risks, isRepeat, asksFirst, agent, request }) => ({ number, risks, isRepeat, asksFirst, agent: agent.id, until: autopilot.patience(number), ...cleaned(request) })),
       everyTime: cleaned([...room.everyTime]),
       clashes,
+      race: viewOfRace(),
       next,
       autopilot: autopilot.isOn ? cleaned({ left: autopilot.left, plan: autopilot.plan }) : undefined,
       tool: console.tool,
       buildsMissing: builds.hasWorkflows ? builds.missing : undefined,
       builds: viewOfBuilds(),
+      memory: notes,
     }),
     calls: {
       say,
@@ -167,6 +207,9 @@ export function openDesk({ top: repo, store }: Project, tools: () => Situation["
         const found = (await changeCounts(workspace)).find((change) => clean(change.file) === file);
         return found ? clean(await changesTo(workspace, found.file)) : "";
       },
+      remember: (text) => noted(memory.add(text, { isOwn: true })),
+      forgetNote: (id) => noted(memory.forget(id)),
+      moveNote: (id, to) => noted(memory.move(id, to)),
       reason: async (job) => clean(await builds.reason(job)),
       async unsent() {
         const target = await targetOf(repo);
@@ -177,13 +220,15 @@ export function openDesk({ top: repo, store }: Project, tools: () => Situation["
         (await lastEntries(logFile, matching(words.split(/\s+/).filter(Boolean)), 300)).map((entry) => ({ at: entry.at, text: describe(entry) })),
     },
     buildsPage: () => builds.page,
+    pictureFile: (id, name) => room.agents.find((agent) => agent.id === id)?.pictures?.find(({ file }) => basename(file) === name)?.file,
     trail,
     busy: () => room.agents.filter(isBusy).length,
     refresh,
     lookAgain() {
       if (Date.now() - builds.lookedAt > 3000) void builds.look();
-      // Another window can have merged something, or taken it back.
+      // Another window can have merged something, or taken it back, or learned something.
       void lookAtChanges();
+      void lookAtNotes();
     },
     async close() {
       autopilot.stop();

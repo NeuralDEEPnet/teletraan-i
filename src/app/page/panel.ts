@@ -2,7 +2,10 @@ import { h, type ComponentChild } from "preact";
 import type { Entry } from "../../core.ts";
 import type { Answer } from "../../types.ts";
 import type { AgentView, ChangeView, RequestView, ToolView } from "../view.ts";
+import { bring } from "./acts.ts";
 import { buildsPanel } from "./builds.ts";
+import { gallery, thumb } from "./gallery.ts";
+import { noted } from "./memory.ts";
 import { nextList } from "./next.ts";
 import { firstLine, icon, pill, written } from "./parts.ts";
 import { agents, call, change, changeAndThen, coordinator, firstTitle, isAnyReady, listed, plural, requestsOf, run, selected, settling, toolName, trailOf, ui, view } from "./state.ts";
@@ -35,20 +38,26 @@ const watcher = new IntersectionObserver((marks) => {
 });
 const watch = (element: HTMLElement | null) => element && watcher.observe(element);
 
-export function approve(request: RequestView): void {
-  if (!ui.seen.has(request.number)) return document.querySelector(".ask > div")?.scrollBy({ top: 200, behavior: "smooth" });
-  if (!isSettled(request)) return;
+/** Says yes, and returns what came of it. After the first of two times, it waits this long for the second, in milliseconds. */
+export function approve(request: RequestView, patience = 7000): "not read" | "too soon" | "look twice" | "approved" {
+  if (!ui.seen.has(request.number)) {
+    document.querySelector(".ask > div")?.scrollBy({ top: 200, behavior: "smooth" });
+    return "not read";
+  }
+  if (!isSettled(request)) return "too soon";
   // What can't be undone takes two separate presses.
   if (request.risks.length > 0) {
     if (!isArmed(request)) {
       const armed: typeof ui.armed = { number: request.number };
-      setTimeout(() => ui.armed === armed && change({ armed: undefined }), 7000);
-      return changeAndThen({ armed }, () => (armed.at = Date.now()));
+      setTimeout(() => ui.armed === armed && change({ armed: undefined }), patience);
+      changeAndThen({ armed }, () => (armed.at = Date.now()));
+      return "look twice";
     }
-    if (Date.now() - (ui.armed!.at ?? Infinity) < 500) return;
+    if (Date.now() - (ui.armed!.at ?? Infinity) < 500) return "too soon";
   }
   change({ armed: undefined });
   void run("approve", String(request.number), ...(request.risks.length > 0 ? ["--yes"] : []));
+  return "approved";
 }
 
 /** Allows it now, and the same command from now on until the job is done. Only offered for one that the person allowed before. */
@@ -56,10 +65,12 @@ function approveEveryTime(request: RequestView): void {
   if (isSettled(request)) void run("approve", String(request.number), "--always");
 }
 
-export function refuse(request: RequestView): void {
-  const why = document.querySelector<HTMLInputElement>("#why");
-  void run("refuse", String(request.number), ...(why?.value.trim() ? [why.value.trim()] : []));
-  if (why) why.value = "";
+/** Says no, and why, if the person said that or wrote it down. */
+export function refuse(request: RequestView, said = ""): void {
+  const box = document.querySelector<HTMLInputElement>("#why");
+  const why = said || box?.value.trim();
+  void run("refuse", String(request.number), ...(why ? [why] : []));
+  if (box) box.value = "";
   change({ armed: undefined });
 }
 
@@ -104,16 +115,20 @@ const decided = (answer: Answer) =>
   !answer.allow ? "Refused" : answer.as === "every time" ? "Approved, as every time" : answer.as === "our own" ? "Written by Teletraan I, so it didn’t ask" : "Approved";
 
 function saying(entry: Entry, agent: AgentView): ComponentChild {
+  const head = (by = "You") => h("small", null, `${by}, ${"isSpoken" in entry && entry.isSpoken ? "out loud, " : ""}${"isRace" in entry && entry.isRace ? "for a race, " : ""}${time(entry.at)}`);
   switch (entry.type) {
-    case "launched": return h("div", { class: "you" }, h("small", null, `${entry.by ?? "You"}, ${time(entry.at)}`), written(entry.task));
+    case "launched": return h("div", { class: "you" }, head(entry.by), written(entry.task));
     case "told":
       // The rest of that message explains autopilot to the coordinator.
-      if (entry.by === "Autopilot") return h("div", { class: "you" }, h("small", null, `Autopilot, ${time(entry.at)}`), written(firstLine(entry.text)));
+      if (entry.by === "Autopilot") return h("div", { class: "you" }, head(entry.by), written(firstLine(entry.text)));
       // What its agents report is long, and the coordinator sums it up.
       if (agent.coordinates && entry.by) return h("details", { class: "report" }, h("summary", null, h("span", null, entry.by), firstLine(entry.text)), written(entry.text));
-      return h("div", { class: "you" }, h("small", null, `${entry.by ?? "You"}, ${time(entry.at)}`), written(entry.text));
+      return h("div", { class: "you" }, head(entry.by), written(entry.text));
     case "text": return h("div", { class: "said" }, written(entry.text));
     case "notice": return h("p", { class: "notice" }, entry.text);
+    case "race": return h("p", { class: "notice" }, h("b", null, "Race: "), entry.text);
+    case "picture": return thumb(agent.id, { ...entry, name: entry.file.split(/[\\/]/).at(-1)! });
+    case "note": return noted(entry.note);
     case "approval": return h("p", { class: "event" }, icon(entry.answer.allow ? "finished" : "stuck"), h("span", null, `${decided(entry.answer)}: `, h("code", null, firstLine(entry.request.detail)), !entry.answer.allow && entry.answer.reason && ` ${entry.answer.reason}`));
     case "finished": return h("p", { class: `event ${entry.outcome}` }, icon({ completed: "finished", stopped: "stopped", failed: "stuck" }[entry.outcome] as "finished"),
       h("span", null, { completed: "Finished", stopped: "Stopped", failed: "Stuck" }[entry.outcome], entry.message ? `: ${entry.message}` : ".", entry.files ? ` ${plural(entry.files, "file")} changed so far.` : ""));
@@ -178,10 +193,6 @@ function changesTab(agent: AgentView): ComponentChild {
   // What the person took back is not in its copy any more once it did something else.
   if (found.files.length === 0 && agent.changes !== "taken back") return h("p", { class: "quiet" }, "It has not changed anything.");
   const isBusy = agent.standing === "working" || agent.standing === "needs you" || ui.isMerging;
-  const merge = (...words: string[]) => {
-    change({ isMerging: true });
-    void run(...words).finally(() => change({ isMerging: false }));
-  };
   const isPlain = view.desk!.project.isPlain;
   const about = {
     "none": agent.onTeam ? "Teletraan takes these over when they are good." : "",
@@ -193,15 +204,16 @@ function changesTab(agent: AgentView): ComponentChild {
   }[agent.changes];
   return h("div", { class: "changes" },
     h("p", { class: "quiet" }, about),
+    gallery(agent),
     agent.changes !== "merged" && found.advice && h("p", { class: "advice" }, found.advice),
     found.files.map(({ file, added, removed }) =>
       h("details", { key: file, onToggle: (event: Event) => (event.currentTarget as HTMLDetailsElement).open && !diffs.has(file) && void loadDiff(agent.id, file) },
         h("summary", null, h("code", null, file), h("span", null, added === undefined ? "not text" : `+${added} −${removed}`)),
         h("pre", { class: "diff" }, diffLines(diffs.get(file) ?? "").map((line) => h("span", { class: { "+": "added", "-": "removed", "@": "place" }[line[0] ?? ""] ?? "" }, line || " "))))),
     !agent.onTeam && agent.changes !== "merged" && h("div", { class: "actions" },
-      h("button", { class: "go", disabled: isBusy, onClick: () => merge("merge", agent.name) }, agent.changes === "taken back" ? "Put it back in" : isPlain ? "Put into my folder" : "Merge into my branch"),
-      !isPlain && agent.changes === "to look over" && h("button", { disabled: isBusy, onClick: () => merge("keep", agent.name) }, "Keep on a branch")),
-    agent.canUndo && h("div", { class: "actions" }, h("button", { disabled: isBusy, onClick: () => merge("undo", agent.name) }, "Take it back")));
+      h("button", { class: "go", disabled: isBusy, onClick: () => void bring("merge", agent.name) }, agent.changes === "taken back" ? "Put it back in" : isPlain ? "Put into my folder" : "Merge into my branch"),
+      !isPlain && agent.changes === "to look over" && h("button", { disabled: isBusy, onClick: () => void bring("keep", agent.name) }, "Keep on a branch")),
+    agent.canUndo && h("div", { class: "actions" }, h("button", { disabled: isBusy, onClick: () => void bring("undo", agent.name) }, "Take it back")));
 }
 
 // ---------- What it may do ----------
@@ -300,7 +312,7 @@ function welcome(): ComponentChild {
   const isReady = isAnyReady();
   return h("div", { class: "scroll welcome" },
     h("h2", null, isReady ? "What do you want done?" : firstTitle()),
-    h("p", null, isReady ? "Say it in your own words. Teletraan I plans the work, runs the agents, checks what they did, and asks you before anything leaves their copies." : "Teletraan I runs on the coding tools of your own subscriptions. Each one signs in with its own program, in your browser. Teletraan I never sees a password."),
+    h("p", null, isReady ? "Say it in your own words: type it, or hold Space and talk. Teletraan I plans the work, runs the agents, checks what they did, and asks you before anything leaves their copies." : "Teletraan I runs on the coding tools of your own subscriptions. Each one signs in with its own program, in your browser. Teletraan I never sees a password."),
     !isReady && toolList(),
     isReady && nextList("Or start with one of these"),
     isReady && h("div", { class: "examples" }, h("h3", null, "You could also write"), examples().map((text) => h("button", { onClick: () => fill(text) }, text))));

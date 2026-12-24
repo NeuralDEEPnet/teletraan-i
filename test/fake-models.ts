@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { howToSee } from "../src/providers/codex.ts";
 
 /**
  * Stand-ins for the model services, so the real Claude Code, Codex and Antigravity programs can be driven
@@ -16,8 +17,8 @@ export type Action =
   | { find: string; below: string }
   /** Start a subagent that does this. */
   | { helper: Action }
-  /** Use one of Teletraan I's own tools. */
-  | { use: string; with: object }
+  /** Use one of Teletraan I's own tools. It can say how to look at what comes back. */
+  | { use: string; with: object; isVisual?: boolean }
   /** Start a reply and never finish it. */
   | "hang"
   /** Say that the person's plan has nothing left. */
@@ -146,7 +147,10 @@ function codexTool(action: Doing, step: number): object | undefined {
     return [helper("spawn_agent", { task_name: "helper", message: forHelper }), helper("wait_agent", { timeout_ms: 20_000 })][step];
   }
   if (step > 0) return undefined;
-  if ("use" in action) return code(`text(await tools.${action.use}(${JSON.stringify(action.with)}))`);
+  if ("use" in action) {
+    const answer = `await tools.${action.use}(${JSON.stringify(action.with)})`;
+    return code(action.isVisual ? `const answer = ${answer}; ${howToSee.split("write: ")[1]}` : `text(${answer})`);
+  }
   if ("write" in action) {
     const patch = `*** Begin Patch\n*** Add File: ${action.write}\n+${action.content}\n*** End Patch`;
     return code(`text(await tools.apply_patch(${JSON.stringify(patch)}))`);

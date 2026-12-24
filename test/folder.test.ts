@@ -11,6 +11,7 @@ import { createConsole, readLine } from "../src/console.ts";
 import { ControlRoom, type Entry } from "../src/core.ts";
 import { findName, holdsHome, isHome, most, nameOf, namesOf, nothingLeft, problemWith, projectAt, storeOf } from "../src/folder.ts";
 import { git as gitRun, succeeds } from "../src/git.ts";
+import { openMemory } from "../src/memory.ts";
 import { checkParts } from "../src/store.ts";
 import type { Provider } from "../src/types.ts";
 import { adviceFor, catchUp, changedFiles, createWorkspace, isRepo, keepChanges, lastMerge, mergeBranch, removeWorkspace, standing, startAt, takeIn, takeSnapshot, undoMerge, type Workspace } from "../src/workspace.ts";
@@ -434,14 +435,14 @@ describe("a job in a folder without Git", { concurrency: 4, timeout: 120_000 }, 
     const log: Entry[] = [];
     const room = new ControlRoom({ providers: [{ ...provider, ...traits }], record: (entry) => log.push(entry), attended, maxMinutes, worktrees });
     const builds = new BuildWatch(folder);
-    const desk = createConsole(room, { repo: folder, logFile: join(home, "log"), autopilot: new Autopilot(room), builds, earlier: async () => [] });
+    const desk = createConsole(room, { repo: folder, logFile: join(home, "log"), autopilot: new Autopilot(room), builds, memory: openMemory(join(home, "memory"), folder), earlier: async () => [] });
     const type = (line: string) => {
       const typed = readLine(line);
       return "message" in typed ? desk.say(typed.message) : desk.run(typed.command);
     };
     const list = async () => (await desk.next()).map(({ title }) => title);
     const notices = () => log.flatMap((entry) => (entry.type === "notice" ? entry.text : []));
-    const use = (run: number, name: string, input: unknown) => runs[run]!.options.tools!.find((tool) => tool.name === name)!.run(input);
+    const use = async (run: number, name: string, input: unknown) => String(await runs[run]!.options.tools!.find((tool) => tool.name === name)!.run(input));
     return { folder, room, runs, type, list, notices, use, log, text: (name: string) => readFileSync(join(folder, name), "utf8") };
   };
 
@@ -454,7 +455,7 @@ describe("a job in a folder without Git", { concurrency: 4, timeout: 120_000 }, 
     assert.match(options.instructions!, /not in your copy, because a \.gitignore there names it: data\.csv/);
     assert.match(options.instructions!, /The person's folder is a plain one, without Git\. So don't talk about commits/);
     assert.match(options.instructions!, /These files stay out of your copy[^\n]*: \.env\. /);
-    assert.deepEqual(options.tools!.map(({ name }) => name), ["start_agent", "message_agent", "stop_agent", "suggest_next"], "it has all of the folder");
+    assert.deepEqual(options.tools!.map(({ name }) => name), ["start_agent", "message_agent", "stop_agent", "start_race", "name_winner", "suggest_next"], "it has all of the folder");
     putFiles(options.cwd, { "page.txt": "new\n", "out/sum.txt": "1\n", "data.csv": "2\n" });
     runs[0]!.finish();
     await until(() => room.coordinator!.state === "completed");

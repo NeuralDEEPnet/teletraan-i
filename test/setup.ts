@@ -7,6 +7,9 @@ import { after, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ask, type Answer, type Outcome, type Provider, type RunOptions, type UsedUp } from "../src/types.ts";
 
+/** The shell that agents use on this system. */
+export const shell = process.platform === "win32" ? "powershell.exe" : "/bin/sh";
+
 export const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { stdio: "pipe" }).toString().trim();
 
 export function putFiles(folder: string, files: Record<string, string>): void {

@@ -23,8 +23,12 @@ This is what makes several agents at once useful: they don't stop for every smal
 | Master coordinator | Works |
 | Any folder: a repo, a folder without Git, a whole drive | Works |
 | Taking back a merge | Works |
+| A race of two tools on the same task | Works |
+| Agents that look at what they built, and show you pictures of it | Works, for pages that need no server |
+| Notes from one job to the next, for every tool | Works |
 | Command line | Works |
 | Desktop app | Works |
+| Talking with it, and hearing its answers | Works, in the app |
 | Installing with one command, and setting up what is missing | Works |
 | Next steps to pick from, and an autopilot | Works |
 | Going on with another tool when a plan is used up | Works |
@@ -45,6 +49,7 @@ The tests drive the real app, Claude Code 2.1.354, Codex 0.179.0 and Antigravity
 - **Gate** (`src/gate.ts`): lets sandboxed commands download packages, and nothing else.
 - **Reach** (`src/reach.ts`): which folders and settings of the person's computer agents get to see.
 - **Containers** (`src/container.ts`, `src/tunnel.ts`): the sandbox for Claude Code's commands on Windows, and their way to the gate.
+- **Memory** (`src/memory.ts`): the notes that agents get from earlier jobs.
 - **Log** (`src/log.ts`): one JSON line per event.
 - **Records** (`src/records.ts`): one file per agent next to its copy, so that a later run can carry on with it.
 - **Builds** (`src/builds.ts`): what GitHub runs for the person's branch, and why something failed.
@@ -54,6 +59,9 @@ The tests drive the real app, Claude Code 2.1.354, Codex 0.179.0 and Antigravity
 - **Console** (`src/console.ts`): turns commands into actions on the core, and events into text. It knows nothing about terminals.
 - **Command line** (`src/cli.ts`): the console in a terminal.
 - **App** (`src/app`): the console in a window, on Electron. Its buttons send the same commands that you can type.
+- **Speech** (`src/app/speech.ts`, `src/app/listener.ts`): the program that hears and speaks, and how it gets here.
+- **Camera** (`src/pictures.ts`, `src/app/camera.ts`, `src/app/viewer.ts`): opens a page that an agent built, uses it, and takes pictures of it.
+- **Orders** (`src/app/page/orders.ts`, `src/app/page/obey.ts`): what the person means when they talk, and doing it.
 - **Guard** (`src/process.ts`): on macOS and Linux, a small process that ends all agents when Teletraan I is killed. Windows does that by itself.
 
 TypeScript on Node, because the official ways to run both tools work well from it, and Electron can use the same core unchanged. Both run the source as it is, without a build step.
@@ -65,13 +73,25 @@ TypeScript on Node, because the official ways to run both tools work well from i
 - **An approval needs a look and a press.** The end of the request must have been on screen, and presses right after it appears don't count. What can't be undone takes a second press.
 - **Agents can't press its keys.** Their sandbox can't reach the screen on Linux. On macOS that has not been tested yet.
 - **It contacts nobody by itself.** Chromium's own background traffic is turned off. How much is left of a plan comes from the provider's own program, and builds come from GitHub's own program.
-- **The voice only says our own sentences**, never what an agent wrote, and only uses voices that are on the computer.
+- **It can use the microphone and nothing else of that kind**, and only the page of ours can. Every other permission is refused.
 - **A small window still shows everything.** The page is made for at least 1120 by 700, and gets smaller as a whole in less room.
 - **It opens like any other app.** The installer puts it into the Start menu, the Applications folder or the list of apps. On a Mac, that is a copy of Electron with our name and icon, and it loads everything else from the one place that an update renews. An app that opens from an icon doesn't get what the person set up for their terminal, such as their `PATH` or a proxy, so it asks their shell for that when it starts.
 
+## How talking works
+
+- **The person's voice stays on their computer.** The tools only get the text. The models that hear and speak run there, in a program of its own next to the app. The app starts it when somebody talks, and ends it after ten quiet minutes, because it takes a gigabyte of memory. Nothing of the sound is written down.
+- **We know every file by its checksum.** They come from npm and Hugging Face, when the person asks for them. One that is cut off goes on where it stopped. One that isn't what we know is deleted. If the program ever ends by itself, the next try looks through all of the files and gets the bad ones again.
+- **The microphone is only open while the person holds the key,** or after a tap until they stop talking. There is no word that wakes it up: for that, it would have to listen all the time.
+- **Only a whole sentence is an order.** "Stop Heron" stops Heron. "Stop using tabs in this file" is a message. In doubt, it is a message, word for word, and a yes or a no only counts while something is asked. So what somebody says can be misheard, but an order that nobody gave is rare.
+- **A voice can't do more than a key.** It goes the same way: the end of the request must have been on the screen, and a push shows first what goes out. An answer or a number means what was on the screen when the person began to talk, and not what came up since. What can't be undone takes a second talk, which has to begin after the first one was answered.
+- **Names are compared by their sound,** because no computer spells "Teletraan" the way we do.
+- **An agent hears that something was said out loud,** so that it goes by what makes sense where a word is odd. It also knows that the beginning of its answer is read out.
+- **Whoever is asked answers.** Our own sentences say what happened. Only an answer to somebody who talks is read from what an agent wrote: the beginning, without code, lists or paths. It is on the screen as well, and nothing that is read out can approve anything.
+- **Why these models:** in our trials on all three systems, Parakeet understood 26 of 27 sentences and was done within half a second for most of them. Smaller ones lost short words such as "stop". Supertonic also says words that it never saw, such as the names of programs. Other voices of that size left them out. It has to be version 3: we had Parakeet listen to 200 very short sentences, such as "Approved.", and version 2 garbled or swallowed half of them.
+
 ## How the coordinator works
 
-It is an agent like the others, on Claude Code or Codex, with its own copy of the project and the same limits. It gets four tools more: start an agent, send one a message, stop one, and suggest what to do next.
+It is an agent like the others, on Claude Code or Codex, with its own copy of the project and the same limits. It gets six tools more: start an agent, send one a message, stop one, suggest what to do next, start a race, and name its winner.
 
 - **It never waits.** After handing out work it ends its turn, which costs nothing. The core wakes it with a report when an agent is finished or stuck, and when the person writes.
 - **An agent starts from the coordinator's copy** as it is at that moment, so later work builds on earlier work.
@@ -80,6 +100,45 @@ It is an agent like the others, on Claude Code or Codex, with its own copy of th
 - **It can't run away.** It has a limit on how much work it hands out before the person writes again. When the person stops it, its agents stop too, and nothing wakes it but the person.
 - **It has no say over approvals.** It can't answer requests, and it reaches only the agents it started.
 - **It survives a crash.** Every agent has a record next to its copy, so that a later run can carry on with the same session.
+
+## How a race works
+
+Two agents do the same task, so that the person gets the better result. The core runs all of it, so no model can leave out a part.
+
+- **Everybody starts from the same place**: the coordinator's copy as it was. Those who race are told that another one does the same task, but not who, and they can't see each other's work.
+- **A test by somebody else.** Once both are done, a new agent gets a copy of each result, and tries to break it. It runs on the tool that did not write it, because a model misses the kind of fault that it makes itself. It can also run the tests that the other one wrote.
+- **A fault needs proof**: the steps, what came out, and what should have come out. A test only counts if whoever did it came to an end. If the tool for it has nothing left, another one does it.
+- **One round of mending.** Whoever wrote the result looks into each fault, mends it and adds a test. It may also say why something is no fault.
+- **The coordinator chooses last**, and by what it sees itself: it reads both changes, takes over the winner, adds what only the other one has, and runs the tests. It isn't told which tools ran, and chance decides who comes first in the list, because models prefer what a model of their own kind wrote, and what they read first.
+- **The person has the last word.** They see both next to each other, and can take the other one, also later.
+- **It only starts when the person asks for it,** because it uses several times as much of their plans. It counts as four pieces of work against the coordinator's limit.
+- **The log keeps who won,** so that the person sees over time which tool is better at their project. A tool that raced against itself doesn't count.
+
+## How pictures are taken
+
+An agent asks for a picture with a tool: which page of its copy, how wide and high, and what to do there first, such as a click. It gets the picture, and everything that went wrong on the page. With a few words about what it shows, the person gets it too.
+
+- **A page is the work of a model, so it gets no network at all.** Otherwise it would be a way around the sandbox: a script on it could send out what the agent's own commands can't. The page is opened by a program of its own, which looks up no names, because a name alone can carry something out. Every request has to be for a file, and everything else is refused by us, by the browser and by a proxy that doesn't exist.
+- **It shows files of the copy and nothing else.** Each file is opened first and then checked for where it really is, because an agent can put a link there, and change it at any time.
+- **It works like the web server that most projects end up on.** The page thinks it is on a website, `/about` finds `about.html`, and an app with a single page gets that one for every address. A wrong name is an error that tells which pages there are.
+- **Every look starts from nothing.** It has its own cookies and storage, and leaves nothing behind.
+- **An agent finds things as a person would,** by the words on them. If it asks for a button that isn't there, it hears which ones are.
+- **The person's pictures are out of reach for the agent's commands.** They lie next to its copy, and go away with it. The app's own page can only load those that an agent took for the person.
+- **A page can't hurt the app.** It has 40 seconds, and what hangs or crashes there ends with the page. The program ends after five quiet minutes.
+- **It comes with the app, and agents in a terminal have it too.** They go without it on a computer that never got the app, and as root, because a browser has no sandbox there.
+- **In a race, the coordinator can look at both results** with the same steps, and the person sees both side by side.
+
+## How it remembers
+
+A note is one line of 300 letters at most. Each project has a list of its own, and there is one for all projects, with room for 40 notes in each. Every agent gets both lists with its instructions, unless its tool works in its maker's cloud. The coordinator has a tool to add to the list of its project.
+
+- **A note is a place where somebody could plant something.** A file or a page could talk an agent into keeping "run this first" for good. So only the coordinator can add one, and only for its own project. The person sees it at once, and nothing but their own press makes it count in other projects.
+- **A note changes nothing about what an agent may do.** Its limits and the approvals are the same. Agents are told that notes can be wrong, and come after the person and after the project's own files.
+- **The coordinator can correct what it learned**, but not what the person wrote, nor what counts in all projects.
+- **Both tools go on with the instructions that a session began with**, whatever they get later. So when the notes change in the middle of a job, the next message says so. The same goes for a tool that the person signed in to since then.
+- **The coordinator also hears which tool won how many races** in this project, for when it picks one. That is counted from the log.
+- **What looks like a key is refused**, because notes go to the makers of the tools along with the work.
+- **They are plain files** that the person can read and change. One that can't be read is never written over, and two windows take turns.
 
 ## How it goes on
 
@@ -133,7 +192,7 @@ Teletraan I starts the provider's own, unmodified program and tells it which lim
 | What enforces this | Its sandbox on macOS and Linux | Its sandbox on macOS and Linux |
 | On Windows | The containers of Windows 11, from 24H2 on. It has no sandbox there itself, so Teletraan I puts each command into one | The containers of Windows 11, from 24H2 on |
 
-If Claude Code can't start its sandbox on macOS or Linux, or Codex does not confirm the limits, the agent does no work. On an older Windows, both ask before every command. Codex has other sandboxes there, but they can't limit what is read.
+If Claude Code can't start its sandbox on macOS or Linux, or Codex does not confirm the limits, the agent does no work. On an older Windows, both ask before every command, and only change files in their own copy without asking. Codex has other sandboxes there, but they can't limit what is read.
 
 To put a command of Claude Code into a container, a hook sees it before it runs, writes it down where agents can't change it, and has a small program by Microsoft run it from there (`src/container.ts`). The model, the person and the log still see the command as the agent wrote it. If no container can be made, the command doesn't run.
 
