@@ -161,14 +161,18 @@ describe("camera", { timeout: 180_000, concurrency: 4 }, () => {
 
   test("a camera that is stuck as a whole ends, and the next picture comes", { skip: process.platform === "win32" && "Nothing there stops a program for a while" }, async (t) => {
     const folder = join(home, "stuck");
-    const own = openCamera(folder, flags, { start: 40_000, answer: 6000 });
+    const patience = { start: 40_000, answer: 55_000 };
+    const own = openCamera(folder, flags, patience);
     t.after(() => own.close());
     const what = { copy, site: ".", page: "/", width: 800, height: 600 };
     await own.look(what);
     const all = execFileSync("ps", ["-A", "-o", "pid=,args="], { encoding: "utf8" }).split("\n").filter((line) => line.includes(folder) && line.includes("viewer.ts"));
     assert.ok(all.length > 0);
     all.forEach((line) => process.kill(Number.parseInt(line), "SIGSTOP"));
+    // Only now, because a real picture can take that long on a slow computer.
+    patience.answer = 3000;
     await assert.rejects(own.look(what), /^Error: Pages can't be shown on this computer right now\. The program for that got stuck\.$/);
+    patience.answer = 55_000;
     assert.equal((await own.look(what)).title, "Orders of null");
   });
 
