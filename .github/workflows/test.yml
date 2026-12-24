@@ -43,6 +43,9 @@ jobs:
       - name: Set up the sandbox on Linux, as the README says
         if: runner.os == 'Linux'
         run: sh linux-sandbox.sh
+      - name: Get a keychain on Linux, which computers with a desktop have
+        if: runner.os == 'Linux'
+        run: sudo apt-get install --yes --no-install-recommends dbus gnome-keyring libsecret-tools
       - run: npx install-electron
       # The app comes by itself, because a busy computer would make it miss its time limits.
       - run: node --test --test-timeout=400000 $(ls test/*.test.ts | grep -v app.test)
