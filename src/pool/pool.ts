@@ -6,9 +6,10 @@ import { z } from "zod";
 import { withStore, writeWhole } from "../store.ts";
 import { askChat, askOllama, NoAnswer } from "./ask.ts";
 import { isKey, openKeys, type Keys } from "./keys.ts";
+import { rescued } from "./rescue.ts";
 import { judge } from "./rest.ts";
 import { isHere, isNear, knownSources, ownSource, ranked, type Model, type Setup, type Source } from "./sources.ts";
-import { itemsFor, messagesFor, rescued, shortId, toolsFor, type Answer, type Asked, type Files, type Message, type Part } from "./translate.ts";
+import { itemsFor, messagesFor, shortId, toolsFor, type Answer, type Asked, type Files, type Message, type Part } from "./translate.ts";
 
 // The free pool: every AI that the person can use for nothing, in one place. A job goes to the first one that can take
 // it, and on to the next when that one is used up. Each service gets one account, which is the person's own.

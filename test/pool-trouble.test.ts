@@ -1,19 +1,21 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { describe, test } from "node:test";
 import { askChat, NoAnswer } from "../src/pool/ask.ts";
 import { Pool, PoolEmpty, shorten, whereOf } from "../src/pool/pool.ts";
 import { judge } from "../src/pool/rest.ts";
+import { rescued } from "../src/pool/rescue.ts";
 import { knownSources, ownSource } from "../src/pool/sources.ts";
-import { messagesFor, rescued, type Message, type Tool } from "../src/pool/translate.ts";
+import { messagesFor, type Message, type Tool } from "../src/pool/translate.ts";
 import { changePool } from "../src/pool/words.ts";
-import { codex } from "../src/providers/codex.ts";
+import { asksFirst } from "../src/providers/codex.ts";
 import { openPool } from "../src/providers/pool.ts";
 import { risks } from "../src/risk.ts";
+import { findExecutable } from "../src/which.ts";
 import { fakeChat } from "./fake-models.ts";
 import { free, hurry, memoryKeys, once, openPoolWith, pass, question, said, service, work, type Reply } from "./fake-services.ts";
 import { putFiles, setup } from "./setup.ts";
@@ -295,7 +297,7 @@ describe("free pool: what fits, and what an AI says", { concurrency: true, timeo
   });
 
   test("an answer that only speaks of calls is an answer", () => {
-    for (const text of ["It now also finds a call after `<tool_call>` when the end is missing.", "Added support for Mistral's [TOOL_CALLS] mark.", "Write `<tool_call>{\"name\": \"x\"}` there."]) assert.equal(rescued({ text, calls: [], own: {} }, [tool])?.text, text);
+    for (const text of ["It now also finds a call after `<tool_call>` when the end is missing.", "Added support for Mistral's [TOOL_CALLS] mark.", "Write `<tool_call>{\"name\": \"x\"}` there.", "So:\n```\n<tool_call>\n{\"name\": \"get_weather\", \"arguments\": {}}\n</tool_call>\n```", "So:\n```\n<tool_call>{\"name\": \"exec_command\", \"arguments\": {}}</tool_call>\n```\nThat is all."]) assert.equal(rescued({ text, calls: [], own: {} }, [tool])?.text, text);
   });
 
   test("a hostile answer doesn't keep us busy", async (t) => {
@@ -321,9 +323,30 @@ describe("free pool: the files of an agent", { concurrency: true, timeout: 90_00
     assert.equal(outcome, "completed", last);
     const contents = ["a.js", "new.txt", "win.bat", "old.txt"].map((name) => readFileSync(join(cwd, name), "utf8"));
     // An older Windows only takes whole files, and Codex writes those with the line ends of all others.
-    const end = (await codex.asksFirst!()) ? "\n" : "\r\n";
+    const end = (await asksFirst(process.env, findExecutable("codex", resolve("node_modules/.bin")))) ? "\n" : "\r\n";
     assert.deepEqual(contents, ["f(A, B);\n", "one\nthree\n", ["1", "2", "5", ""].join(end), "fresh\n"], JSON.stringify(asked.at(-1)!.body.messages));
     assert.deepEqual(asked[1]!.body.messages.find(({ tool_calls }: Message) => tool_calls).tool_calls.map(({ function: { name } }: any) => name), ["edit_file", "edit_file", "write_file", "edit_file", "write_file", "write_file"]);
+  });
+
+  test("files that are odd are changed, or the AI hears what to do", async (t) => {
+    const { url, asked } = await service(t, (_, count) => (count > 1 ? { say: "Done." } : { calls: [
+      ["write_file", { path: "latin.txt", content: "new\n" }], ["write_file", { path: "empty.txt", content: "" }], ["write_file", { path: "emptied.txt", content: "" }],
+      ["edit_file", { path: "twice.txt", old_text: "1\n", new_text: "one" }], ["edit_file", { path: "twice.txt", old_text: "2", new_text: "two" }],
+      ["edit_file", { path: "both.txt", old_text: "1", new_text: "one" }], ["write_file", { path: "both.txt", content: "1\n2\n" }],
+      ["edit_file", { path: "big.csv", old_text: "id", new_text: "ID" }], ["write_file", '{"path": "half.js", "content": "/[\\ud800-\\udfff]/"}'], ["write_file", { path: "last.txt", content: "a" }],
+    ] }));
+    const own = openPoolWith(t, [free("one", url)]);
+    putFiles(own.home, { "work/big.csv": `id\n${"x".repeat(6_000_000)}`, "work/twice.txt": "1\n2\n", "work/emptied.txt": "1\r\n", "work/both.txt": "1\r\n" });
+    writeFileSync(join(own.home, "work", "latin.txt"), Buffer.from("caf\xe9\r\n", "latin1"));
+    const { outcome, cwd, last } = await work(own, {});
+    assert.equal(outcome, "completed", last);
+    const read = (name: string) => readFileSync(join(cwd, name), "utf8");
+    const answers = asked.at(-1)!.body.messages.filter(({ role }: Message) => role === "tool").map(({ content }: Message) => content);
+    assert.deepEqual(["latin.txt", "empty.txt", "emptied.txt", "twice.txt", "last.txt"].map(read), ["new\n", "", "", "one\ntwo\n", "a\n"], JSON.stringify(answers));
+    assert.match(read("both.txt"), /^1\r?\n2\r?\n$/);
+    assert.match(answers[7], /or it is too large for this tool.*change it with a command/);
+    assert.match(answers[8], /half of a character/);
+    assert.ok(!existsSync(join(cwd, "half.js")));
   });
 
   test("a file outside that would be replaced is named as what it is, and asks twice", async (t) => {

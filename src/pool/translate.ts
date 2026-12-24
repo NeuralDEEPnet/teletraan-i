@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { normalize } from "node:path";
 import { isElsewhere } from "../reach.ts";
+import { nameIn } from "./rescue.ts";
 
 // Codex speaks OpenAI's Responses API. Almost every other AI speaks the older Chat Completions. This turns one into the
 // other. Codex keeps the whole conversation and sends it each time, so nothing has to be remembered here.
@@ -108,15 +109,15 @@ export interface Files {
 }
 
 /** The whole lines around a text, because a patch knows only those. */
-function wholeLines(file: string, old: string, fresh: string): { old: string; fresh: string } | undefined {
+function wholeLines(file: string, old: string, fresh: string): { from: number; old: string; fresh: string } {
   const start = file.indexOf(old);
-  if (start < 0) return undefined;
-  const before = file.slice(file.lastIndexOf("\n", start - 1) + 1, start);
+  const from = start === 0 ? 0 : file.lastIndexOf("\n", start - 1) + 1;
+  const before = file.slice(from, start);
   const stop = start + old.length;
   // Something that ends with a line end already ends with a whole line.
   const next = old.endsWith("\n") ? stop : file.indexOf("\n", stop);
   const after = file.slice(stop, next < 0 ? undefined : next);
-  return { old: withoutLast(before + old + after), fresh: withoutLast(before + fresh + after) };
+  return { from, old: withoutLast(before + old + after), fresh: withoutLast(before + fresh + after) };
 }
 
 interface Making extends Pick<Files, "onlyWhole"> {
@@ -137,31 +138,41 @@ export function toPatch(name: string, given: string, read: ReadFile, { isCut, wr
   }
   const { path, content, old_text: old, new_text: fresh } = input ?? {};
   if (typeof path !== "string" || !path.trim() || path.includes("\n")) return failed("path is missing.");
+  // Codex would drop the whole call without a word.
+  if (![path, content, old, fresh].every((text) => typeof text !== "string" || text.isWellFormed())) return failed("There is half of a character in it, such as \\ud800. If it belongs into the text, put a second backslash in front of it.");
   if (isElsewhere(path)) return failed("Give the path from your own folder on, such as src/page.txt.");
   const there = read(path);
   const file = there?.replaceAll("\r\n", "\n");
+  /** Whoever reads this file next in the same answer sees it with its line ends. */
+  const remember = (content: string) => wrote?.(path, there?.includes("\r\n") ? content.replaceAll("\n", "\r\n") : content);
+  /** An empty file has no line at all. */
+  const lined = (sign: string, content: string) => content && marked(sign, withoutLast(content));
   /** This also takes the place of a file that is there already. */
-  const whole = (content: string) => `${begin}\n${add}${path}\n${marked("+", withoutLast(content))}${end}`;
+  const whole = (content: string) => `${begin}\n${add}${path}\n${lined("+", content)}${end}`;
   if (name === "write_file") {
     if (typeof content !== "string") return failed("content is missing.");
     const wanted = content.replaceAll("\r\n", "\n");
-    wrote?.(path, wanted);
-    // Codex only keeps the line ends of Windows in a file that it changes, and not in one that it writes anew.
-    if (file && there!.includes("\r\n") && !onlyWhole) return `${begin}\n${update}${path}\n@@\n${marked("-", withoutLast(file))}${marked("+", withoutLast(wanted))}${toTheEnd}${end}`;
+    remember(wanted);
+    // Codex only keeps the line ends of Windows in a file that it changes, and not in one that it writes anew. It can't
+    // change one that has other characters than UTF-8, or a line end of old Macs.
+    if (file && there!.includes("\r\n") && !onlyWhole && !/[\r\ufffd]/.test(file)) return `${begin}\n${update}${path}\n@@\n${lined("-", file)}${lined("+", wanted)}${toTheEnd}${end}`;
     return whole(wanted);
   }
   if (typeof old !== "string" || typeof fresh !== "string") return failed("old_text or new_text is missing.");
-  if (file === undefined) return failed(`There is no file ${path}. To create it, use write_file.`);
+  if (file === undefined) return failed(`There is no file ${path} in your folder, or it is too large for this tool. Look with a command. If it is there, change it with a command too. If it isn't, create it with write_file.`);
   if (!old) return failed("old_text is empty. To replace the whole file, use write_file.");
   const [wanted, better] = [old, fresh].map((lines) => lines.replaceAll("\r\n", "\n")) as [string, string];
   const times = file.split(wanted).length - 1;
   if (times === 0) return failed(`old_text is not in ${path}. Read the file again, and copy the text exactly, with its spaces.`);
   if (times > 1) return failed(`old_text is in ${path} ${times} times. Add more of the lines around it, so that it is there once.`);
-  const result = file.replace(wanted, () => better);
-  wrote?.(path, result);
+  const lines = wholeLines(file, wanted, better);
+  const plus = lines.fresh || better ? marked("+", lines.fresh) : "";
+  // What Codex makes of that patch.
+  const result = `${file.slice(0, lines.from)}${plus && `${lines.fresh}\n`}${file.slice(lines.from + lines.old.length + 1)}`;
+  if (onlyWhole && file.includes("\ufffd")) return failed(`${path} has characters that this tool can't read. Change it with a command.`);
+  remember(result);
   if (onlyWhole) return whole(result);
-  const lines = wholeLines(file, wanted, better)!;
-  return `${begin}\n${update}${path}\n@@\n${marked("-", lines.old)}${lines.fresh || better ? marked("+", lines.fresh) : ""}${end}`;
+  return `${begin}\n${update}${path}\n@@\n${marked("-", lines.old)}${plus}${end}`;
 }
 
 /** Finds out which call such a patch came from. */
@@ -175,11 +186,13 @@ export function fromPatch(patch: string): { name: string; given: string; problem
     }
   }
   const lines = patch.split("\n").slice(1, -1);
-  const linesWith = (sign: string) => lines.filter((line) => line.startsWith(sign) && !line.startsWith("***")).map((line) => line.slice(1)).join("\n");
+  const all = (sign: string) => lines.filter((line) => line.startsWith(sign) && !line.startsWith("***")).map((line) => line.slice(1));
+  const linesWith = (sign: string) => all(sign).join("\n");
+  const content = all("+").map((line) => `${line}\n`).join("");
   const added = lines.find((line) => line.startsWith(add));
-  if (added) return { name: "write_file", given: JSON.stringify({ path: added.slice(add.length), content: `${linesWith("+")}\n` }) };
+  if (added) return { name: "write_file", given: JSON.stringify({ path: added.slice(add.length), content }) };
   const path = lines.find((line) => line.startsWith(update))?.slice(update.length) ?? "";
-  if (patch.endsWith(`${toTheEnd}${end}`)) return { name: "write_file", given: JSON.stringify({ path, content: `${linesWith("+")}\n` }) };
+  if (patch.endsWith(`${toTheEnd}${end}`)) return { name: "write_file", given: JSON.stringify({ path, content }) };
   return { name: "edit_file", given: JSON.stringify({ path, old_text: linesWith("-"), new_text: linesWith("+") }) };
 }
 
@@ -238,11 +251,13 @@ function unpack(packed: unknown): { route?: string; own?: { message?: Record<str
   }
 }
 
+/** Whether there can be half of a character in this JSON. Many services refuse that. */
+const hasHalves = (json: string) => /\\u[dD][89a-fA-F]/.test(json);
 /** What an AI wanted, but at least an object in JSON. Many services refuse everything after a call that isn't one. */
 function asObject(given: string): string {
   try {
     const wanted = JSON.parse(given);
-    if (typeof wanted === "object" && wanted !== null && !Array.isArray(wanted)) return given;
+    if (typeof wanted === "object" && wanted !== null && !Array.isArray(wanted)) return hasHalves(given) ? JSON.stringify(wanted, (_, value) => (typeof value === "string" ? value.toWellFormed() : value)) : given;
   } catch {
     // It was cut off, or a weaker AI wrote it. The answer to the call already says what was wrong.
   }
@@ -336,44 +351,6 @@ export function messagesFor(input: any[], { route, sees, asked }: Listener): Mes
 
 // ---------- What the AI answered ----------
 
-/** Some put more than the name there, such as "functions.exec_command" or a mark of their own format. */
-const nameIn = (name: string) => name.replace(/<\|.*$/s, "").replace(/^functions?[.:]/, "").trim();
-
-const marks = /\[TOOL_CALLS\]|<\|?tool_calls?(?:_begin|_start)?\|?>/g;
-/** Cuts a text at each such mark that has something like a call after it. An answer can also just speak of these marks. */
-function cutAtMarks(text: string, tools: Tool[]): string[] {
-  const places: [before: number, after: number][] = [];
-  let seen = 0;
-  for (const { 0: mark, index } of text.matchAll(marks)) {
-    // No AI needs so many, and a hostile one could keep us busy.
-    if (++seen > 200) break;
-    const next = nameIn(text.slice(index + mark.length, index + mark.length + 200));
-    if (text[index - 1] !== "`" && (/^[{[]/.test(next) || tools.some((tool) => next.startsWith(tool.function.name)))) places.push([index, index + mark.length]);
-  }
-  return [text.slice(0, places[0]?.[0]), ...places.map(([, after], at) => text.slice(after, places[at + 1]?.[0]))];
-}
-/**
- * Finds calls that ended up in the text, because the program that runs an AI didn't recognize them. Weaker ones do that a lot.
- * Undefined if there is something like that, but nobody can tell what it wants.
- */
-export function rescued(answer: Answer, tools: Tool[]): Answer | undefined {
-  const [before = "", ...pieces] = cutAtMarks(answer.text, tools);
-  if (pieces.length === 0 || answer.calls.length > 0) return answer;
-  const calls = pieces.map((piece) => piece.replace(/<\/?\|?\/?tool_calls?(?:_end)?\|?>\s*$/, "").trim()).filter(Boolean).flatMap((piece): (Call | undefined)[] => {
-    const [, named, given = piece] = /^([\w.-]+)\s*(?:\[ARGS\]\s*)?(\{[^]*\})$/.exec(piece) ?? [];
-    try {
-      const said = JSON.parse(given);
-      return (named ? [{ name: named, arguments: said }] : [said].flat()).map((call) => {
-        const [name, input] = [nameIn(String(call.name)), call.arguments ?? call.parameters ?? {}];
-        return tools.some((tool) => tool.function.name === name) ? { id: "", type: "function", function: { name, arguments: typeof input === "string" ? input : JSON.stringify(input) } } : undefined;
-      });
-    } catch {
-      return [undefined];
-    }
-  });
-  return calls.length > 0 && calls.every((call) => call !== undefined) ? { ...answer, text: before.trim(), calls } : undefined;
-}
-
 /** A command only leaves the sandbox if the AI can say why. Without a reason, weaker ones ask for that all the time, and the person would have to say no each time. */
 function withReason(name: string, given: string): string {
   if (name !== "exec_command" || !given.includes("require_escalated")) return given;
@@ -397,12 +374,12 @@ export function itemsFor({ text: words, calls, own, isCut }: Answer, route: stri
   return [
     // Only for an answer that goes on, because it is over after any other.
     ...(hasOwn && calls.length > 0 ? [{ type: "reasoning", id: made("rs"), summary: [], encrypted_content: pack(route, { message: own, calls: additions }) }] : []),
-    ...(words.trim() ? [{ type: "message", id: made("msg"), role: "assistant", content: [{ type: "output_text", text: words, annotations: [] }] }] : []),
+    ...(words.trim() ? [{ type: "message", id: made("msg"), role: "assistant", content: [{ type: "output_text", text: words.toWellFormed(), annotations: [] }] }] : []),
     ...calls.map((call, index) => {
-      const name = nameIn(call.function.name);
+      const name = nameIn(call.function.name).toWellFormed();
       // Two calls must not have the same id, and some AIs count from zero each time.
       const ids = { id: made("fc"), call_id: made("call") };
-      const given = call.function.arguments || "{}";
+      const given = (call.function.arguments || "{}").toWellFormed();
       if (name !== "write_file" && name !== "edit_file") return { type: "function_call", ...ids, name, arguments: withReason(name, given) };
       asked?.set(ids.call_id, { name, given });
       return { type: "custom_tool_call", ...ids, name: "apply_patch", input: toPatch(name, given, readNow, making(index === calls.length - 1)) };

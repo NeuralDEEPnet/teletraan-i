@@ -6,10 +6,11 @@ import { join } from "node:path";
 import { describe, test } from "node:test";
 import { NoAnswer } from "../src/pool/ask.ts";
 import { Pool, PoolEmpty, shorten } from "../src/pool/pool.ts";
+import { rescued } from "../src/pool/rescue.ts";
 import { judge, lengthOf, midnight } from "../src/pool/rest.ts";
 import { fitting, isNear, knownSources, ranked, withMarks, type Source } from "../src/pool/sources.ts";
 import { openSwitchboard } from "../src/pool/switchboard.ts";
-import { fromPatch, itemsFor, messagesFor, rescued, toolsFor, toPatch, type Message, type Tool } from "../src/pool/translate.ts";
+import { fromPatch, itemsFor, messagesFor, toolsFor, toPatch, type Message, type Tool } from "../src/pool/translate.ts";
 import { adviceOn, describePool } from "../src/pool/words.ts";
 import { fakeChat } from "./fake-models.ts";
 import { free, memoryKeys, openPoolWith, question, said, service, work, type Reply } from "./fake-services.ts";
@@ -322,13 +323,20 @@ describe("free pool: between Codex and other AIs", () => {
     assert.match(JSON.stringify(withMarks(messagesFor(input, { route: "two/b", sees: false }))), /skip_thought_signature_validator/);
   });
 
-  const tool: Tool = { type: "function", function: { name: "exec_command", description: "", parameters: {} } };
+  const tool: Tool = { type: "function", function: { name: "exec_command", description: "", parameters: { type: "object", properties: { cmd: { type: "string" }, wait: { type: "number" } } } } };
   test("a call that ended up in the text is still a call", () => {
     const find = (text: string) => rescued({ text, calls: [], own: {} }, [tool]);
     for (const text of ['Look.\n<tool_call>\n{"name": "exec_command", "arguments": {"cmd": "ls"}}\n</tool_call>', 'Look.[TOOL_CALLS]exec_command{"cmd": "ls"}', 'Look.[TOOL_CALLS] [{"name": "exec_command", "arguments": {"cmd": "ls"}}]', 'Look.[TOOL_CALLS]exec_command[ARGS]{"cmd":"ls"}']) {
       const { text: words, calls } = find(text)!;
       assert.deepEqual([words, calls.map(({ function: { name, arguments: given } }) => [name, JSON.parse(given)])], ["Look.", [["exec_command", { cmd: "ls" }]]], text);
     }
+    // How Qwen and MiMo write one, whose models fit most computers.
+    const tags = "<tool_call>\n<function=exec_command>\n<parameter=cmd>\necho 1 > a.txt\n</parameter>\n<parameter=wait>\n500\n</parameter>\n</function>\n</tool_call>";
+    assert.deepEqual(JSON.parse(find(tags)!.calls[0]!.function.arguments), { cmd: "echo 1 > a.txt", wait: 500 });
+    assert.equal(find(tags.slice(0, -60)), undefined, "its end is missing");
+    const call = '<tool_call>\n{"name": "exec_command", "arguments": {"cmd": "ls"}}\n</tool_call>';
+    for (const text of [`${call}\nThen I will read it.`, `${call}\n<tool_response>\na.txt\n</tool_response>`, `Look.\n\`\`\`\n${call}\n\`\`\``, call.replace("{", "```json\n{").replace("}}", "}}\n```")]) assert.equal(find(text)?.calls.length, 1, text);
+    assert.equal(find(`${call}\nand\n${call}`)?.calls.length, 2);
     assert.equal(find('<tool_call>{"name": "exec_command", "argu'), undefined, "nobody can tell what this wants");
     assert.equal(find('<tool_call>{"name": "format_disk", "arguments": {}}</tool_call>'), undefined);
     assert.deepEqual(find("All done."), { text: "All done.", calls: [], own: {} });

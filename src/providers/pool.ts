@@ -8,7 +8,7 @@ import { pathOf, readInside } from "../reach.ts";
 import { writeWhole } from "../store.ts";
 import { ask, type AgentEvent, type AgentRun, type Outcome, type Provider, type Readiness, type RunOptions } from "../types.ts";
 import { findExecutable } from "../which.ts";
-import { codex, runCodex } from "./codex.ts";
+import { asksFirst, codex, runCodex } from "./codex.ts";
 
 // Drives any AI that the person connected to the free pool. The agent itself is Codex, which is free software and needs
 // no account for this. So everything that keeps an agent of Codex in its copy also keeps these there, whichever AI answers.
@@ -17,7 +17,7 @@ const model = "free-pool";
 /** Has a word in it that keeps it away from the commands that Codex runs. */
 const tokenName = "TELETRAAN_POOL_TOKEN";
 
-const instructions = (asksFirst: boolean) => `You are a coding agent. You work in a copy of the person's project, which is your current folder, and you go on until the task is done.
+const instructions = (isOpen: boolean) => `You are a coding agent. You work in a copy of the person's project, which is your current folder, and you go on until the task is done.
 
 You act through tools, and only what you do with them counts:
 - exec_command runs a command in your folder. Use it to look around, to read files, and to run tests.
@@ -31,16 +31,16 @@ How to work:
 
 Do one step at a time, and wait for its answer. If something fails, read the error and try another way. Don't ask the person for what you can find out yourself.
 
-${asksFirst ? "The person is asked before each command runs. So run only what the task needs, and use write_file and edit_file to change files, because that asks nobody." : "Commands run in a sandbox. They can change files in your folder, but they can't change anything else, and most of the network is closed. You don't need a permission for work in your folder."}`;
+${isOpen ? "The person is asked before each command runs. So run only what the task needs, and use write_file and edit_file to change files, because that asks nobody." : "Commands run in a sandbox. They can change files in your folder, but they can't change anything else, and most of the network is closed. You don't need a permission for work in your folder."}`;
 
 /** Where it is. What Codex says about this itself is long, and it lists folders of the person that no service needs to know of. */
 const whereabouts = (cwd: string) =>
   `Your folder is ${cwd}. The system is ${{ win32: "Windows, and commands run in PowerShell", darwin: "macOS" }[process.platform as string] ?? "Linux"}. Today is ${new Date().toISOString().slice(0, 10)}.`;
 
-/** What Codex wants to know about a model. Everything that only OpenAI's own models can do is off. */
-const modelFor = (room: number, asksFirst: boolean) => ({
+/** What Codex wants to know about a model. Everything that only OpenAI's own models can do is off. `isOpen` says that no sandbox holds its commands here. */
+const modelFor = (room: number, isOpen: boolean) => ({
   slug: model, display_name: "Free pool", description: "Whichever AI can take the job", visibility: "list", supported_in_api: true, priority: 1,
-  base_instructions: instructions(asksFirst), model_messages: null, context_window: room, max_context_window: room, effective_context_window_percent: 95, comp_hash: null,
+  base_instructions: instructions(isOpen), model_messages: null, context_window: room, max_context_window: room, effective_context_window_percent: 95, comp_hash: null,
   shell_type: "unified_exec", apply_patch_tool_type: "freeform", truncation_policy: { mode: "tokens", limit: Math.min(10_000, Math.round(room / 6)) },
   input_modalities: ["text", "image"], supports_image_detail_original: false, web_search_tool_type: "text", supports_search_tool: false, supports_experimental_context: false,
   default_reasoning_level: null, supported_reasoning_levels: [], default_reasoning_summary: "none", supports_reasoning_effort_updates: false, support_verbosity: false, default_verbosity: null,
@@ -67,8 +67,8 @@ export interface PoolProvider extends Provider {
 export function openPool(pool = new Pool(), folder = join(homedir(), ".teletraan")): PoolProvider {
   /** A home of its own for Codex, so that the person's account, settings and history there have no part in this. */
   const home = join(folder, "codex");
-  const listFor = async (room: number, asksFirst: boolean): Promise<string> => {
-    const [file, text] = [join(home, `models-${room}.json`), JSON.stringify({ models: [modelFor(room, asksFirst)] })];
+  const listFor = async (room: number, isOpen: boolean): Promise<string> => {
+    const [file, text] = [join(home, `models-${room}.json`), JSON.stringify({ models: [modelFor(room, isOpen)] })];
     await mkdir(home, { recursive: true, mode: 0o700 });
     if ((await readFile(file, "utf8").catch(() => "")) !== text) await writeWhole(file, text);
     return file;
@@ -130,14 +130,14 @@ export function openPool(pool = new Pool(), folder = join(homedir(), ".teletraan
         const wish = options.model;
         const room = await pool.room(wish, abort.signal);
         // It asks before each command where it has no sandbox, and there it can't read files either.
-        const asksFirst = await codex.asksFirst!(options.env);
-        const answer = pool.open({ room, project: options.origin ?? options.cwd, wish, read: (path) => readInside(options.cwd, path), onlyWhole: asksFirst, agree, tell: (text) => options.onEvent({ type: "notice", text }), signal: abort.signal });
+        const isOpen = await asksFirst(options.env, options.executable);
+        const answer = pool.open({ room, project: options.origin ?? options.cwd, wish, read: (path) => readInside(options.cwd, path), onlyWhole: isOpen, agree, tell: (text) => options.onEvent({ type: "notice", text }), signal: abort.signal });
         const board = await openSwitchboard((question) => {
           reason = undefined;
           return answer(question);
         }, (why) => (reason = why));
         try {
-          const list = await listFor(room, asksFirst);
+          const list = await listFor(room, isOpen);
           if (abort.signal.aborted) throw new Error("Stopped");
           run = runCodex({ ...options, model, onEvent, instructions: [options.instructions, whereabouts(options.cwd)].filter(Boolean).join("\n\n") }, { settings: settingsFor(list, board), env: { CODEX_HOME: home, [tokenName]: board.token, ...pastProxy(options.env) } });
           return await run.done;

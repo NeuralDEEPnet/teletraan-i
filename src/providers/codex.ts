@@ -367,6 +367,12 @@ export function runCodex(options: RunOptions, others?: OtherModels): AgentRun {
   };
 }
 
+/** Whether it asks before every command, because it has no sandbox here that is good enough. */
+export async function asksFirst(from?: NodeJS.ProcessEnv, executable?: string): Promise<boolean> {
+  const env = ownEnv(from);
+  return process.platform === "win32" && !(await hasContainers(executable ?? findExecutable("codex", pathOf(env)), env));
+}
+
 /** Drives the user's own Codex through `codex app-server`. Sign-in stays inside Codex. */
 export const codex: Provider = {
   id: "codex",
@@ -391,10 +397,7 @@ export const codex: Provider = {
     }
   },
 
-  async asksFirst(from) {
-    const env = ownEnv(from);
-    return process.platform === "win32" && !(await hasContainers(findExecutable("codex", pathOf(env)), env));
-  },
+  asksFirst: (from) => asksFirst(from),
 
   async limits(from): Promise<Limit[]> {
     const env = ownEnv(from);
