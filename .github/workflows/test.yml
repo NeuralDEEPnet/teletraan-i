@@ -4,7 +4,7 @@ permissions:
   contents: read
 jobs:
   old:
-    strategy: { fail-fast: false, matrix: { include: [{ os: windows-latest, own: none }, { os: windows-latest, own: unelevated }, { os: windows-latest, own: elevated }, { os: windows-11-arm, own: none }] } }
+    strategy: { fail-fast: false, matrix: { include: [{ os: windows-latest, own: none }, { os: windows-latest, own: unelevated }, { os: windows-latest, own: elevated }, { os: windows-latest, own: none, real: yes }, { os: windows-latest, own: unelevated, real: yes }, { os: windows-latest, own: elevated, real: yes }] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     defaults: { run: { shell: bash } }
@@ -17,4 +17,4 @@ jobs:
       - run: |
           node probe/old.ts > said.txt 2>&1 || echo "::ended with $?" >> said.txt
           sed 's/^/:: /' said.txt | cut -c1-1500
-        env: { OWN: "${{ matrix.own }}" }
+        env: { OWN: "${{ matrix.own }}", REAL: "${{ matrix.real }}" }

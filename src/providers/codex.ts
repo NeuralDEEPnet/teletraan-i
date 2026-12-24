@@ -291,7 +291,7 @@ export const codex: Provider = {
         throw new Error(`Unsupported request: ${method}`);
       }
       // Where Codex has no sandbox, it asks before every change, also in the copy that is there to be changed.
-      if (method === "item/fileChange/requestApproval" && fileChanges.get(params.itemId)?.isOwn && !params.grantRoot) return { decision: "accept" };
+      if (method === "item/fileChange/requestApproval" && fileChanges.get(params.itemId)?.isOwn && !params.grantRoot) return (console.log(`   (said yes by itself${params.reason ? `: ${params.reason}` : ""})`), { decision: "accept" });
       const detail = describe(params, fileChanges);
       const request: ApprovalRequest = {
         action: method === "item/fileChange/requestApproval" ? "file change" : params.kind === "writeStdin" ? "terminal input" : "command",

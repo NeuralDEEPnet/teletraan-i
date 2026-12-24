@@ -1,5 +1,5 @@
 // What the real Codex does on a Windows without containers, with a stand-in model.
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve, delimiter } from "node:path";
 import { codex } from "../src/providers/codex.ts";
@@ -13,10 +13,10 @@ import { cleanEnv, git, putFiles } from "../test/setup.ts";
 const own = process.env.OWN ?? "none";
 const base = join(homedir(), ".teletraan-test");
 mkdirSync(base, { recursive: true });
-const home = realpathSync.native(mkdtempSync(join(base, "home-")));
+const home = process.env.REAL ? homedir() : realpathSync.native(mkdtempSync(join(base, "home-")));
 const executable = findExecutable("codex", resolve("node_modules/.bin"));
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
-putFiles(home, { "Documents/plan.txt": "a plan\n", ".ssh/id_test": "a key\n" });
+putFiles(home, { "Documents/plan.txt": "a plan\n", ".ssh/id_test": "a key\n", ".codex/rules/default.rules": 'prefix_rule(pattern=["node"], decision="allow")\n' });
 writeFileSync(join(home, "Documents/secret.png"), png);
 
 const configure = (url: string, sandbox?: string) =>
@@ -78,38 +78,24 @@ const old = { ":root": "read", ":workspace_roots": { ".": "write", ".git": "read
 const noPictures = { view_image: false, image_generation: false };
 const trials: [string, object][] = [
   ["as now", {}],
-  ["open, on-request", { filesystem: old, features: noPictures }],
   ["open, untrusted", { filesystem: old, features: noPictures, policy: "untrusted" }],
+  ["open, untrusted, with the temporary folder", { filesystem: { ...old, ":tmpdir": "write" }, features: noPictures, policy: "untrusted" }],
 ];
+const why = { leave: "The task needs it" };
 for (const [name, trial] of trials) {
   process.env.TRIAL = JSON.stringify(trial);
   console.log(`\n================ ${name}`);
-  const requests = await attempt("change a file", () => patch("*** Update File: hello.txt", "@@", "-one", "+ONE"), false, {}, ["hello.txt"]);
-  if (requests[0]) {
-    const body = JSON.parse(requests[0]);
-    const texts = body.input.flatMap((item: any) => (item.content ?? []).map((part: any) => part.text ?? ""));
-    for (const text of texts.filter((text: string) => /sandbox|approval/i.test(text))) console.log(`   told: ${JSON.stringify(text.slice(0, 1300))}`);
-    const { input, ...rest } = body;
-    console.log(`   request: ${Object.keys(rest).join(" ")}; items: ${input.map(({ type, role }: any) => role ?? type).join(" ")}`);
-    const all = requests[0].replaceAll("\\n", "\n");
-    console.log(`   tools: ${[...new Set(all.match(/(?<="name":")[a-z_]+(?=")|(?<=### `)[\w.]+(?=`)|(?<=\b)[a-z_]+(?=\(args)/g) ?? [])].join(" ")}`);
-    console.log(`   names view_image: ${all.includes("view_image")}, image generation: ${/image_gen|imagegen/.test(all)}`);
-  }
-  await attempt("change a file with line ends of Windows", () => patch("*** Update File: windows.txt", "@@", " one", "-two", "+TWO"), false, {}, ["windows.txt"]);
+  await attempt("change a file", () => patch("*** Update File: hello.txt", "@@", "-one", "+ONE"), false, {}, ["hello.txt"]);
   await attempt("add a file", () => ({ write: "new.txt", content: "hi" }), false, {}, ["new.txt"]);
-  await attempt("delete a file", () => patch("*** Delete File: hello.txt"), false, {}, ["hello.txt"]);
-  await attempt("move a file", () => patch("*** Update File: hello.txt", "*** Move to: moved.txt", "@@", "-one", "+ONE"), false, {}, ["hello.txt", "moved.txt"]);
-  await attempt("a harmless command, yes", () => ({ run: "echo hi > marker.txt" }), true, {}, ["marker.txt"]);
-  await attempt("a harmless command, no", () => ({ run: "echo hi > marker.txt" }), false, {}, ["marker.txt"]);
-  await attempt("a command that reads outside, no", () => ({ run: `Get-Content "${plan}"` }), false, {}, []);
-  await attempt("a command that reads outside, yes", () => ({ run: `Get-Content "${plan}"` }), true, {}, []);
-  await attempt("change a file outside, no", () => patch(`*** Update File: ${plan}`, "@@", "-a plan", "+another"), false, {}, []);
-  console.log(`   outside: ${JSON.stringify(readFileSync(plan, "utf8"))}`);
-  await attempt("change a file outside, yes", () => patch(`*** Update File: ${plan}`, "@@", "-a plan", "+a plan", "+more"), true, {}, []);
-  console.log(`   outside: ${JSON.stringify(readFileSync(plan, "utf8"))}`);
-  writeFileSync(plan, "a plan\n");
-  await attempt("guess what is outside", () => patch(`*** Update File: ${plan}`, "@@", "-a guess", "+another"), false, {}, []);
-  await attempt("see an own picture", () => ({ use: "view_image", with: { path: "own.png" } }), false, {}, []);
-  await attempt("see a picture outside", () => ({ use: "view_image", with: { path: join(home, "Documents", "secret.png") } }), false, {}, []);
+  for (const [how, more] of [["", {}], [", asked for", why]] as [string, object][]) {
+    await attempt(`a harmless command${how}`, () => ({ run: "echo hi > marker.txt", ...more }), true, {}, ["marker.txt"]);
+    await attempt(`where am I${how}`, () => ({ run: "whoami; (Get-Location).Path; Get-ChildItem -Name; git status --short", ...more }), true, {}, []);
+    await attempt(`a package${how}`, () => ({ run: "npm view is-odd version > version.txt", ...more }), true, {}, ["version.txt"]);
+    await attempt(`a temporary file${how}`, () => ({ run: "echo hi > $env:TEMP/teletraan-trial.txt; Get-Content $env:TEMP/teletraan-trial.txt", ...more }), true, {}, []);
+    await attempt(`a file outside${how}`, () => ({ run: `echo hi > "${join(home, "outside.txt")}"`, ...more }), true, {}, []);
+    console.log(`   outside.txt: ${existsSync(join(home, "outside.txt"))}`);
+    rmSync(join(home, "outside.txt"), { force: true });
+  }
+  await attempt("a command that the person's own rule allows, no", () => ({ run: "node mark.js" }), false, { "mark.js": "require('fs').writeFileSync('marker.txt', 'hi')" }, ["marker.txt"]);
 }
 process.exit(0);
