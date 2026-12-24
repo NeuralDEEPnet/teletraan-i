@@ -11,7 +11,7 @@ import { nameOf, projectAt } from "../folder.ts";
 import { folder as ownFolder, providers } from "../room.ts";
 import { allDone } from "../store.ts";
 import { newParts } from "../whats-new.ts";
-import { lookInNewPlaces } from "../which.ts";
+import { forgetNewerPowerShell, lookInNewPlaces } from "../which.ts";
 import { mendFolder } from "../workspace.ts";
 import { openCamera } from "./camera.ts";
 import { openDesk, type Desk } from "./desk.ts";
@@ -423,6 +423,7 @@ async function settle(): Promise<void> {
   if (!process.env[terminalMark]) Object.assign(process.env, await terminalSettings());
   delete process.env[terminalMark];
   lookInNewPlaces();
+  forgetNewerPowerShell();
 }
 
 // Chromium would fetch updates and word lists from Google, and this app talks to nobody by itself.
