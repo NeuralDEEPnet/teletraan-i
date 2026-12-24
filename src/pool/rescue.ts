@@ -195,7 +195,7 @@ export function rescued(answer: Answer, tools: Tool[], isMeant = false): (Answer
 }
 
 /** What to ask an AI whose answer is unsure. Only it can tell. */
-export const didYouMean = "Your answer has a tool call in its text, so it did not run. Did you mean to run it? Then make that tool call again now, as a real one. If it was only an example, say only: example";
+export const didYouMean = "Your answer has a tool call in its text, so it did not run. Did you mean to run it? Then make that tool call again now, as a real one. If it was only an example, make no call, and answer with one word: example";
 
 const fill = "(?:only|just|merely|simply|purely|meant|intended|mean|it|this|that|was|as|to|be|for|an?|the)\\s+";
 /** Not in the name of a file, and not before what it is an example of, such as in "an example page". */

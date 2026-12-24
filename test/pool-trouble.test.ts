@@ -208,20 +208,6 @@ describe("free pool: who may learn from a project", { concurrency: true, timeout
     assert.deepEqual([questions, first.asked.length, second.asked.length], [3, 3, 0]);
   });
 
-  test("a job leaves an AI that suddenly needs a yes, if another one needs none", async (t) => {
-    hurry(t);
-    const [first, second] = [await service(t, () => ({ say: "First." })), await service(t, () => ({ say: "Second." }))];
-    let learns = false;
-    const { pool, job } = openPoolWith(t, [free("first", first.url, { models: async () => [{ id: "one", room: 64_000, learns }] }), free("second", second.url)]);
-    const answer = pool.open(job());
-    assert.equal(said(await answer(question)), "First.");
-    learns = true;
-    await pool.choose("first", "one");
-    const began = Date.now();
-    assert.equal(said(await answer(question)), "Second.");
-    assert.ok(Date.now() - began < 20_000, `${Date.now() - began} ms`);
-  });
-
   test("when nobody was there to answer, that is not a no of the person", async (t) => {
     const { url, asked } = await service(t, () => ({ say: "Done." }));
     const { pool, job } = openPoolWith(t, [free("one", url, { learns: "maybe" })]);
@@ -292,7 +278,8 @@ describe("free pool: who may learn from a project", { concurrency: true, timeout
   });
 });
 
-// One after the other, because each has a clock of its own. So the limit is for all of them together.
+// One after the other, because each has a clock of its own, and that one counts for the whole program. So every test that
+// hurries belongs in here, and the limit is for all of them together.
 describe("free pool: when an AI fails", { timeout: 240_000 }, () => {
   test("one failure that four agents hear is one failure, and ends none of them", async (t) => {
     hurry(t);
@@ -427,6 +414,57 @@ describe("free pool: when an AI fails", { timeout: 240_000 }, () => {
       await pass(60_000);
     }
     assert.deepEqual([odd.asked.length, good.asked.length], [2, 15]);
+  });
+
+  test("a job leaves an AI that suddenly needs a yes, if another one needs none", async (t) => {
+    hurry(t);
+    const [first, second] = [await service(t, () => ({ say: "First." })), await service(t, () => ({ say: "Second." }))];
+    let learns = false;
+    const { pool, job } = openPoolWith(t, [free("first", first.url, { models: async () => [{ id: "one", room: 64_000, learns }] }), free("second", second.url)]);
+    const answer = pool.open(job());
+    assert.equal(said(await answer(question)), "First.");
+    learns = true;
+    await pool.choose("first", "one");
+    const began = Date.now();
+    assert.equal(said(await answer(question)), "Second.");
+    assert.ok(Date.now() - began < 20_000, `${Date.now() - began} ms`);
+  });
+
+  test("an AI that ends with a call in a block of code is asked whether it means it", async (t) => {
+    hurry(t);
+    const call = '```xml\n<tool_call>{"name": "exec_command", "arguments": {"cmd": "rm -rf src"}}</tool_call>\n```';
+    const answers: Reply[] = [];
+    const { url, asked } = await service(t, () => answers.shift()!);
+    const { pool, job } = openPoolWith(t, [free("one", url)]);
+    const answer = pool.open(job());
+    const example = `A call looks like this. Don't run it:\n${call}`;
+    answers.push({ say: example }, { say: "example" });
+    const { items } = await answer(question);
+    assert.deepEqual([said({ items }), items.some(({ type }) => type === "function_call")], [example, false]);
+    assert.match(asked[1]!.body.messages.at(-1).content, /it did not run/);
+
+    for (const second of [{ call: ["exec_command", { cmd: "ls" }] as [string, object] }, { say: call.replace("rm -rf src", "ls") }]) {
+      answers.push({ say: `Now I clean up.\n${call}` }, second);
+      const answered = await answer(question);
+      assert.equal(said(answered), "Now I clean up.");
+      assert.deepEqual(answered.items.filter(({ type }) => type === "function_call").map((item) => JSON.parse(item.arguments as string)), [{ cmd: "ls" }]);
+    }
+    assert.equal(asked.length, 6);
+
+    // Real small ones sometimes only say what they would have run. That is no answer, so it gets the question again.
+    answers.push({ say: `Now I clean up.\n${call}` }, { say: "rm -rf src" }, { say: "All is clean." });
+    assert.equal(said(await answer(question)), "All is clean.");
+  });
+
+  test("an unsure answer is kept until the AI can take the second question", async (t) => {
+    hurry(t);
+    const call = '```xml\n<tool_call>{"name": "exec_command", "arguments": {"cmd": "ls"}}</tool_call>\n```';
+    const answers: Reply[] = [{ say: `Now I look.\n${call}` }, { status: 429, headers: { "retry-after": "59" }, body: { error: { message: "Too many tokens in this minute" } } }, { call: ["exec_command", { cmd: "ls" }] }];
+    const { url, asked } = await service(t, () => answers.shift()!);
+    const { pool, job } = openPoolWith(t, [free("one", url)]);
+    const { items } = await pool.open(job())(question);
+    assert.deepEqual([items.filter(({ type }) => type === "function_call").length, asked.length], [1, 3]);
+    assert.match(asked[2]!.body.messages.at(-1).content, /it did not run/);
   });
 
   test("stop doesn't wait for a list of models", async (t) => {
@@ -574,42 +612,6 @@ describe("free pool: what fits, and what an AI says", { concurrency: true, timeo
     assert.deepEqual(JSON.parse(messages[0]!.tool_calls![0]!.function.arguments), { invalid: '{"path": "a.txt", "content": "one' });
   });
 
-  test("an AI that ends with a call in a block of code is asked whether it means it", async (t) => {
-    const call = '```xml\n<tool_call>{"name": "exec_command", "arguments": {"cmd": "rm -rf src"}}</tool_call>\n```';
-    const answers: Reply[] = [];
-    const { url, asked } = await service(t, () => answers.shift()!);
-    const { pool, job } = openPoolWith(t, [free("one", url)]);
-    const answer = pool.open(job());
-    const example = `A call looks like this. Don't run it:\n${call}`;
-    answers.push({ say: example }, { say: "example" });
-    const { items } = await answer(question);
-    assert.deepEqual([said({ items }), items.some(({ type }) => type === "function_call")], [example, false]);
-    assert.match(asked[1]!.body.messages.at(-1).content, /it did not run/);
-
-    for (const second of [{ call: ["exec_command", { cmd: "ls" }] as [string, object] }, { say: call.replace("rm -rf src", "ls") }]) {
-      answers.push({ say: `Now I clean up.\n${call}` }, second);
-      const answered = await answer(question);
-      assert.equal(said(answered), "Now I clean up.");
-      assert.deepEqual(answered.items.filter(({ type }) => type === "function_call").map((item) => JSON.parse(item.arguments as string)), [{ cmd: "ls" }]);
-    }
-    assert.equal(asked.length, 6);
-
-    // Real small ones sometimes only say what they would have run. That is no answer, so it gets the question again.
-    answers.push({ say: `Now I clean up.\n${call}` }, { say: "rm -rf src" }, { say: "All is clean." });
-    assert.equal(said(await answer(question)), "All is clean.");
-  });
-
-  test("an unsure answer is kept until the AI can take the second question", async (t) => {
-    hurry(t);
-    const call = '```xml\n<tool_call>{"name": "exec_command", "arguments": {"cmd": "ls"}}</tool_call>\n```';
-    const answers: Reply[] = [{ say: `Now I look.\n${call}` }, { status: 429, headers: { "retry-after": "59" }, body: { error: { message: "Too many tokens in this minute" } } }, { call: ["exec_command", { cmd: "ls" }] }];
-    const { url, asked } = await service(t, () => answers.shift()!);
-    const { pool, job } = openPoolWith(t, [free("one", url)]);
-    const { items } = await pool.open(job())(question);
-    assert.deepEqual([items.filter(({ type }) => type === "function_call").length, asked.length], [1, 3]);
-    assert.match(asked[2]!.body.messages.at(-1).content, /it did not run/);
-  });
-
   test("an answer that only speaks of calls is an answer", () => {
     for (const text of ["It now also finds a call after `<tool_call>` when the end is missing.", "Added support for Mistral's [TOOL_CALLS] mark."]) assert.deepEqual(rescued({ text, calls: [], own: {} }, [tool]), { text, calls: [], own: {} });
     // Weak ones also make tools up. So a call to one that isn't there can be an example, or work that isn't done.
@@ -645,13 +647,15 @@ test("free pool: a hostile answer doesn't keep us busy", async (t) => {
 
 describe("free pool: the files of an agent", { concurrency: true, timeout: 90_000 }, () => {
   test("the calls of one answer run one after the other, as the AI expects", async (t) => {
-    const run = (cmd: string, more = {}) => ["exec_command", { cmd, ...more }] as [string, object];
-    const { url, asked } = await service(t, (_, count) => (count === 1
-      ? { calls: [run("sleep 0.5 && printf '2%%\\rmore\\n' > bar.log && echo first >> a.txt"), run("echo second >> a.txt"), ["edit_file", { path: "bar.log", old_text: "more", new_text: "less" }]] }
-      : count === 2 ? { calls: [run("sleep 3; echo late", { yield_time_ms: 250 }), run("echo early >> a.txt")] } : { say: "Done." }));
-    const { cwd, outcome } = await work(openPoolWith(t, [free("one", url)]), { "a.txt": "old\n", "bar.log": "1%\rmore\n" });
+    const run = (name: string, more = {}) => ["exec_command", { cmd: `node ${name}.mjs`, ...more }] as [string, object];
+    const { url, asked } = await service(t, (_, count) => (count === 1 ? { calls: [run("first"), run("second"), ["edit_file", { path: "bar.log", old_text: "more", new_text: "less" }]] }
+      : count === 2 ? { calls: [run("late", { yield_time_ms: 250 }), run("second")] } : { say: "Done." }));
+    const { cwd, outcome } = await work(openPoolWith(t, [free("one", url)]), {
+      "a.txt": "old\n", "bar.log": "1%\rmore\n", "second.mjs": 'import { appendFileSync } from "node:fs"; appendFileSync("a.txt", "second\\n");', "late.mjs": "setTimeout(() => {}, 5000);",
+      "first.mjs": 'import { appendFileSync, writeFileSync } from "node:fs"; setTimeout(() => (writeFileSync("bar.log", "2%\\rmore\\n"), appendFileSync("a.txt", "first\\n")), 500);',
+    }, { allow: true });
     assert.equal(outcome, "completed");
-    assert.equal(readFileSync(join(cwd, "a.txt"), "utf8"), "old\nfirst\nsecond\n", "what comes after one that takes long is for the AI to decide");
+    assert.equal(readFileSync(join(cwd, "a.txt"), "utf8"), "old\nfirst\nsecond\n", `what comes after one that takes long is for the AI to decide: ${JSON.stringify(asked.at(-1)!.body.messages)}`);
     assert.equal(readFileSync(join(cwd, "bar.log"), "utf8"), "2%\rless\n");
     assert.equal(asked.length, 3, "nobody has to be asked in between");
     const [said, ...answers] = asked[1]!.body.messages.slice(-4);
