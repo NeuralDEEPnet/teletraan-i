@@ -126,6 +126,13 @@ describe("camera", { timeout: 120_000, concurrency: 4 }, () => {
     assert.equal((await look({ page: "/busy" })).title, "Busy, and done");
   });
 
+  test("a page that sends whoever isn't signed in to another one is no trouble, whenever it does", async () => {
+    // The last ones do it while the picture is taken.
+    const waits = [0, 100, 250, 300, 350, 380, 400, 450];
+    putFiles(copy, { "me.json": "{}", ...Object.fromEntries(waits.map((wait) => [`gate${wait}.html`, `<title>Gate</title><script type="module">await fetch("/me.json"); setTimeout(() => (location.href = "/about"), ${wait})</script>`])) });
+    for (const seen of await Promise.all(waits.map((wait, index) => look({ page: `/gate${wait}`, isWhole: index % 2 === 0 })))) assert.match(seen.title, /^(Gate|About)$/);
+  });
+
   test("a page that never ends doesn't stop the others", { timeout: 60_000 }, async () => {
     putFiles(copy, { "hang.html": "<title>Hang</title><script>for (;;);</script>" });
     const [stuck, other] = await Promise.allSettled([look({ page: "/hang", patience: 5000 }), look({ page: "/about" })]);
