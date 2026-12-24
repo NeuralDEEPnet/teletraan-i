@@ -19,12 +19,24 @@ export function putFiles(folder: string, files: Record<string, string>): void {
   }
 }
 
+/** Deletes a folder. A program that is about to end can still write into it, such as the camera, and Node itself doesn't look for new files again. */
+async function removeAll(folder: string): Promise<void> {
+  for (let tries = 1; ; tries++) {
+    try {
+      return rmSync(folder, { recursive: true, force: true });
+    } catch (error) {
+      if (tries === 100) throw error;
+      await sleep(200);
+    }
+  }
+}
+
 /** An empty home folder with one repo in it. Not in the temp folder, where agents may write. */
 export function setup(t: TestContext, files: Record<string, string> = {}) {
   const base = join(homedir(), ".teletraan-test");
   mkdirSync(base, { recursive: true });
   const home = realpathSync.native(mkdtempSync(join(base, "home-")));
-  t.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
+  t.after(() => removeAll(home));
   const repo = join(home, "code", "repo");
   mkdirSync(repo, { recursive: true });
   putFiles(repo, files);
@@ -56,7 +68,7 @@ export function useOwnHome(): string {
   mkdirSync(base, { recursive: true });
   const home = realpathSync.native(mkdtempSync(join(base, "own-")));
   Object.assign(process.env, { HOME: home, USERPROFILE: home });
-  after(() => rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
+  after(() => removeAll(home));
   return home;
 }
 
