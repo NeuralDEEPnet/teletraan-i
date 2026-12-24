@@ -292,7 +292,8 @@ describe("free pool: who may learn from a project", { concurrency: true, timeout
   });
 });
 
-describe("free pool: when an AI fails", { timeout: 100_000 }, () => {
+// One after the other, because each has a clock of its own. So the limit is for all of them together.
+describe("free pool: when an AI fails", { timeout: 240_000 }, () => {
   test("one failure that four agents hear is one failure, and ends none of them", async (t) => {
     hurry(t);
     const { url, asked } = await service(t, (_, count) => (count <= 4 ? { ...no, after: 100 } : { say: "Done." }));

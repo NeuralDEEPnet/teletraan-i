@@ -97,8 +97,16 @@ const { setInterval, clearInterval } = globalThis;
 /** Has time go by a thousand times as fast, so that a test doesn't wait for a break of some minutes. */
 export function hurry(t: TestContext): void {
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
-  const clock = setInterval(() => t.mock.timers.tick(1000), 1);
-  t.after(() => clearInterval(clock));
+  let left = 0;
+  const tick = () => {
+    if (left <= 0) return;
+    t.mock.timers.tick(1000);
+    // What waited for this second comes first.
+    if (--left > 0) setImmediate(tick);
+  };
+  // Windows only looks at its clock every 15 milliseconds or so. There, several seconds go by each time.
+  const clock = setInterval(() => ((left = process.platform === "win32" ? 4 : 1), tick()), 1);
+  t.after(() => (clearInterval(clock), (left = 0)));
 }
 /** Waits in that time. */
 export const pass = (milliseconds: number) => new Promise((done) => setTimeout(done, milliseconds));
