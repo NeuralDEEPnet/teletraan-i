@@ -19,18 +19,29 @@ async function bodyOf(request: IncomingMessage): Promise<any> {
   return JSON.parse(Buffer.concat(pieces).toString());
 }
 
-/** Answers in the pieces that Codex waits for. */
-function deliver(response: ServerResponse, { items, used }: Answered): void {
+/** Begins an answer in the pieces that Codex waits for. */
+function begin(response: ServerResponse) {
   const id = `resp_${randomBytes(12).toString("hex")}`;
   const send = (event: { type: string; [more: string]: unknown }) => response.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
   response.writeHead(200, { "content-type": "text/event-stream" });
   send({ type: "response.created", response: { id } });
+  return { id, send };
+}
+function deliver(response: ServerResponse, { items, filled }: Answered): void {
+  const { id, send } = begin(response);
   items.forEach((item, index) => {
     send({ type: "response.output_item.added", output_index: index, item });
     send({ type: "response.output_item.done", output_index: index, item });
   });
-  const usage = { input_tokens: used.input, input_tokens_details: null, output_tokens: used.output, output_tokens_details: null, total_tokens: used.input + used.output };
+  const usage = { input_tokens: filled, input_tokens_details: null, output_tokens: 0, output_tokens_details: null, total_tokens: filled };
   send({ type: "response.completed", response: { id, usage } });
+  response.end();
+}
+
+/** When Codex hears it like this while it sums up a conversation, it leaves out the beginning and tries again. */
+function sayTooLong(response: ServerResponse, message: string): void {
+  const { id, send } = begin(response);
+  send({ type: "response.failed", response: { id, status: "failed", error: { code: "context_length_exceeded", message } } });
   response.end();
 }
 
@@ -51,6 +62,7 @@ export async function openSwitchboard(answer: (question: AskedFor) => Promise<An
       if (response.destroyed) return;
       const reason = error instanceof PoolEmpty ? error : new PoolEmpty(error.message);
       onEnd(reason);
+      if (reason.isTooLong) return sayTooLong(response, reason.message);
       // Codex asks again after most errors, and only this server knows whether that would help. It never does after these.
       refuse(response, 400, "invalid_request_error", reason.message);
     });

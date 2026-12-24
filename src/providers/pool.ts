@@ -137,13 +137,14 @@ export function openPool(pool = new Pool(), folder = join(homedir(), ".teletraan
 
       const work = async (): Promise<Outcome> => {
         const wish = options.model;
-        const answer = pool.open({ project: options.origin ?? options.cwd, wish, read: readIn(options.cwd), agree, tell: (text) => options.onEvent({ type: "notice", text }), signal: abort.signal });
+        const room = await pool.room(wish);
+        const answer = pool.open({ room, project: options.origin ?? options.cwd, wish, read: readIn(options.cwd), agree, tell: (text) => options.onEvent({ type: "notice", text }), signal: abort.signal });
         const board = await openSwitchboard((question) => {
           reason = undefined;
           return answer(question);
         }, (why) => (reason = why));
         try {
-          const list = await listFor(await pool.room(wish));
+          const list = await listFor(room);
           if (abort.signal.aborted) throw new Error("Stopped");
           run = runCodex({ ...options, model, onEvent, instructions: [options.instructions, whereabouts(options.cwd)].filter(Boolean).join("\n\n") }, { settings: settingsFor(list, board), env: { CODEX_HOME: home, [tokenName]: board.token, ...pastProxy(options.env) } });
           return await run.done;

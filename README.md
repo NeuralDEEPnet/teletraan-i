@@ -9,13 +9,14 @@ A control room for coding agents. Say what you want done, and Teletraan I plans 
 - **[Talk](#talk) to it.** Hold a key and say what you want. It answers out loud, and your voice stays on your computer.
 - **[Race](#race) for the better result.** Two agents do the same task, others try to break what they made, and you get the better one.
 - **[See](#pictures) what they built.** Agents open their work, try it like a person would, and show you pictures.
+- **Use [free AIs](#free-ais) too.** The ones on your own computer and the free allowances of services work together in one pool.
 - **Say things [once](#memory).** What you or an agent learned about a project, every agent knows from then on, on every tool.
 
 **Status: early, but it does real work.** It has a desktop app and a command line, for Windows, macOS and Linux.
 
 ## Start
 
-You need the programs [Git](https://git-scm.com) and [Node](https://nodejs.org) 22.18 or later, and a subscription or API key for [Claude Code](https://code.claude.com/docs/en/setup) or [Codex](https://learn.chatgpt.com/docs) (or both). Teletraan I uses Git behind the scenes. Your folders don't have to.
+You need the programs [Git](https://git-scm.com) and [Node](https://nodejs.org) 22.18 or later, and a subscription or API key for [Claude Code](https://code.claude.com/docs/en/setup) or [Codex](https://learn.chatgpt.com/docs) (or both). Without either, [free AIs](#free-ais) can do small jobs. Teletraan I uses Git behind the scenes. Your folders don't have to.
 
 On macOS and Linux, type this in a terminal:
 
@@ -53,6 +54,14 @@ Two more can work for it, on the subscriptions you already have:
 - **Perplexity**, through its [own CLI](https://github.com/perplexityai/perplexity) on a Pro or Max plan. It does research with sources, and asks before each use.
 
 To get one, open your tools in the app and press "Install it", or type `/install gemini` or `/install perplexity`. [Using the subscriptions you already pay for](docs/subscriptions.md) says how this works, and which others could follow.
+
+### Free AIs
+
+You can also work with AIs that cost nothing. The **free pool** puts all of them into one place: programs such as [Ollama](https://ollama.com/download) and LM Studio that run an AI on your own computer, and the free allowances of OpenRouter, Cloudflare and Groq, with your own key. A job goes to the first one that can take it, and on to the next when that one is used up.
+
+Type `/pool`, or open your tools in the app and press "Set it up". You see which ones you have, what each gives you, and whether it may learn from what you send, before anything goes there. If you have none, it names one that fits your computer.
+
+They run in the same sandbox as Codex, and ask you the same questions. But most are slower and make more mistakes than Claude Code or Codex, so give them small, clear jobs. [The free pool](docs/free-ais.md) says more, also about services that cost money and that you can add.
 
 ### Any folder
 
@@ -194,7 +203,7 @@ With autopilot, Teletraan I goes on by itself with its own best idea each time i
 - Every step gets a commit of its own, on Teletraan I's own branch. Nothing gets into yours before you merge.
 - When a build fails on GitHub, it sees to that first. While one runs, it waits for the result before it ends.
 - It never approves, merges or pushes anything. A request that waits for 5 minutes is refused. Teletraan I then goes on without it, and tells you what it left for you.
-- When the plan of one tool is used up, it goes on with the other tool, or waits until there is something left again.
+- When the plan of one tool is used up, it goes on with the other tool, or waits until there is something left again. Free AIs only take over if nobody can say when that is.
 
 ### Builds and pushing
 
@@ -234,6 +243,7 @@ Anything that starts with a slash is a command. The app has them too, under **Co
 | `/log [words]` | Searches everything that happened |
 | `/tools` | Which tools are installed, what each is signed in with, and how much is left of your plan |
 | `/use <tool>` | Runs Teletraan I and new agents on this tool. What it is working on goes along. |
+| `/pool` | [Free AIs](#free-ais) that work for you, and those that could. `/pool add <name>` connects one, in a terminal. |
 | `/install [tool]` | Gets a tool, with its maker's own installer |
 | `/login [tool]` | Signs in, in each tool's own program. `/login github` is for your builds. |
 
@@ -263,6 +273,7 @@ Agents on Claude Code and Codex download public packages by themselves. That wor
 - **Only you can approve.** Teletraan I runs under the same limits as its agents, and it can't answer a request for them.
 - **No answer means no.** Without a person at the app or a real terminal, every request is refused.
 - **Your own settings don't loosen this.** Your Claude Code settings, hooks, skills, plugins and MCP servers are not loaded, and neither are the repo's. For Codex, your model and sign-in settings count, but your approval, sandbox, hook and MCP settings don't.
+- **Free AIs have the limits of Codex**, because they work through its program. A service in the free pool sees what its agent reads, but no key and no list of your folders.
 - **Gemini and Perplexity have other limits.** Gemini asks before every command, also to download packages. Perplexity asks before each use, and reaches nothing on your computer. More is in [docs/subscriptions.md](docs/subscriptions.md).
 - **Everything is logged** in `~/.teletraan/audit.jsonl`, on your computer only. The log holds commands and answers in full, which can include secrets, so treat it as private. Teletraan I itself has no telemetry.
 
@@ -288,7 +299,7 @@ npm test
 npm run app
 ```
 
-The tests drive the real app, Claude Code, Codex and Antigravity against a scripted stand-in for the models, so they need no account and cost nothing. Claude Code must be on your `PATH`. The Antigravity tests are skipped if `agy` is not.
+The tests drive the real app, Claude Code, Codex and Antigravity against a scripted stand-in for the models, so they need no account and cost nothing. On Linux, those for keys need a keychain: `dbus`, `gnome-keyring` and `libsecret-tools`. Claude Code must be on your `PATH`. The Antigravity tests are skipped if `agy` is not.
 
 ## License
 

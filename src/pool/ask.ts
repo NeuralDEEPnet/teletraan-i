@@ -155,7 +155,6 @@ export async function askChat(question: Omit<Question, "body">, model: string, m
     let isOver = false;
     const hear = (said: any) => {
       if (said.error) throw new NoAnswer(statusOf(said.error), headers, JSON.stringify(said));
-      if (said.usage) result.used = { input: said.usage.prompt_tokens ?? 0, output: said.usage.completion_tokens ?? 0 };
       const choice = said.choices?.[0];
       if (!choice) return;
       if (choice.finish_reason) isOver = true;
@@ -234,10 +233,7 @@ export async function askOllama(question: Omit<Question, "body">, model: string,
       result.text += content;
       if (thinking) result.own.thinking = `${result.own.thinking ?? ""}${thinking}`;
       for (const { id, function: called } of tool_calls) addCall(result.calls, { id, function: { name: called.name, arguments: called.arguments ?? {} } });
-      if (said.done) {
-        isOver = true;
-        result.used = { input: said.prompt_eval_count ?? 0, output: said.eval_count ?? 0 };
-      }
+      if (said.done) isOver = true;
     }
     if (!isOver) throw new Error("it ended too soon");
     return result;

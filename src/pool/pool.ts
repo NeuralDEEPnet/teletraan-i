@@ -65,6 +65,8 @@ export interface Job {
   agree(source: Source): Promise<boolean>;
   tell(text: string): void;
   signal: AbortSignal;
+  /** How much the agent believes that it can remember, in tokens. */
+  room: number;
 }
 
 export interface AskedFor {
@@ -73,16 +75,19 @@ export interface AskedFor {
 }
 export interface Answered {
   items: Record<string, unknown>[];
-  used: { input: number; output: number };
+  /** How much of its memory the agent should believe to be full, in tokens. */
+  filled: number;
 }
 
 /** No AI can go on with this. */
 export class PoolEmpty extends Error {
   /** When one can again, if they are only used up. */
   readonly until?: number;
-  constructor(message: string, until?: number) {
+  /** The conversation is too long for all of them. A shorter one could work. */
+  readonly isTooLong: boolean;
+  constructor(message: string, { until, isTooLong = false }: { until?: number; isTooLong?: boolean } = {}) {
     super(message);
-    this.until = until;
+    [this.until, this.isTooLong] = [until, isTooLong];
   }
 }
 
@@ -384,19 +389,21 @@ export class Pool {
       const spoken = messagesFor(input, { route: isPlain ? "" : id, sees: model.sees === true });
       const adapted = source.adapt?.(spoken) ?? spoken;
       const room = Math.min(model.room, source.most ?? Infinity);
-      const messages = shorten(adapted, room - sizeOf(offered) - Math.min(4096, room / 6), leftOut);
+      const fits = room - sizeOf(offered) - Math.min(4096, room / 6);
+      const messages = shorten(adapted, fits, leftOut);
       if (!messages) throw new NoAnswer(413, {}, "This is too long for it.");
-      const answer = await (source.isOllama ? askOllama(ask, model.id, messages, offered, model.room) : askChat(ask, model.id, messages, offered, { ...source.extra?.(model), ...(!isPlain && { stream_options: { include_usage: true } }) }));
+      const answer = await (source.isOllama ? askOllama(ask, model.id, messages, offered, model.room) : askChat(ask, model.id, messages, offered, source.extra?.(model)));
       const clear = rescued(answer, offered);
       if (!clear) throw new NoAnswer(502, {}, "It wanted to use a tool, but not in a way that anybody understands");
       if (!clear.text.trim() && clear.calls.length === 0) throw new NoAnswer(502, {}, "It answered nothing");
-      return clear;
+      return { answer: clear, fullness: leastOf(adapted) / fits };
     };
 
     return async (question) => {
       /** Who can't answer this one, and why. */
       const skipped = new Map<string, string>();
       const plain = new Set<string>();
+      const tooLong = new Set<string>();
       for (let waits = 0; ; ) {
         job.signal.throwIfAborted();
         const all = await this.routes(job.wish);
@@ -415,8 +422,8 @@ export class Pool {
             continue;
           }
           const usedUp = resting.filter(({ why }) => why === "used up").map(({ until }) => until);
-          if (usedUp.length > 0) throw new PoolEmpty(`Every free AI that you connected is used up until ${time(Math.min(...usedUp))}. More of them last longer: /pool shows which there are.`, Math.min(...usedUp));
-          throw new PoolEmpty(routes.length === 0 ? "There is no AI in the free pool that answers now. To see why, type: /pool" : `No AI in the free pool could take this. ${[...new Set([...skipped.values(), reason])].filter(Boolean).join(" ")}`);
+          if (usedUp.length > 0) throw new PoolEmpty(`Every free AI that you connected is used up until ${time(Math.min(...usedUp))}. More of them last longer: /pool shows which there are.`, { until: Math.min(...usedUp) });
+          throw new PoolEmpty(routes.length === 0 ? "There is no AI in the free pool that answers now. To see why, type: /pool" : `No AI in the free pool could take this. ${[...new Set([...skipped.values(), reason])].filter(Boolean).join(" ")}`, { isTooLong: tooLong.size > 0 && tooLong.size === skipped.size });
         }
         const { source } = route;
         if (needsYes(route) && !(await this.#mayLearn(source, job))) {
@@ -425,14 +432,16 @@ export class Pool {
         }
         const isNew = route.id !== current?.id;
         try {
-          const answer = await askOne(route, question, plain.has(route.id));
+          const { answer, fullness } = await askOne(route, question, plain.has(route.id));
           this.#rests.delete(route.id);
           this.#rests.delete(source.id);
           if (isNew) {
             job.tell(current ? `${reason} Goes on with ${nameOf(route)}.`.trim() : `Works with ${nameOf(route)}.`);
             current = { id: route.id, since: Date.now() };
           }
-          return { items: itemsFor(answer, route.id, job.read), used: answer.used ?? { input: sizeOf(question), output: sizeOf(answer) } };
+          // Codex sums up a conversation when it fills nine tenths of what it believes to have. It doesn't know which AI
+          // is there now, and what is left out for that one. So it hears how full that one is, and sums up in time.
+          return { items: itemsFor(answer, route.id, job.read), filled: Math.round(Math.min(1, fullness * 1.25) * job.room) };
         } catch (error) {
           job.signal.throwIfAborted();
           if (!(error instanceof NoAnswer)) throw error;
@@ -462,6 +471,7 @@ export class Pool {
             plain.add(route.id);
           } else {
             skipped.set(route.id, said);
+            if (verdict.kind === "too long") tooLong.add(route.id);
             reason = said;
           }
         }
@@ -470,16 +480,24 @@ export class Pool {
   }
 }
 
+const isLong = ({ role, content }: Message) => role === "tool" && content.length > 600;
+const shortened = (message: Message): Message => ({ ...message, content: `${(message.content as string).slice(0, 200)}\n(The rest was left out, because it is long ago. Do it again if you need it.)` });
+/** What can be left out. The newest ones stay. */
+const oldAnswers = (messages: Message[]): Message[] => messages.filter(isLong).slice(0, -2);
+
+/** How much a conversation takes at least, once everything is left out that can be. */
+function leastOf(messages: Message[]): number {
+  const old = new Set(oldAnswers(messages));
+  return sizeOf(messages.map((message) => (old.has(message) ? shortened(message) : message)));
+}
+
 /** Leaves out long answers of tools, the oldest first, until the rest fits. Undefined if that is not enough. */
 export function shorten(messages: Message[], room: number, leftOut: Set<string>): Message[] | undefined {
-  const isLong = ({ role, content }: Message) => role === "tool" && content.length > 600;
-  const short = (message: Message): Message =>
-    leftOut.has(message.tool_call_id ?? "") && isLong(message) ? { ...message, content: `${(message.content as string).slice(0, 200)}\n(The rest was left out, because it is long ago. Do it again if you need it.)` } : message;
+  const short = (message: Message): Message => (leftOut.has(message.tool_call_id ?? "") && isLong(message) ? shortened(message) : message);
   let size = sizeOf(messages.map(short));
   if (size > room) {
-    const long = messages.filter((message) => isLong(message) && !leftOut.has(message.tool_call_id!));
-    // More than needed, so that it takes a while until this has to happen again. The newest ones stay.
-    for (const message of long.slice(0, -2)) {
+    // More than needed, so that it takes a while until this has to happen again.
+    for (const message of oldAnswers(messages).filter((message) => !leftOut.has(message.tool_call_id!))) {
       if (size < room * 0.6) break;
       leftOut.add(message.tool_call_id!);
       size -= sizeOf(message.content) - 80;

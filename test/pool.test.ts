@@ -64,7 +64,7 @@ function openPoolWith(t: TestContext, sources: Source[], more: Partial<Job> = {}
   const keys = memoryKeys(Object.fromEntries(sources.map(({ id }) => [id, `key-of-${id}`])));
   const pool = new Pool({ folder, keys, sources });
   const told: string[] = [];
-  const job = (extra: Partial<Job> = {}): Job => ({ project: "/code/shop", read: () => undefined, agree: async () => assert.fail("asked for a yes"), tell: (text) => told.push(text), signal: new AbortController().signal, ...more, ...extra });
+  const job = (extra: Partial<Job> = {}): Job => ({ project: "/code/shop", read: () => undefined, agree: async () => assert.fail("asked for a yes"), tell: (text) => told.push(text), signal: new AbortController().signal, room: 64_000, ...more, ...extra });
   return { pool, told, job, keys, folder, home };
 }
 
@@ -128,10 +128,13 @@ describe("free pool: who takes a job", { concurrency: true, timeout: 60_000 }, (
   });
 
   test("one that takes nothing but the plainest question gets that", async (t) => {
-    const { url, asked } = await service(t, ({ stream_options }) => (stream_options ? { status: 400, body: { error: { message: "Unknown field stream_options" } } } : { say: "Done." }));
+    const { url, asked } = await service(t, ({ messages }, count) => (count === 1 ? { call: ["exec_command", { cmd: "ls" }], more: { reasoning_content: "Hm" } } : JSON.stringify(messages).includes("reasoning_content") ? { status: 400, body: { error: { message: "Unknown field reasoning_content" } } } : { say: "Done." }));
     const { pool, job } = openPoolWith(t, [free("one", url)]);
-    assert.equal(said(await pool.open(job())(question)), "Done.");
-    assert.equal(asked.length, 2);
+    const answer = pool.open(job());
+    const { items } = await answer(question);
+    const next = { ...question, input: [...question.input, ...items, { type: "function_call_output", call_id: items.at(-1)!.call_id, output: "page.txt" }] };
+    assert.equal(said(await answer(next)), "Done.");
+    assert.deepEqual(asked.map(({ body }) => JSON.stringify(body).includes("Hm")), [false, true, false]);
   });
 
   test("what costs money or is only for a trial never gets a job unless the person names it", async (t) => {
@@ -435,6 +438,22 @@ describe("free pool: between Codex and other AIs", () => {
     assert.equal(adviceOn(await other.view(), 16 * gigabyte), undefined);
   });
 
+  test("an agent sums up its work in time, also when a smaller AI takes over", { timeout: 60_000 }, async (t) => {
+    // It writes files, and nothing of that can be left out.
+    let count = 0;
+    const { url, asked } = await service(t, ({ tools }) => (!tools ? { say: "SUMMED-UP" } : ++count > 24 ? { say: "All done." } : { call: ["write_file", { path: `${count}.txt`, content: `line ${count} `.repeat(500) }] }));
+    const big = await service(t, () => ({ status: 429, headers: { "retry-after": "7200" } }));
+    const { pool, home, folder } = openPoolWith(t, [free("big", big.url, { models: async () => [{ id: "one", room: 100_000 }] }), free("small", url, { models: async () => [{ id: "one", room: 16_384 }] })]);
+    const events: AgentEvent[] = [];
+    putFiles(join(home, "work"), { "page.txt": "old" });
+    const run = openPool(pool, folder).start({ prompt: "TASK-WORD", cwd: join(home, "work"), readOnly: [], executable: findExecutable("codex", resolve("node_modules/.bin")), env: cleanEnv(home), approve: async () => ({ allow: false }), onEvent: (event) => events.push(event) });
+    assert.equal(await run.done, "completed", JSON.stringify(events.at(-1)));
+    assert.ok(existsSync(join(home, "work", "24.txt")));
+    const last = JSON.stringify(asked.at(-1)!.body.messages);
+    assert.ok(last.includes("TASK-WORD") && last.includes("SUMMED-UP"), last.slice(0, 2000));
+    assert.ok(asked.every(({ body }) => JSON.stringify(body).length < 16_384 * 3.4));
+  });
+
   test("what still doesn't fit is not cut in the middle", () => {
     assert.equal(shorten([{ role: "user", content: "x".repeat(50_000) }], 1000, new Set()), undefined);
   });
@@ -463,7 +482,7 @@ test("free pool: an agent asks the person before anything goes to an AI that may
 });
 
 test("free pool: only Codex can ask the switchboard, and only one thing", { timeout: 20_000 }, async () => {
-  const board = await openSwitchboard(async () => ({ items: [], used: { input: 1, output: 1 } }), () => {});
+  const board = await openSwitchboard(async () => ({ items: [], filled: 1 }), () => {});
   try {
     const ask = (path: string, token: string | undefined, method = "POST") => fetch(`${board.url}${path}`, { method, headers: token === undefined ? {} : { authorization: `Bearer ${token}` }, ...(method === "POST" && { body: "{}" }) }).then(({ status }) => status);
     assert.deepEqual([await ask("/responses", undefined), await ask("/responses", "wrong"), await ask("/responses", board.token.slice(1))], [401, 401, 401]);

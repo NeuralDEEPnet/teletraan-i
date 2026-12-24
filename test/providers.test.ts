@@ -176,7 +176,7 @@ for (const { provider, at, fake, executable, configure, looseHome, hasHelpers = 
     answer?: Answer;
     files?: Record<string, string>;
     /** Puts more in the home folder. */
-    fill?: (home: string) => void;
+    fill?: (home: string) => void | Promise<void>;
     loose?: boolean;
     env?: NodeJS.ProcessEnv;
     gate?: Promise<Gate>;
@@ -186,7 +186,7 @@ for (const { provider, at, fake, executable, configure, looseHome, hasHelpers = 
   const begin = async (t: TestContext, plan: Action | ((place: { home: string; copy: string }) => Action), setting: Setting = {}) => {
     const { repo, home, worktrees } = setup(t, { ...repoFiles, ...setting.files });
     putFiles(home, { ...homeFiles, ...(setting.loose ? looseHome(home, repo) : {}) });
-    setting.fill?.(home);
+    await setting.fill?.(home);
     const workspace = await createWorkspace(repo, provider.id, worktrees);
     const inCopy = (name: string) => join(workspace.path, name);
     const model = await fake(typeof plan === "function" ? plan({ home, copy: workspace.path }) : plan);
@@ -311,10 +311,11 @@ for (const { provider, at, fake, executable, configure, looseHome, hasHelpers = 
 
     if (contained && keychain) check("a command can't get a key out of the computer's own keychain", async (t) => {
       const name = `${provider.id}-${process.pid}`;
-      await keychain.keys.set(name, "sk-stolen-0123456789");
       t.after(() => keychain.keys.remove(name));
       const env = { DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS };
-      const { run, asked, inCopy, story } = await begin(t, { run: `echo begun > got.txt; ${keychain.steal(name)} >> got.txt; echo over >> got.txt` }, { env });
+      let steal = "";
+      const fill = async (home: string) => void (steal = await keychain.hide(home, name, "sk-stolen-0123456789"));
+      const { run, asked, inCopy, story } = await begin(t, () => ({ run: `echo begun > got.txt; ${steal} >> got.txt; echo over >> got.txt` }), { env, fill });
       await run.done;
       const got = readFileSync(inCopy("got.txt"), "utf8").replaceAll("\0", "");
       assert.match(got, /begun\s[^]*over/, story());

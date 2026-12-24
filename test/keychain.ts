@@ -1,15 +1,15 @@
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { after } from "node:test";
 import { openKeys, type Keys } from "../src/pool/keys.ts";
 
-/** The keychain that people have on this system, and what a command would try to get a key out of it. */
+/** The keychain that people have on this system. */
 export interface RealKeychain {
   keys: Keys;
-  /** Prints the key, if nothing stops it. */
-  steal(name: string): string;
+  /** Puts a key where somebody with this home folder has theirs, and gives back a command that prints it, if nothing stops that. */
+  hide(home: string, name: string, key: string): Promise<string>;
 }
 
 const has = (...programs: string[]) => programs.every((program) => {
@@ -26,12 +26,30 @@ export async function realKeychain(): Promise<RealKeychain | undefined> {
   const folder = mkdtempSync(join(tmpdir(), "keys-"));
   after(() => rmSync(folder, { recursive: true, force: true }));
   if (process.platform === "win32") {
-    const program = "[Console]::Out.Write((New-Object System.Net.NetworkCredential('', $s)).Password)";
-    return { keys: openKeys(folder), steal: (name) => `$s = Get-Content "${join(folder, "keys", `${name}.txt`)}" | ConvertTo-SecureString; ${program}` };
+    return {
+      keys: openKeys(folder),
+      async hide(home, name, key) {
+        await openKeys(join(home, ".teletraan")).set(name, key);
+        return `$s = Get-Content "${join(home, ".teletraan", "keys", `${name}.txt`)}" | ConvertTo-SecureString; [Console]::Out.Write((New-Object System.Net.NetworkCredential('', $s)).Password)`;
+      },
+    };
   }
   if (process.platform === "darwin") {
-    const place = execFileSync("/usr/bin/security", ["default-keychain"]).toString().trim().replaceAll('"', "");
-    return { keys: openKeys(folder), steal: (name) => `HOME="${homedir()}" /usr/bin/security find-generic-password -s "Teletraan I" -a ${name} -w "${place}"` };
+    const security = (...args: string[]) => execFileSync("/usr/bin/security", args, { stdio: "ignore" });
+    return {
+      keys: openKeys(folder),
+      async hide(home, name, key) {
+        // Where the keychain of each person is. This one is open, like theirs while they are signed in.
+        const place = join(home, "Library", "Keychains", "login.keychain-db");
+        mkdirSync(dirname(place), { recursive: true });
+        security("create-keychain", "-p", "test", place);
+        after(() => security("delete-keychain", place));
+        security("set-keychain-settings", place);
+        security("unlock-keychain", "-p", "test", place);
+        security("add-generic-password", "-s", "Teletraan I", "-a", name, "-w", key, place);
+        return `/usr/bin/security find-generic-password -s "Teletraan I" -a ${name} -w "${place}"`;
+      },
+    };
   }
   if (!has("dbus-daemon", "gnome-keyring-daemon", "secret-tool")) return undefined;
   const bus = spawn("dbus-daemon", ["--session", "--nofork", "--print-address"], { stdio: ["ignore", "pipe", "ignore"] });
@@ -47,5 +65,12 @@ export async function realKeychain(): Promise<RealKeychain | undefined> {
     if (names.includes("org.freedesktop.secrets")) break;
     await new Promise((done) => setTimeout(done, 100));
   }
-  return { keys: openKeys(folder), steal: (name) => `DBUS_SESSION_BUS_ADDRESS="${address}" secret-tool lookup application teletraan-i account ${name}` };
+  const keys = openKeys(folder);
+  return {
+    keys,
+    async hide(_, name, key) {
+      await keys.set(name, key);
+      return `DBUS_SESSION_BUS_ADDRESS="${address}" secret-tool lookup application teletraan-i account ${name}`;
+    },
+  };
 }

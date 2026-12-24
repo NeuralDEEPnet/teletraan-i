@@ -29,7 +29,6 @@ export interface Answer {
   calls: Call[];
   /** Its thoughts, in the fields that it uses for them. Some fail if they don't get these back while they work on one thing. */
   own: Record<string, unknown>;
-  used?: { input: number; output: number };
 }
 
 /** Who answers. What an AI adds of its own goes back only to the same one. */
