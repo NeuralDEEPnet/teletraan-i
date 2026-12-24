@@ -76,7 +76,7 @@ export interface RunOptions {
   resume?: string;
   /** Added to the provider's own instructions. */
   instructions?: string;
-  /** The agent's own copy. It can change anything in here without asking. */
+  /** The agent's own copy. It can change anything in here without asking. The folder around it is ours, and no agent can write there. */
   cwd: string;
   /** The person's own folder, which the copy was made of. Closed, also where it is outside of their home folder. */
   origin?: string;

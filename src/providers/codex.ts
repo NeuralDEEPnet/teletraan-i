@@ -1,19 +1,23 @@
-import { readFileSync, readlinkSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
+import { mkdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { sources } from "../gate.ts";
 import { outputOf } from "../process.ts";
 import { homeOf, isAlwaysOpen, isElsewhere, isInside, packagesAbove, pathOf, programsAround, realTarget, secretNames, showPath, storesIn, agentEnv } from "../reach.ts";
 import { connect, type Handlers, type Request } from "../rpc.ts";
+import { writeWhole } from "../store.ts";
 import { ask, type AgentRun, type ApprovalRequest, type Limit, type Outcome, type Provider, type Readiness, type RunOptions, type UsedUp } from "../types.ts";
 import { commandFor, findExecutable } from "../which.ts";
 
+/** Where Codex keeps what is the person's own, such as their sign-in, settings and rules. */
+const homeOfCodex = (env: NodeJS.ProcessEnv) => env.CODEX_HOME ?? join(homeOf(env), ".codex");
+
 /** What commands may read. Leaves out folders inside another one on the list, which can break Codex's sandbox on Linux. */
 function readable(options: RunOptions, env: NodeJS.ProcessEnv, programs: string[]): string[] {
-  const home = homeOf(env);
   // Codex tells the model about the user's own skills, so it must be able to read them.
-  const skills = [join(env.CODEX_HOME ?? join(home, ".codex"), "skills"), join(home, ".agents", "skills")];
+  const skills = [join(homeOfCodex(env), "skills"), join(homeOf(env), ".agents", "skills")];
   const { system, tools } = programsAround(env, options);
   const paths = [...system, ...tools, ...skills, ...options.readOnly, ...packagesAbove(options.cwd), ...programs, ...(options.packages?.gate ? [options.packages.gate.yarn] : [])];
   return paths.filter((path) => !paths.some((other) => isInside(other, path)));
@@ -69,6 +73,26 @@ function hasContainers(executable: string, env: NodeJS.ProcessEnv): Promise<bool
  */
 const asksEach = (isContained: boolean) => process.platform === "win32" && !isContained;
 
+/**
+ * Codex runs a command that the person once told it to always allow without a question, and without a sandbox. They said
+ * that where they see each step, so it must not count here. No setting puts such rules aside. But when Codex can't read one
+ * file with rules, it goes by none of them, and says so. So there is one like that around the copies, where no agent can write.
+ */
+const noRules = join(".codex", "rules", "teletraan.rules");
+const whyNoRules = `Teletraan I put this here on purpose. Codex can't read it as rules, and then it goes by none of the rules that people made for their own use of it, such as "always allow this command". With them, an agent's command could run without a question and without any limits.\n`;
+
+async function putRulesAside(copy: string): Promise<void> {
+  const file = join(dirname(copy), noRules);
+  if ((await readFile(file, "utf8").catch(() => undefined)) === whyNoRules) return;
+  await mkdir(dirname(file), { recursive: true });
+  await writeWhole(file, whyNoRules);
+}
+
+/** Where Codex looks for rules of the person, and for those of everybody on this computer. */
+const placesOfRules = (env: NodeJS.ProcessEnv): string[] =>
+  [homeOfCodex(env), process.platform === "win32" ? join(env.ProgramData ?? "C:\\ProgramData", "OpenAI", "Codex") : "/etc/codex"].map((folder) => join(folder, "rules"));
+const withRules = (env: NodeJS.ProcessEnv): string[] => placesOfRules(env).filter((folder) => existsSync(folder) && readdirSync(folder).some((name) => name.endsWith(".rules")));
+
 const isBelow = (places: string[], folder: string | undefined) => folder !== undefined && places.some((place) => isInside(realTarget(place), realTarget(folder)));
 /** Whether the person's own project is where commands write what they need for a moment. */
 const isTemporary = (origin: string | undefined) => isBelow(["/tmp", tmpdir()], origin);
@@ -95,8 +119,15 @@ const limits = (options: RunOptions, env: NodeJS.ProcessEnv, programs: string[],
       network: hasGate ? packages : { enabled: false },
     },
   },
-  // The repo's own .codex folder can start programs, even in a repo the user trusts elsewhere.
-  projects: { [options.cwd]: { trust_level: "untrusted" } },
+  // Codex looks for rules from the top of a project down, in the folders that it trusts. The copy must not be one of them:
+  // the repo's own .codex folder can start programs, even in a repo the user trusts elsewhere. What it knows nothing
+  // about gets the trust of the top. So the top is one folder further up, and not trusted.
+  project_root_markers: [join(basename(dirname(options.cwd)), noRules)],
+  projects: {
+    [dirname(dirname(options.cwd))]: { trust_level: "untrusted" },
+    [dirname(options.cwd)]: { trust_level: "trusted" },
+    [options.cwd]: { trust_level: "untrusted" },
+  },
   // MCP servers reach outside the copy.
   mcp_servers: Object.fromEntries(Object.keys(userConfig.mcp_servers ?? {}).map((name) => [name, { enabled: false }])),
   // Search OpenAI's own index. A live search could carry data out.
@@ -264,6 +295,8 @@ export const codex: Provider = {
     let turnId: string | undefined;
     /** When a used up plan has something left again, as an ISO time. */
     let fullAgain: string | undefined;
+    /** Whether Codex said that it goes by none of the person's rules. */
+    let areRulesAside = false;
     let stopping = false;
     let settled = false;
     let settle!: (outcome: Outcome) => void;
@@ -337,6 +370,9 @@ export const codex: Provider = {
         const { status, error } = params.turn;
         const usedUp = error?.codexErrorInfo === "usageLimitExceeded" ? { until: fullAgain } : undefined;
         void finish(status === "completed" ? "completed" : status === "interrupted" ? "stopped" : "failed", error?.message, usedUp);
+      } else if (method === "configWarning" && /rules not applied/i.test(params.summary)) {
+        // A repo can also have rules that can't be read. Those say nothing about the person's.
+        areRulesAside ||= isBelow([dirname(join(dirname(options.cwd), noRules)), ...placesOfRules(env)], params.path ?? undefined);
       } else if (method === "account/rateLimits/updated") {
         // A plan can have two limits, such as for five hours and for a week. The later one counts.
         const { primary, secondary } = params.rateLimits;
@@ -357,23 +393,33 @@ export const codex: Provider = {
       const isContained = await hasContainers(executable, env);
       // Codex asks by itself where it has no sandbox, but not if the person switched on one of the older ones.
       const approvalPolicy = asksEach(isContained) ? "untrusted" : "on-request";
-      const started = await server.call(options.resume ? "thread/resume" : "thread/start", {
-        threadId: options.resume,
+      const set = {
         cwd: options.cwd,
-        model: options.model,
-        developerInstructions: [config.developer_instructions, options.instructions].filter(Boolean).join("\n\n"),
         permissions: "teletraan",
         approvalPolicy,
         approvalsReviewer: "user",
+        config: limits(options, env, programFolders(server.pid), config, hasGate, isContained),
+      };
+      await putRulesAside(options.cwd);
+      const rules = withRules(env);
+      // Codex only says what became of the rules when a session begins. So before one that goes on, there is one in which nothing happens.
+      if (options.resume && rules.length > 0) await server.call("thread/start", { ...set, ephemeral: true });
+      const started = await server.call(options.resume ? "thread/resume" : "thread/start", {
+        ...set,
+        threadId: options.resume,
+        model: options.model,
+        developerInstructions: [config.developer_instructions, options.instructions].filter(Boolean).join("\n\n"),
         dynamicTools: options.tools?.map(({ name, description, input, isVisual }) => ({
           type: "function", name, description: isVisual ? `${description} ${howToSee}` : description, inputSchema: z.toJSONSchema(z.object(input)),
         })),
-        config: limits(options, env, programFolders(server.pid), config, hasGate, isContained),
       });
       // An older Codex ignores what it does not know, and would run with the user's own settings instead.
       const accepted = started.activePermissionProfile?.id === "teletraan" && started.approvalPolicy === approvalPolicy && started.approvalsReviewer === "user";
       if (!accepted || (hasGate && !(await server.isOn(gateFeature, started.thread.id)))) {
         return finish("failed", tooOld);
+      }
+      if (rules.length > 0 && !areRulesAside) {
+        return finish("failed", `Codex has rules of its own on this computer, such as commands that it may always run. This version of Codex goes by them here too, so a command could run without a question and without limits. So nothing was run. Update Teletraan I, or move the files in ${rules.join(" and ")} somewhere else, then try again.`);
       }
       const sessionId: string = (threadId = started.thread.id);
       if (stopping) return finish("stopped");
