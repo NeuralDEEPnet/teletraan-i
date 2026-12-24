@@ -14,5 +14,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
       - run: npm ci 2>&1 | tail -1
-      - run: node probe/old.ts > said.txt 2>&1 || echo "::ended with $?" >> said.txt; sed 's/^/:: /' said.txt | cut -c1-1500
+      - run: |
+          node probe/old.ts > said.txt 2>&1 || echo "::ended with $?" >> said.txt
+          sed 's/^/:: /' said.txt | cut -c1-1500
         env: { OWN: "${{ matrix.own }}" }
