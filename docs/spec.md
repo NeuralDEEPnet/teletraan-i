@@ -36,7 +36,7 @@ This is what makes several agents at once useful: they don't stop for every smal
 | Builds on the three systems, pushing, and fixing what failed | Works, for GitHub |
 | Plug-ins for more agents | Next |
 
-The tests drive the real app, Claude Code 2.1.354, Codex 0.179.0 and Antigravity 1.5.32 against scripted stand-ins for the models, on Windows, macOS and Linux. Perplexity is tested with a scripted program. Real accounts, real models and long sessions can't be tested that way.
+The tests drive the real app, Claude Code 2.1.358, Codex 0.180.0 and Antigravity 1.5.32 against scripted stand-ins for the models, on Windows, macOS and Linux. Perplexity is tested with a scripted program. Real accounts, real models and long sessions can't be tested that way.
 
 ## Shape
 

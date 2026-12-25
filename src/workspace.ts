@@ -157,11 +157,27 @@ async function freedBy(workspace: Workspace, files: string[]): Promise<string[]>
   return [...asked.values()];
 }
 
+/**
+ * Files that hold almost nothing of what the person had in them. Weaker AIs write a page anew when they should add a line,
+ * and then say that they added it.
+ */
+async function rewritten(workspace: Workspace): Promise<string[]> {
+  const many = (await changeCounts(workspace)).filter(({ added = 0, removed = 0 }) => added > 0 && removed >= 3).slice(0, 50);
+  const isAnew = await forAll(many, 8, async ({ file, removed }) => {
+    const old = await safeGit(workspace, ["cat-file", "blob", `${workspace.base}:${file}`]).catch(() => "");
+    const lines = old.split("\n").length - (old.endsWith("\n") ? 1 : 0);
+    return removed! >= lines * 0.8;
+  });
+  return many.flatMap(({ file }, index) => (isAnew[index] ? [file] : []));
+}
+
 /** What to look at before the person merges these changes of an agent. */
 export async function adviceFor(workspace: Workspace, files: string[]): Promise<string | undefined> {
   const freed = await freedBy(workspace, files);
+  const anew = await rewritten(workspace);
+  const gone = anew.length > 0 && `Look at ${short(anew)} before you merge. Almost nothing of what was in there is left.`;
   const more = freed.length > 0 && `Look at .gitignore before you merge. It doesn't name this any more, so agents get it from then on: ${short(freed)}`;
-  return [adviceOn(files), more].filter(Boolean).join("\n") || undefined;
+  return [gone, adviceOn(files), more].filter(Boolean).join("\n") || undefined;
 }
 
 /** How many lines changed in each file. Git doesn't count them in a file that isn't text. */

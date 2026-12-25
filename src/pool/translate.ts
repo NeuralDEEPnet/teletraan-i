@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { basename } from "node:path";
 import { isElsewhere } from "../reach.ts";
 import { nameIn } from "./rescue.ts";
 
@@ -103,6 +104,8 @@ export type Asked = Map<string, { name: string; given: string }>;
 export interface Files {
   read: ReadFile;
   asked?: Asked;
+  /** Everything that the AI asked its tools until now. Without it, nothing is known about that. */
+  before?: string;
 }
 
 /** The whole lines around a text, because a patch knows only those. */
@@ -115,6 +118,32 @@ function wholeLines(file: string, old: string, fresh: string): { from: number; o
   const next = old.endsWith("\n") ? stop : file.indexOf("\n", stop);
   const after = file.slice(stop, next < 0 ? undefined : next);
   return { from, old: withoutLast(before + old + after), fresh: withoutLast(before + fresh + after) };
+}
+
+/** More than this is a lot for an AI that has little room. */
+const mostShown = 12_000;
+/**
+ * Weaker AIs write a file anew without a look at it, and then everything that was in there is gone. So the first time, they
+ * get to see it instead. Whoever really wants to replace it only has to say so again.
+ */
+function unread(given: string, { read, before }: Files): string | undefined {
+  if (before === undefined) return undefined;
+  let path: unknown;
+  try {
+    ({ path } = JSON.parse(given) ?? {});
+  } catch {
+    return undefined;
+  }
+  if (typeof path !== "string" || isElsewhere(path)) return undefined;
+  const file = read(path);
+  // A command can name it with another way to it, or as a part of a longer one.
+  const isKnown = before.includes(basename(path.replaceAll("\\", "/")));
+  if (!file?.trim() || isKnown) return undefined;
+  const problem = `Nothing was written. ${path} is there already, and you have not read it. Keep what is in it, and change only what the task asks for, with edit_file. Only if all of it has to go, use write_file again.`;
+  // It isn't text, or not in UTF-8.
+  if (/[\0\ufffd]/.test(file)) return problem;
+  const shown = file.length > mostShown ? `${file.slice(0, mostShown)}\n(There is more. Read the rest with a command.)` : file;
+  return `${problem} This is in it now:\n${shown}`;
 }
 
 /** Turns a call of our two tools into a patch. `isCut` means that the end of the answer is missing. */
@@ -370,16 +399,18 @@ function withReason(name: string, given: string): string {
  * and then a build could begin before the cleaning up is done. So it gets the next call when it has done the one before, and
  * a change of a file is made from what is in there by then.
  */
-export function* itemsFor({ text: words, calls, own, isCut }: Answer, route: string, { read, asked }: Files): Generator<Record<string, unknown>[], undefined> {
+export function* itemsFor({ text: words, calls, own, isCut }: Answer, route: string, files: Files): Generator<Record<string, unknown>[], undefined> {
+  const { read, asked } = files;
+  let before = files.before;
   const additions = calls.map(({ id, type, function: called, ...extra }) => extra);
   const hasOwn = Object.keys(own).length > 0 || additions.some((extra) => Object.keys(extra).length > 0);
   const made = (kind: string) => `${kind}_${crypto.randomUUID().replaceAll("-", "")}`;
-  const before = [
+  const first = [
     // Only for an answer that goes on, because it is over after any other.
     ...(hasOwn && calls.length > 0 ? [{ type: "reasoning", id: made("rs"), summary: [], encrypted_content: pack(route, { message: own, calls: additions }) }] : []),
     ...(words.trim() ? [{ type: "message", id: made("msg"), role: "assistant", content: [{ type: "output_text", text: words.toWellFormed(), annotations: [] }] }] : []),
   ];
-  if (calls.length === 0) yield before;
+  if (calls.length === 0) yield first;
   for (const [index, call] of calls.entries()) {
     const name = nameIn(call.function.name).toWellFormed();
     // Two calls must not have the same id, and some AIs count from zero each time.
@@ -387,7 +418,9 @@ export function* itemsFor({ text: words, calls, own, isCut }: Answer, route: str
     const given = (call.function.arguments || "{}").toWellFormed();
     const isChange = name === "write_file" || name === "edit_file";
     if (isChange) asked?.set(ids.call_id, { name, given });
-    yield [...(index === 0 ? before : []), isChange ? { type: "custom_tool_call", ...ids, name: "apply_patch", input: toPatch(name, given, read, isCut && index === calls.length - 1) } : { type: "function_call", ...ids, name, arguments: withReason(name, given) }];
+    const problem = name === "write_file" ? unread(given, { read, before }) : undefined;
+    if (before !== undefined) before += `\n${given}`;
+    yield [...(index === 0 ? first : []), isChange ? { type: "custom_tool_call", ...ids, name: "apply_patch", input: problem ? JSON.stringify({ name, given, problem } satisfies Failed) : toPatch(name, given, read, isCut && index === calls.length - 1) } : { type: "function_call", ...ids, name, arguments: withReason(name, given) }];
   }
   return undefined;
 }

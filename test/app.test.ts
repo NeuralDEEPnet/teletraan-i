@@ -120,6 +120,15 @@ describe("app", { concurrency: 2, timeout: 300_000, skip }, () => {
     await page.getByRole("heading", { name: "First, get a tool" }).waitFor();
     await page.getByText("Teletraan I has no account of its own. It runs on Claude Code or Codex, with your own subscription, and one is enough. Gemini and Perplexity can help it then.").waitFor();
     await page.getByRole("heading", { name: "Then, choose a folder" }).waitFor();
+    // All of it can be reached in a small window: the title is not above the top, and the last button is not below the end.
+    const reach = await page.locator(".start").evaluate((start) => {
+      Object.assign((start as HTMLElement).style, { height: "400px", minHeight: "0", alignSelf: "start" });
+      const { top, bottom } = start.getBoundingClientRect();
+      const first = start.querySelector("h2")!.getBoundingClientRect().top - top;
+      start.scrollTop = start.scrollHeight;
+      return { first, last: bottom - [...start.querySelectorAll("section:first-child button")].at(-1)!.getBoundingClientRect().bottom };
+    });
+    assert.ok(reach.first > 0 && reach.last > 0, JSON.stringify(reach));
     await app.close();
 
     const next = await startWith({ ...env, [terminalMark]: "1" });
@@ -541,7 +550,7 @@ describe("app", { concurrency: 2, timeout: 300_000, skip }, () => {
 
   test("an AI joins the free pool, and works", async (t) => {
     const { start, home, repo, anthropic } = await open(t, "hang");
-    const chat = await fakeChat({ write: "page.txt", content: "from the pool" }, [{ id: "small-1", context_length: 64_000 }, { id: "small-2", context_length: 64_000 }]);
+    const chat = await fakeChat({ write: "new.txt", content: "from the pool" }, [{ id: "small-1", context_length: 64_000 }, { id: "small-2", context_length: 64_000 }]);
     t.after(() => chat.close());
     putFiles(home, emptyPool);
     const { page } = await start(repo);
@@ -570,7 +579,7 @@ describe("app", { concurrency: 2, timeout: 300_000, skip }, () => {
     await pool.getByRole("button", { name: "Close" }).click();
 
     await page.keyboard.press("l");
-    await page.getByLabel("What should it do?").fill("Renew the page");
+    await page.getByLabel("What should it do?").fill("Write a new page");
     await page.getByLabel("Which tool?").selectOption("pool");
     await page.locator("dialog").getByRole("button", { name: "Launch" }).click();
     const log = () => readFileSync(join(home, ".teletraan", "audit.jsonl"), "utf8");
@@ -581,7 +590,6 @@ describe("app", { concurrency: 2, timeout: 300_000, skip }, () => {
     await page.getByRole("tab", { name: "Activity" }).click();
     await page.getByText("Works with small-2 on this computer, in attic.").waitFor();
     assert.equal(JSON.parse(chat.requests[0]!).model, "small-2");
-    // This file was there already, and an AI can replace the whole of it.
     assert.match(chat.requests[1]!, /Success/);
     assert.equal(anthropic.requests.length, 0);
 

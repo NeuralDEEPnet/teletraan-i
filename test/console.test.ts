@@ -4,7 +4,7 @@ import { delimiter, join } from "node:path";
 import { describe, test, type TestContext } from "node:test";
 import { Autopilot } from "../src/autopilot.ts";
 import { BuildWatch } from "../src/builds.ts";
-import { createConsole, describeSteps, readLine } from "../src/console.ts";
+import { createConsole, describeSteps, fold, readLine } from "../src/console.ts";
 import { ControlRoom, type Entry } from "../src/core.ts";
 import { openLog } from "../src/log.ts";
 import { openMemory } from "../src/memory.ts";
@@ -64,7 +64,11 @@ describe("console", { concurrency: 4, timeout: 120_000 }, () => {
     assert.equal(screen.at(-1), "Heron is finished. It changed 1 file.");
     assert.match(await type("/status"), /Heron +finished/);
     assert.match(await type("/changes heron"), /page\.txt/);
+    assert.match(await type("/changes heron"), /To read the lines, name a file: \/changes heron page\.txt$/);
     assert.match(await type("/changes heron page.txt"), /-old\n\+new/);
+    // The only agent there is needs no name.
+    assert.match(await type("/changes page.txt"), /-old\n\+new/);
+    assert.match(await type("/changes my page.txt"), /^Heron did not change my page\.txt\. .*\/changes heron$/);
 
     assert.match(await type("/keep heron"), /^Kept on branch teletraan\/heron\S*\. To merge it into yours: \/merge heron$/);
     assert.equal(readFileSync(join(repo, "page.txt"), "utf8").replaceAll("\r", ""), "old\n");
@@ -463,4 +467,11 @@ describe("console", { concurrency: 4, timeout: 120_000 }, () => {
     assert.match(await type("status"), /^Teletraan +working +puppet +Now add a footer/, "the merged job is over");
     assert.equal(await type("/changes"), "Teletraan has not changed anything.");
   });
+});
+
+test("long lines break between words, and stay below their text", () => {
+  assert.equal(fold("codex       not installed. To install it, type: /install codex", 40), "codex       not installed. To install\n            it, type: /install codex");
+  assert.equal(fold("Heron | - one two three four\nHeron | five", 20), "Heron | - one two\nHeron |   three four\nHeron | five");
+  assert.equal(fold("See https://example.com/a/very/long/way/there now", 20), "See\nhttps://example.com/a/very/long/way/there\nnow");
+  assert.equal(fold("As it was, without a window", undefined), "As it was, without a window");
 });

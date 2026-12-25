@@ -168,7 +168,8 @@ export function loadChanges(agent: AgentView): void {
   const of = `${trailOf(agent.id).length} ${agent.changes} ${agent.files}`;
   const known = changes.get(agent.id);
   if (known?.of === of) return;
-  const next = { of, view: known?.view, diffs: new Map<string, string>() };
+  // What is on the screen stays there until the new comes in.
+  const next = { of, view: known?.view, diffs: new Map(known?.diffs) };
   changes.set(agent.id, next);
   void call("changes", agent.id).then(async (found) => {
     next.view = found;
@@ -284,6 +285,8 @@ function send(event: Event): void {
   const text = box.value.trim();
   if (!text) return;
   box.value = "";
+  // There they see what they wrote, and what comes back.
+  change({ tab: "activity" });
   const agent = selected();
   if (agent && !agent.coordinates) return void run("tell", agent.name, text);
   if (ui.selected === "builds") change({ selected: undefined });

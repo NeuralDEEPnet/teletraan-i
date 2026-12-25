@@ -25,7 +25,7 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - run: npm ci
-      - run: npm install --global @anthropic-ai/claude-code@2.1.354
+      - run: npm install --global @anthropic-ai/claude-code@2.1.358
       - name: Install Google's Antigravity CLI, which is not on npm
         shell: bash
         run: |
@@ -66,7 +66,7 @@ jobs:
         with:
           node-version: 24
       - run: npm ci
-      - run: npm install --global @anthropic-ai/claude-code@2.1.354
+      - run: npm install --global @anthropic-ai/claude-code@2.1.358
       - name: Set up the sandbox for Claude Code, as the installer does
         shell: powershell
         # A window that a person types in has this module loaded, and it changes what some of .NET says.

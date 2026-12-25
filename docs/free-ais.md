@@ -7,7 +7,7 @@ There are two kinds:
 - **AIs on your own computer**, with a program such as Ollama. They have no limit, they work without the internet, and what you send stays on your computer. The pool finds them by itself.
 - **Free allowances that services give out**, each with an account and a key of your own. Nothing goes there before you connect them.
 
-Most of these AIs are slower and make more mistakes than Claude Code or Codex. So give them small, clear jobs, and look at what they changed. The coordinator knows this too, and nothing goes to the free pool in a race unless it picks it.
+Most of these AIs are slower and make more mistakes than Claude Code or Codex. So give them small, clear jobs, and look at what they changed. The coordinator knows this too, and nothing goes to the free pool in a race unless it picks it. A weak AI can also write a file anew when it should only change a line in it. So before it can replace a file, it gets to see what is in there. If almost nothing of a file is left anyway, Teletraan I says so above the changes.
 
 ## On your own computer
 

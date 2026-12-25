@@ -666,7 +666,7 @@ describe("free pool: the files of an agent", { concurrency: true, timeout: 90_00
   });
 
   test("every change of an answer counts for the next one, and files keep the line ends of Windows", async (t) => {
-    const { url, asked } = await service(t, (_, count) => (count > 1 ? { say: "Done." } : { calls: [
+    const { url, asked } = await service(t, (_, count) => (count > 2 ? { say: "Done." } : count === 1 ? { call: ["exec_command", { cmd: "echo win.bat old.txt" }] } : { calls: [
       ["edit_file", { path: "a.js", old_text: "a,", new_text: "A," }], ["edit_file", { path: "./a.js", old_text: "b)", new_text: "B)" }],
       ["write_file", { path: "new.txt", content: "one\ntwo\n" }], ["edit_file", { path: "new.txt", old_text: "two", new_text: "three" }],
       ["write_file", { path: "win.bat", content: "1\r\n2\r\n5\r\n" }], ["write_file", { path: "old.txt", content: "fresh\n" }],
@@ -675,11 +675,28 @@ describe("free pool: the files of an agent", { concurrency: true, timeout: 90_00
     assert.equal(outcome, "completed", last);
     const contents = ["a.js", "new.txt", "win.bat", "old.txt"].map((name) => readFileSync(join(cwd, name), "utf8"));
     assert.deepEqual(contents, ["f(A, B);\n", "one\nthree\n", "1\r\n2\r\n5\r\n", "fresh\n"], JSON.stringify(asked.at(-1)!.body.messages));
-    assert.deepEqual(asked[1]!.body.messages.find(({ tool_calls }: Message) => tool_calls).tool_calls.map(({ function: { name } }: any) => name), ["edit_file", "edit_file", "write_file", "edit_file", "write_file", "write_file"]);
+    assert.deepEqual(asked[2]!.body.messages.findLast(({ tool_calls }: Message) => tool_calls).tool_calls.map(({ function: { name } }: any) => name), ["edit_file", "edit_file", "write_file", "edit_file", "write_file", "write_file"]);
+  });
+
+  test("an AI sees what is in a file before it can replace all of it", async (t) => {
+    const page = "<h1>Bakery</h1>\n<p>Open from 8 to 5</p>\n";
+    const { url, asked } = await service(t, (_, count) => [
+      { call: ["exec_command", { cmd: "echo looked" }] as [string, object] },
+      { calls: [["write_file", { path: "index.html", content: "<h1>Invented</h1>\n" }], ["write_file", { path: "new.html", content: "one\n" }], ["write_file", { path: "new.html", content: "two\n" }]] as [string, object][] },
+      { call: ["write_file", { path: "index.html", content: "<h1>As they want it</h1>\n" }] as [string, object] },
+      { say: "Done." },
+    ][count - 1]!);
+    const { outcome, cwd, last } = await work(openPoolWith(t, [free("one", url)]), { "index.html": page });
+    assert.equal(outcome, "completed", last);
+    const answers = asked[2]!.body.messages.filter(({ role }: Message) => role === "tool").map(({ content }: Message) => content as string);
+    assert.match(answers[1]!, /^Nothing was written\. index\.html is there already.*edit_file/);
+    assert.ok(answers[1]!.endsWith(page));
+    assert.equal(readFileSync(join(cwd, "new.html"), "utf8"), "two\n", "it knows what it made itself");
+    assert.equal(readFileSync(join(cwd, "index.html"), "utf8"), "<h1>As they want it</h1>\n", "the second time, it means it");
   });
 
   test("files that are odd are changed, or the AI hears what to do", async (t) => {
-    const { url, asked } = await service(t, (_, count) => (count > 1 ? { say: "Done." } : { calls: [
+    const { url, asked } = await service(t, (_, count) => (count > 2 ? { say: "Done." } : count === 1 ? { call: ["exec_command", { cmd: "echo latin.txt emptied.txt" }] } : { calls: [
       ["write_file", { path: "latin.txt", content: "new\n" }], ["write_file", { path: "empty.txt", content: "" }], ["write_file", { path: "emptied.txt", content: "" }],
       ["edit_file", { path: "twice.txt", old_text: "1\n", new_text: "one" }], ["edit_file", { path: "twice.txt", old_text: "2", new_text: "two" }],
       ["edit_file", { path: "both.txt", old_text: "1", new_text: "one" }], ["write_file", { path: "both.txt", content: "1\n2\n" }],
@@ -692,7 +709,7 @@ describe("free pool: the files of an agent", { concurrency: true, timeout: 90_00
     const { outcome, cwd, last } = await work(own, {});
     assert.equal(outcome, "completed", last);
     const read = (name: string) => readFileSync(join(cwd, name), "utf8");
-    const answers = asked.at(-1)!.body.messages.filter(({ role }: Message) => role === "tool").map(({ content }: Message) => content);
+    const answers = asked.at(-1)!.body.messages.filter(({ role }: Message) => role === "tool").map(({ content }: Message) => content).slice(1);
     assert.deepEqual(["latin.txt", "empty.txt", "emptied.txt", "twice.txt", "last.txt"].map(read), ["new\n", "", "", "one\ntwo\n", "a\n"], JSON.stringify(answers));
     assert.equal(read("both.txt"), "1\r\n2\r\n");
     assert.match(answers[7], /or it is too large for this tool.*change it with a command/);

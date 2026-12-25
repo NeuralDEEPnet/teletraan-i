@@ -6,7 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs, styleText } from "node:util";
 import { hasCamera, openCamera } from "./app/camera.ts";
 import { github, outcomeOf } from "./builds.ts";
-import { clean, describeBuilds, describeSteps, help, readLine, words } from "./console.ts";
+import { clean, describeBuilds, describeSteps, fold, help, readLine, words } from "./console.ts";
 import { isBusy } from "./core.ts";
 import { isHome, problemWith, projectAt } from "./folder.ts";
 import type { Step } from "./next.ts";
@@ -143,6 +143,9 @@ function print(text: string): void {
   terminal.prompt(true);
 }
 
+/** As wide as the window, one less because some terminals go to a new line already when the last place is taken. */
+const folded = (text: string) => fold(text, terminal && process.stdout.columns ? process.stdout.columns - 1 : undefined);
+
 /** What the person can pick by its number. */
 let offered: Step[] = [];
 /** Whether the coordinator ended with a question that has numbered answers. Then a number is for the coordinator. */
@@ -181,7 +184,8 @@ const { room, console: desk, autopilot, builds } = openRoom({
     if (entry.type === "launched" || entry.type === "told") [offered, moment] = [[], moment + 1];
     const text = desk.headline(entry);
     const needsPerson = entry.type === "asked";
-    if (text !== "") print(needsPerson ? styleText("yellow", text) : entry.type === "tool" ? styleText("dim", text) : text);
+    if (["text", "notice", "finished", "race", "note"].includes(entry.type)) print(folded(text));
+    else if (text !== "") print(needsPerson ? styleText("yellow", text) : entry.type === "tool" ? styleText("dim", text) : text);
     const isLead = entry.agent === room.coordinator?.id;
     if (isLead && entry.type === "text") isChoice = /^\s*1[.)]\s/m.test(entry.text) && /\?\s*$/.test(entry.text);
     if (needsPerson) ring();
@@ -399,7 +403,8 @@ async function answer(line: string): Promise<void> {
   const [command = ""] = typed.command;
   if (command === "quit") return leave(typed.command.includes("--yes"));
   if (command === "next") return showNext();
-  print(await act(typed.command));
+  const said = await act(typed.command);
+  print(["changes", "log", "show", "status"].includes(command) ? said : folded(said));
   if (leadsOn.includes(command) && !room.agents.some(isBusy)) await showNext();
 }
 
@@ -449,8 +454,8 @@ async function begin(): Promise<void> {
   const states = (await room.tools()).flatMap(({ provider, readiness }) => (provider.helperOnly ? [] : readiness.state));
   const first = states.includes("signed out") ? "First, sign in once." : "First, get a tool, and sign in to it once.";
   const named = (type: "conjunction" | "disjunction", areHelpers: boolean) => new Intl.ListFormat("en", { type }).format(providers.filter(({ helperOnly = false, setUp }) => helperOnly === areHelpers && !setUp).map(({ name }) => name));
-  if (!states.includes("ready")) print(`\n${styleText("bold", first)} Teletraan I has no account of its own. It runs on ${named("disjunction", false)},\nwith your own subscription, and one is enough. ${named("conjunction", true)} can help it then. Each signs in with\nits own program, in your browser. Without a subscription, it can work with free AIs: /pool\n`);
-  print(await desk.run(["tools"]));
+  if (!states.includes("ready")) print(folded(`\n${first} Teletraan I has no account of its own. It runs on ${named("disjunction", false)}, with your own subscription, and one is enough. ${named("conjunction", true)} can help it then. Each signs in with its own program, in your browser. Without a subscription, it can work with free AIs: /pool\n`).replace(first, styleText("bold", first)));
+  print(folded(await desk.run(["tools"])));
   await looked;
   if (builds.latest && builds.latest.state !== "passed") print(clean(outcomeOf(builds.latest)));
   await showNext();

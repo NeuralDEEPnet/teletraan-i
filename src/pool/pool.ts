@@ -620,7 +620,8 @@ export class Pool {
       // there is hardly more room than for the task, only a question that doesn't fit has it sum up.
       const least = leastOf([...messages, { role: "assistant", content: clear.text, tool_calls: clear.calls }], forWork / 4);
       const fullness = isCramped ? 0 : 1 - (fits - least) / forWork;
-      return nextOf(itemsFor(clear, id, { ...job, asked }), Math.round(Math.min(1, Math.max(0, fullness * 1.25)) * job.room))!;
+      const before = [...input.map((item) => (typeof item.arguments === "string" ? item.arguments : "")), ...[...asked.values()].map(({ given }) => given)].join("\n");
+      return nextOf(itemsFor(clear, id, { ...job, asked, before }), Math.round(Math.min(1, Math.max(0, fullness * 1.25)) * job.room))!;
     };
 
     const answerTo = async (question: AskedFor, over: AbortSignal): Promise<Answered> => {
@@ -734,7 +735,9 @@ export class Pool {
           const now = Date.now();
           const tries = this.#noes([route.id, source.id], start);
           const verdict = judge(error, source.id, tries);
-          const said = `${nameOf(route)} ${error.status === 0 ? "doesn't answer" : "says"}: ${error.message.replace(/[.:]?$/, ".")}`;
+          // Somebody closed it, or it crashed. The words for that in Node help nobody.
+          const isClosed = source.kind === "here" && error.status === 0 && /hang up|aborted|ECONN(REFUSED|RESET)/i.test(error.message);
+          const said = isClosed ? `${nameOf(route)} doesn't answer. Is ${source.name} still open?` : `${nameOf(route)} ${error.status === 0 ? "doesn't answer" : "says"}: ${error.message.replace(/[.:]?$/, ".")}`;
           const before = failed.get(route.id) ?? { times: 0, took: 0 };
           const count = { times: before.times + 1, took: before.took + now - start };
           failed.set(route.id, count);

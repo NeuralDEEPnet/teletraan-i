@@ -148,6 +148,27 @@ export function describeNotes({ here, everywhere }: Notes): string {
   return [...rows("Every agent in this project knows:", here), ...rows("And in all of your projects:", everywhere), howToChange].join("\n");
 }
 
+/**
+ * Breaks lines between words where the terminal would break them within one. What follows lies below the text, not below its
+ * label. Only for sentences: a command or a file has to stay as it is, so that it can be copied.
+ */
+export function fold(text: string, width = Infinity): string {
+  return text.split("\n").map((line) => {
+    if (line.length <= width) return line;
+    const [label, speaker] = /^(\S+ \|) *(?:[-*] |\d+\. )?|^\S+ {2,}|^ *(?:[-*] |\d+\. )?/.exec(line)!;
+    const rest = `${speaker ?? ""}${" ".repeat(label.length - (speaker?.length ?? 0))}`;
+    if (label.length > width / 2) return line;
+    const rows = [label];
+    for (const word of line.slice(label.length).split(" ")) {
+      const row = rows.at(-1)!;
+      const isStart = row === label || row === rest;
+      if (!isStart && row.length + 1 + word.length > width) rows.push(`${rest}${word}`);
+      else rows[rows.length - 1] = isStart ? `${row}${word}` : `${row} ${word}`;
+    }
+    return rows.join("\n");
+  }).join("\n");
+}
+
 const outcomes = { completed: "is finished", stopped: "was stopped", failed: "is stuck" };
 const count = (number: number, thing: string) => `${number} ${thing}${number === 1 ? "" : "s"}`;
 const list = (names: string[]) => new Intl.ListFormat("en").format(names);
@@ -452,12 +473,21 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
       return "";
     },
 
-    async changes([name, file]) {
+    async changes(words) {
+      // A file alone is one of Teletraan's, and its name can have spaces in it.
+      const isNamed = room.agents.some(({ name }) => name.toLowerCase() === words[0]?.toLowerCase());
+      const [name, file] = isNamed ? [words[0], words.slice(1).join(" ")] : [undefined, words.join(" ")];
       const { agent, workspace } = withCopy(name);
+      const files = await changedFiles(workspace);
+      if (file) {
+        if (!files.includes(file)) return `${agent.name} did not change ${file}. To see what it changed, type: /changes ${agent.name.toLowerCase()}`;
+        seen.add(agent);
+        return clean(await changesTo(workspace, file)).trimEnd();
+      }
       seen.add(agent);
-      if (file) return clean(await changesTo(workspace, file)).trimEnd() || `${agent.name} did not change ${file}.`;
-      const advice = await adviceFor(workspace, await changedFiles(workspace));
-      return clean([await changeSummary(workspace), advice].filter(Boolean).join("\n")).trimEnd() || `${agent.name} has not changed anything.`;
+      if (files.length === 0) return `${agent.name} has not changed anything.`;
+      const line = `To read the lines, name a file: /changes ${isNamed ? `${agent.name.toLowerCase()} ` : ""}${files[0]}`;
+      return clean([await changeSummary(workspace), await adviceFor(workspace, files), line].filter(Boolean).join("\n")).trimEnd();
     },
 
     async keep([name]) {

@@ -257,7 +257,8 @@ const start = () => {
     h("div", { class: "actions" }, h("button", { class: isReady ? "go" : "", onClick: () => void openProject() }, "Choose a folder")),
     view.recent.length > 0 && h("ul", null, view.recent.map((path) => h("li", null, h("button", { onClick: () => void openProject(path) }, h("b", null, nameOf(path)), h("small", null, path))))));
   return view.opening ? h("main", { class: "start opening" }, h("section", { class: "screen" }, mark(true), h("h2", null, `Opening ${nameOf(view.opening)}`))) :
-    h("main", { class: "start" }, isReady ? [folder, tools] : [tools, folder]);
+    // A new one starts at its top, where the next thing to do is.
+    h("main", { class: "start", key: isReady ? "folder" : "tools" }, isReady ? [folder, tools] : [tools, folder]);
 };
 
 /** These pages show it themselves, because they lie on top of this. */

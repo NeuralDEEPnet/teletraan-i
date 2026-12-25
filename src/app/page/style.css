@@ -434,7 +434,7 @@ progress::-webkit-progress-value { background: var(--work); }
 .commits { margin-top: 10px; border-top: 1.5px solid #2c6fa5; }
 .commits li { padding: 6px 0; border-bottom: 1.5px solid #2c6fa5; overflow-wrap: anywhere; }
 
-.start { grid-row: 2 / 5; grid-template-columns: minmax(0, 620px) minmax(0, 400px); justify-content: center; align-content: center; align-items: start; gap: 34px; }
+.start { grid-row: 2 / 5; grid-template-columns: minmax(0, 620px) minmax(0, 400px); justify-content: center; align-content: safe center; align-items: start; gap: 34px; overflow: auto; scrollbar-color: var(--seam) transparent; scrollbar-width: thin; }
 .start.opening { grid-template-columns: minmax(0, 620px); }
 .start section { padding: 26px 30px 30px; }
 .start .mark { width: 74px; height: 74px; color: var(--work); }
