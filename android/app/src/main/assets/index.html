@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file:; font-src 'self' file:">
+<title>Teletraan I</title>
+<link rel="stylesheet" href="phone.css">
+<header>
+  <div><h1>Teletraan I</h1><p id="where" role="status"></p></div>
+  <button id="stopAll" class="stop" hidden>Stop all</button>
+</header>
+<p id="note" class="note" role="alert" hidden></p>
+<main></main>
+<form id="say" hidden>
+  <label for="words" id="to"></label>
+  <div><textarea id="words" rows="2"></textarea><button class="go">Send</button></div>
+</form>
+<script src="phone.js"></script>
+</html>
