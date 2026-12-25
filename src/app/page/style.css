@@ -485,3 +485,7 @@ progress::-webkit-progress-value { background: var(--work); }
   .race.over .about, .desk:has(.with-drawer) .race > p { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+.qr { display: block; margin: 14px auto 0; width: min(300px, 100%); image-rendering: pixelated; border-radius: 6px; }
+/* At the smallest size, everything in the hood still has room. */
+@media (max-width: 1240px) { .hood { gap: 10px; } .cap { padding: 0 11px; } h1 { font-size: 22px; } }

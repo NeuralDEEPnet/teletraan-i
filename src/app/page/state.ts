@@ -24,7 +24,7 @@ export const ui = {
   selected: undefined as string | undefined,
   tab: "activity" as "activity" | "changes" | "limits",
   drawer: undefined as "log" | "command" | undefined,
-  dialog: undefined as "launch" | "race" | "tools" | "help" | "push" | "talk" | "picture" | "memory" | "pool" | "new" | undefined,
+  dialog: undefined as "launch" | "race" | "tools" | "help" | "push" | "talk" | "picture" | "memory" | "pool" | "new" | "phone" | undefined,
   /** The picture that is open, and where the person goes when they close it. */
   picture: undefined as { agent: string; name: string; from?: "race" } | undefined,
   /** Whether the person is about to launch a race, and not one agent. */

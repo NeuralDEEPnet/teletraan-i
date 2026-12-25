@@ -8,6 +8,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, net, Notification, powerSave
 import { github } from "../builds.ts";
 import type { Entry } from "../core.ts";
 import { nameOf, projectAt } from "../folder.ts";
+import { openPhoneLink } from "./phone-link.ts";
 import { folder as ownFolder, providers } from "../room.ts";
 import { allDone } from "../store.ts";
 import { newParts } from "../whats-new.ts";
@@ -41,6 +42,7 @@ interface Open {
 const windows = new Map<number, Open>();
 let toolbox: Toolbox;
 let speech: Speech;
+let phone: ReturnType<typeof openPhoneLink>;
 let camera: ReturnType<typeof openCamera>;
 /** Nothing looks for a program before this is done. */
 let settled: Promise<void>;
@@ -51,6 +53,8 @@ const settings = {
   recent: [] as string[],
   /** Whether it says out loud when an agent needs the person. */
   speaks: false,
+  /** Whether a paired phone can reach this computer. */
+  phone: false,
   /** Where the last window was. */
   place: undefined as (Rectangle & { isMaximized: boolean }) | undefined,
   /** How big the person wants letters and everything else. */
@@ -61,8 +65,8 @@ const settings = {
 const settingsFile = () => join(app.getPath("userData"), "settings.json");
 function recall(): void {
   try {
-    const { recent, speaks, place, size, seen = [] } = JSON.parse(readFileSync(settingsFile(), "utf8"));
-    Object.assign(settings, { recent: recent.filter(existsSync), speaks: speaks === true, place, size: size || 1, seen });
+    const { recent, speaks, phone, place, size, seen = [] } = JSON.parse(readFileSync(settingsFile(), "utf8"));
+    Object.assign(settings, { recent: recent.filter(existsSync), speaks: speaks === true, phone: phone === true, place, size: size || 1, seen });
   } catch {
     // This is the first start.
   }
@@ -274,6 +278,7 @@ function openWindow(repo?: string): void {
         const { filePaths } = await dialog.showOpenDialog(window, { title: "Choose any folder", buttonLabel: "Open", properties: ["openDirectory", "createDirectory", "promptToCreate"] });
         return filePaths[0] ? useProject(filePaths[0]) : "";
       },
+      phone: (what) => phone(what),
       setVoice(speaks) {
         keep({ speaks: speaks === true });
         sendAll();
@@ -497,6 +502,12 @@ else {
     });
     speech = openSpeech({ folder: ownFolder, get: (url, options) => net.fetch(url, options), onChange: sendAll });
     camera = openCamera(ownFolder, app.commandLine.hasSwitch("no-sandbox") ? ["--no-sandbox"] : []);
+    phone = openPhoneLink({
+      folder: ownFolder,
+      desks: () => [...windows.values()].flatMap(({ desk }) => desk ?? []),
+      wasOn: settings.phone,
+      keep: (isOn) => keep({ phone: isOn }),
+    });
     settled = settle();
     openWindow(givenFolder() ?? dropped ?? settings.recent[0]);
     offerRecent();
