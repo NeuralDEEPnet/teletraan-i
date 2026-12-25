@@ -1,3 +1,4 @@
+import { phonePage, showPhone } from "./phone.ts";
 import { h, render, type ComponentChild } from "preact";
 import type { Entry } from "../../core.ts";
 import type { AgentView, RequestView } from "../view.ts";
@@ -40,6 +41,7 @@ const hood = () =>
       h("button", { title: "Bigger (Ctrl and +)", "aria-label": "Bigger", onClick: () => void call("setSize", "bigger") }, "A+")),
     h("button", { class: "cap", "aria-pressed": view.speaks, title: "Says out loud when an agent needs you", onClick: () => void toggleVoice() }, "Voice"),
     view.desk && h("button", { class: "cap", title: "What Teletraan keeps in mind for later jobs", onClick: showMemory }, "Memory"),
+    h("button", { class: "cap", title: "Watch and answer your agents from your phone", onClick: showPhone }, "Phone"),
     h("button", { class: "cap", onClick: () => change({ dialog: "help" }) }, "Help"));
 
 async function openProject(path?: string): Promise<void> {
@@ -271,7 +273,7 @@ const toolsPage = () => [h("h2", null, "Your tools"), h("p", { class: "quiet" },
 function showDialog(dialog: HTMLDialogElement | null): void {
   if (dialog && !dialog.open) dialog.showModal();
 }
-const dialog = () => h("dialog", { class: "screen", key: ui.dialog, ref: (dialog: HTMLDialogElement | null) => showDialog(dialog), onClose: shut }, { launch: launchForm, race: racePage, tools: toolsPage, help, push: pushForm, picture: () => picturePage(shut), talk: talkPage, memory: () => memoryPage(shut), pool: () => poolPage(shut), new: () => newPage(shut) }[ui.dialog!](), captions());
+const dialog = () => h("dialog", { class: "screen", key: ui.dialog, ref: (dialog: HTMLDialogElement | null) => showDialog(dialog), onClose: shut }, { launch: launchForm, race: racePage, tools: toolsPage, help, push: pushForm, picture: () => picturePage(shut), talk: talkPage, memory: () => memoryPage(shut), pool: () => poolPage(shut), new: () => newPage(shut), phone: () => phonePage(shut) }[ui.dialog!](), captions());
 
 // ---------- Everything together ----------
 

@@ -1,0 +1,34 @@
+plugins { id "com.android.application" }
+
+android {
+    namespace "net.neuraldeep.teletraan"
+    compileSdk 35
+    defaultConfig {
+        applicationId "net.neuraldeep.teletraan"
+        minSdk 28
+        targetSdk 35
+        versionCode 1
+        versionName "0.1"
+    }
+    buildTypes {
+        // For sideloading, it is signed with the key that Gradle makes on the computer that builds it.
+        // No key is in this repository. A store release needs one of its own.
+        release { signingConfig signingConfigs.debug }
+    }
+    // The same letters as in the app on the computer.
+    sourceSets { main { assets { srcDirs = ["src/main/assets", layout.buildDirectory.dir("shared").get().asFile] } } }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+tasks.register("shareFonts", Copy) {
+    from "../../src/app/page/fonts"
+    into layout.buildDirectory.dir("shared/fonts")
+}
+preBuild.dependsOn "shareFonts"
+
+dependencies {
+    implementation "com.journeyapps:zxing-android-embedded:4.3.0"
+}

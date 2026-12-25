@@ -221,6 +221,17 @@ export interface SpeechView {
   problem?: string;
 }
 
+/** How it stands with the person's phone. */
+export interface PhoneView {
+  isOn: boolean;
+  /** How many phones are paired. */
+  paired: number;
+  /** A code to read with the phone, as a picture and as the text in it. It works once. */
+  code?: { picture: string; text: string };
+  /** Why it can't be used. */
+  problem?: string;
+}
+
 /** What the page hears. */
 export interface News {
   view: View;
@@ -277,6 +288,8 @@ export interface WindowCalls {
   setLayout(layout: Layout): void;
   /** Makes everything bigger or smaller, or lets it follow the window again. */
   setSize(step: "bigger" | "smaller" | "automatic"): void;
+  /** Turns on or off that a phone can reach this computer, makes a new code to pair one, or forgets all of them. */
+  phone(what?: "on" | "off" | "pair" | "forget"): Promise<PhoneView>;
   /** The person has seen what is new. */
   sawNew(): void;
   /** Shows a page in the person's own browser: where to get a tool, where to sign in to it, the builds on GitHub, or a service of the free pool. */

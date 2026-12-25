@@ -106,6 +106,10 @@ Each project gets a window of its own.
 
 If you close the window while agents work, it asks first. After a crash no agent keeps running, and the app offers to carry on where you were.
 
+## Your phone
+
+With the [app for Android](android/README.md), you can watch your agents, approve or refuse what they ask and stop them from your phone, on your own network. It is off until you press **Phone** on the computer.
+
 ## Talk
 
 Hold `Space` or the **Talk** key, say what you want done, and let go. Or tap it, and stop talking when you are done. Teletraan I does it and answers out loud. Each agent has a voice of its own, so you hear who it is.
