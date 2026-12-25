@@ -12,7 +12,7 @@ declare global {
 }
 
 /** The app as it is now. */
-export let view: View = { tools: [], recent: [], speaks: false, speech: { state: "missing", bytes: 0, here: 0 }, isNew: [] };
+export let view: View = { tools: [], recent: [], speaks: false, look: { zoom: 1, isAutomatic: true }, speech: { state: "missing", bytes: 0, here: 0 }, isNew: [] };
 
 /** What every agent did, oldest first. */
 export const trails = new Map<string, Entry[]>();
@@ -27,8 +27,10 @@ export const ui = {
   dialog: undefined as "launch" | "race" | "tools" | "help" | "push" | "talk" | "picture" | "memory" | "pool" | "new" | "phone" | undefined,
   /** The picture that is open, and where the person goes when they close it. */
   picture: undefined as { agent: string; name: string; from?: "race" } | undefined,
-  /** Whether the person is about to launch a race, and not one agent. */
-  isRace: false,
+  /** What the person is about to launch: one agent, several with a task each, or a race. */
+  kind: "one" as "one" | "several" | "race",
+  /** Whether the panel takes the whole width. */
+  isWide: false,
   /** The first agent of a race that the person doesn't need to see any more. */
   closedRace: undefined as string | undefined,
   /** Whether something goes into the person's files right now, or out of them again. */

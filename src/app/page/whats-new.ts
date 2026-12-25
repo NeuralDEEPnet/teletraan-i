@@ -9,9 +9,10 @@ import { call, change, view } from "./state.ts";
 /** What leads to a new part, if there is something to open. */
 const ways: Partial<Record<NewPart["id"], [label: string, open: () => void]>> = {
   talk: ["Try it", () => change({ dialog: "talk" })],
-  race: ["Start one", () => change({ dialog: "launch", isRace: true })],
+  race: ["Start one", () => change({ dialog: "launch", kind: "race" })],
   memory: ["Open it", showMemory],
   pool: ["Open it", showPool],
+  team: ["Show it", () => void call("setLayout", { middle: "team" })],
   plans: ["Show them", () => change({ dialog: "tools" })],
 };
 

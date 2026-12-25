@@ -20,12 +20,14 @@ import { appId, iconFile, toastId } from "./identity.ts";
 import { openSpeech, type Speech } from "./speech.ts";
 import { terminalMark, terminalSettings } from "./terminal.ts";
 import { openToolbox, type Toolbox } from "./toolbox.ts";
-import type { News, WindowCalls } from "./view.ts";
+import type { Layout, News, WindowCalls } from "./view.ts";
 
 /** Where the page of a window is. Each has a place of its own, because Chromium keeps one size of letters for all pages of a place. */
 const addressOf = (window: number) => `teletraan://window-${window}/`;
-/** With less room than this, the page would no longer show everything. */
-const enough = { width: 1120, height: 700 };
+/** With less room than this, the page would no longer show everything, so it gets smaller. */
+const enough = { width: 900, height: 580 };
+/** The room that the page is laid out for. In a bigger window everything grows along, up to this many times. */
+const roomy = { width: 1320, height: 800, most: 1.3 };
 const inPage = (name: string) => fileURLToPath(new URL(`page/${name}`, import.meta.url));
 
 interface Open {
@@ -57,19 +59,27 @@ const settings = {
   phone: false,
   /** Where the last window was. */
   place: undefined as (Rectangle & { isMaximized: boolean }) | undefined,
-  /** How big the person wants letters and everything else. */
-  size: 1,
+  /** How big the person wants letters and everything else. 0 follows the size of each window. */
+  size: 0,
+  /** What the person dragged or switched in the windows. */
+  layout: {} as Layout,
   /** The new parts that the person knows of. For somebody who starts today, nothing is new. */
   seen: newParts.map(({ id }) => id as string),
 };
 const settingsFile = () => join(app.getPath("userData"), "settings.json");
 function recall(): void {
   try {
-    const { recent, speaks, phone, place, size, seen = [] } = JSON.parse(readFileSync(settingsFile(), "utf8"));
-    Object.assign(settings, { recent: recent.filter(existsSync), speaks: speaks === true, phone: phone === true, place, size: size || 1, seen });
+    const { recent, speaks, phone, place, size, layout, seen = [] } = JSON.parse(readFileSync(settingsFile(), "utf8"));
+    Object.assign(settings, { recent: recent.filter(existsSync), speaks: speaks === true, phone: phone === true, place, size: size || 0, layout: cleanLayout(layout), seen });
   } catch {
     // This is the first start.
   }
+}
+/** Takes only what a layout can hold, whoever wrote it. */
+function cleanLayout(given: Layout | undefined): Layout {
+  const width = (value: unknown) => (typeof value === "number" && value >= 0 && value < 10_000 ? Math.round(value) : undefined);
+  const { left, right, middle } = given ?? {};
+  return { left: width(left), right: width(right), middle: middle === "map" || middle === "team" ? middle : undefined };
 }
 function keep(change: Partial<typeof settings>): void {
   Object.assign(settings, change);
@@ -92,13 +102,14 @@ function offerRecent(): void {
 
 const sizes = [0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
 /** Makes everything in all windows one step bigger or smaller than it is now. */
-function changeSize(step: "bigger" | "smaller"): void {
-  const now = BrowserWindow.getFocusedWindow()?.webContents.getZoomFactor() ?? settings.size;
+function changeSize(step: "bigger" | "smaller", window = BrowserWindow.getFocusedWindow()): void {
+  const now = window?.webContents.getZoomFactor() ?? (settings.size || 1);
   setSize((step === "bigger" ? sizes.find((size) => size > now + 0.01) : sizes.findLast((size) => size < now - 0.01)) ?? now);
 }
 function setSize(size: number): void {
   keep({ size });
   windows.forEach(({ fit }) => fit());
+  sendAll();
 }
 
 /** Shows what is new, in all windows. */
@@ -184,13 +195,19 @@ function openWindow(repo?: string): void {
     // On a Mac, the page can still get ready after its window is gone.
     if (window.isDestroyed()) return;
     const [width, height] = window.getContentSize();
-    const size = Math.min(settings.size, width! / enough.width, height! / enough.height);
+    const automatic = Math.max(1, Math.min(roomy.most, width! / roomy.width, height! / roomy.height));
+    const size = Math.round(Math.min(settings.size || automatic, width! / enough.width, height! / enough.height) * 100) / 100;
     window.webContents.setZoomFactor(size);
     // The system's own buttons are as high as the hood.
     if (process.platform === "darwin") window.setWindowButtonPosition({ x: 18, y: Math.round(31 * size) - 7 });
     else window.setTitleBarOverlay({ height: Math.round(62 * size) });
   };
-  window.on("resize", fit);
+  // The page shows how big it is.
+  window.on("resize", () => {
+    const before = window.webContents.getZoomFactor();
+    fit();
+    if (!window.isDestroyed() && window.webContents.getZoomFactor() !== before) open.send();
+  });
   window.webContents.on("dom-ready", fit);
   let fresh: Entry[] = [];
   let [isSending, isNewTrail, isLeaving] = [false, false, false];
@@ -203,7 +220,7 @@ function openWindow(repo?: string): void {
       isSending = false;
       if (window.isDestroyed()) return;
       const news: News = {
-        view: { ...toolbox.view(), desk: open.desk?.view(), opening: open.opening, recent: settings.recent, speaks: settings.speaks, speech: speech.view(), isNew: newParts.filter(({ id }) => !settings.seen.includes(id)) },
+        view: { ...toolbox.view(), desk: open.desk?.view(), opening: open.opening, recent: settings.recent, speaks: settings.speaks, look: { ...settings.layout, zoom: window.webContents.getZoomFactor(), isAutomatic: !settings.size }, speech: speech.view(), isNew: newParts.filter(({ id }) => !settings.seen.includes(id)) },
         entries: isNewTrail ? open.desk?.trail ?? [] : fresh,
         isAll: isNewTrail,
       };
@@ -282,6 +299,14 @@ function openWindow(repo?: string): void {
       setVoice(speaks) {
         keep({ speaks: speaks === true });
         sendAll();
+      },
+      setLayout(layout) {
+        keep({ layout: cleanLayout({ ...settings.layout, ...layout }) });
+        sendAll();
+      },
+      setSize(step) {
+        if (step === "automatic") setSize(0);
+        else if (step === "bigger" || step === "smaller") changeSize(step, window);
       },
       sawNew() {
         keep({ seen: newParts.map(({ id }) => id) });
@@ -489,7 +514,7 @@ else {
           // The same key without Shift.
           { label: "Bigger", accelerator: "CmdOrCtrl+=", visible: false, click: () => changeSize("bigger") },
           { label: "Smaller", accelerator: "CmdOrCtrl+-", click: () => changeSize("smaller") },
-          { label: "Normal size", accelerator: "CmdOrCtrl+0", click: () => setSize(1) },
+          { label: "Size that fits the window", accelerator: "CmdOrCtrl+0", click: () => setSize(0) },
           { type: "separator" }, { role: "togglefullscreen" }, { role: "toggleDevTools" },
         ],
       },

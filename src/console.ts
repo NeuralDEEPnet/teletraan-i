@@ -185,7 +185,8 @@ export function describe(entry: Entry): string {
     case "started": return `${name} started session ${clean(entry.sessionId)}`;
     case "told": return `${entry.by ?? "You"} to ${name}: ${short(entry.text)}`;
     case "text": return quote(entry.text, `${name} | `);
-    case "tool": return `${name} | [${clean(entry.tool)}] ${short(entry.detail)}`;
+    case "tool": return `${name} | ${entry.helper ? `(${short(entry.helper, 30)}) ` : ""}[${clean(entry.tool)}] ${short(entry.detail)}`;
+    case "helper": return `${name} | helper ${{ working: "started", finished: "finished", failed: "failed", stopped: "stopped" }[entry.state]}: ${short(entry.task)}`;
     case "notice": return `${name}: ${short(entry.text, 400)}`;
     case "race": return `Race: ${short(entry.text, 600)}`;
     case "picture": return `${name} took a picture for you: ${short(entry.text)}\n  ${clean(entry.file)}`;
@@ -437,7 +438,12 @@ export function createConsole(room: ControlRoom, { repo, tool, logFile, autopilo
 
     async status() {
       if (room.agents.length === 0) return "No agents yet. Say what you want done.";
-      const rows = room.agents.toSorted((a, b) => Number(b.coordinates) - Number(a.coordinates)).map((agent) => `${agent.name.padEnd(12)}${room.standing(agent).padEnd(11)}${agent.provider.padEnd(12)}${short(agent.task, 60)}`);
+      // Under each agent that works: what it does right now, and who helps it.
+      const under = ({ state, now, helpers = [] }: Agent) => (state !== "working" ? [] : [
+        ...(now ? [`  now: ${short(now, 70)}`] : []),
+        ...helpers.filter((helper) => helper.state === "working").map(({ task }) => `  helper: ${short(task, 60)}`),
+      ]);
+      const rows = room.agents.toSorted((a, b) => Number(b.coordinates) - Number(a.coordinates)).flatMap((agent) => [`${agent.name.padEnd(12)}${room.standing(agent).padEnd(11)}${agent.provider.padEnd(12)}${short(agent.task, 60)}`, ...under(agent)]);
       const clashes = (await room.clashes()).map(({ file, names }) => `${names.join(" and ")} both changed ${clean(file)}. Keep one, or have the other redo it.`);
       const known = room.everyTime.map((command) => `Runs without asking, as you said: ${short(command)}`);
       return [...rows, ...clashes, ...known, ...room.pending.map((pending) => needsYou(pending, pending.agent.name))].join("\n");
