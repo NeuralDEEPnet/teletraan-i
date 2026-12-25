@@ -706,8 +706,9 @@ describe("app", { concurrency: 2, timeout: 300_000, skip }, () => {
     await page.locator("body").press("f");
 
     // Smaller and bigger are on the screen, too, and the size says what it is.
+    const zoom = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.getZoomFactor());
     await page.getByRole("button", { name: "Bigger", exact: true }).click();
-    await page.getByRole("button", { name: /^\d+%$/ }).waitFor();
+    await until(async () => (await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.getZoomFactor())) !== zoom, "everything to be bigger");
     await answer(app, 0);
     await app.close();
     const again = await start(repo);

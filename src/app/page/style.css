@@ -526,17 +526,21 @@ progress::-webkit-progress-value { background: var(--work); }
 @media (max-width: 1150px) {
   main { padding-inline: 12px; }
   .hood { gap: 8px; }
-  .brand h1, .project small { display: none; }
+  .brand { padding-right: 10px; }
+  h1 { font-size: 17px; }
+  .project small { display: none; }
   .cap { padding: 0 10px; }
   .sizes { padding: 0 2px; }
   .sizes button:nth-child(2) { display: none; }
   .logins { gap: 4px 10px; padding: 0 8px; }
   .desk { flex-wrap: wrap; gap: 9px 8px; }
-  .lead { flex-basis: 100%; min-height: 48px; }
+  .lead { flex-basis: 100%; min-height: 40px; padding-block: 3px 4px; }
+  .lead .go { min-height: 34px; }
   .keys { flex: 1; }
-  .desk .key { flex: 1; min-width: 0; min-height: 46px; }
+  .desk .key { flex: 1; min-width: 0; min-height: 42px; padding-block: 3px 6px; }
   .desk .lead .go { flex: 0 1 auto; }
 }
+@media (max-width: 960px) { .brand h1 { display: none; } }
 @media (max-width: 1360px) {
   .how, .lead:has(.go) > div > span { display: none; }
   .desk { gap: 18px; padding: 13px 18px 15px; }
@@ -548,7 +552,23 @@ progress::-webkit-progress-value { background: var(--work); }
 /* The agents need the room more. */
 @media (max-height: 1040px) { .with-drawer .builds { display: none; } }
 @media (max-height: 800px) {
-  .ask { max-height: 80%; }
+  /* A request can only be approved once all of it was on the screen, so the rest of the panel makes way. */
+  .ask { max-height: none; }
+  .panel:has(> .ask) > header { padding-block: 6px; }
+  .panel:has(> .ask) > header nav { display: none; }
+  .panel:has(> .ask) > header h2 { font-size: 20px; overflow: hidden; text-overflow: ellipsis; }
+  .panel:has(> .ask) .wider { display: none; }
+  .panel:has(> .ask) .message { padding-block: 7px 9px; }
+  .panel:has(> .ask) .message textarea:placeholder-shown { field-sizing: fixed; height: 42px; white-space: nowrap; overflow: hidden; }
+  .ask .actions { flex-wrap: nowrap; gap: 8px; }
+  .ask .actions button { padding-inline: 10px; }
+  .ask .actions input { flex: 1 1 0; width: 0; }
+  .panel:has(> .ask) .scroll { min-height: 0; padding-block: 0; }
+  .panel:has(> .ask) > header .quiet { display: none; }
+  .ask > div:first-child { padding-top: 8px; }
+  .ask p { margin-top: 4px; }
+  .ask .actions { padding-block: 6px 8px; }
+  .ask .actions input { min-height: 36px; }
   .ask h3 { font-size: 16px; }
   .drawer { height: 170px; }
   .scroll:has(+ .ask) { min-height: 46px; }
