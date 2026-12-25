@@ -681,8 +681,44 @@ describe("app", { concurrency: 2, timeout: 300_000, skip }, () => {
     assert.deepEqual(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map(({ webContents }) => webContents.getURL())), ["teletraan://window-1/"]);
   });
 
-  test("closing it asks while an agent works, and the next start offers to carry on", async (t) => {
+  test("several agents start in one go, show side by side, and the panes are as wide as the person leaves them", async (t) => {
     const { start, repo } = await open(t, "hang");
+    const { app, page } = await start(repo);
+    await page.getByText("What do you want done?").first().waitFor();
+    await page.getByRole("button", { name: "Launch", exact: false }).first().click();
+    await page.locator("dialog b", { hasText: "Several agents" }).click();
+    await page.getByLabel("Their tasks, one to a line").fill("Renew the page\n\nAdd a title\n");
+    await page.getByRole("button", { name: "Launch them" }).click();
+    // With more than one, the board takes the place of the map by itself.
+    await page.locator(".member", { hasText: "Add a title" }).waitFor();
+    assert.equal(await page.locator(".member").count(), 2);
+    await page.getByRole("button", { name: "Map", exact: true }).click();
+    await page.locator(".plot").waitFor();
+    await page.locator("body").press("o");
+    await page.locator(".member").first().waitFor();
+
+    const widthOf = (page: Page) => page.locator("main > .panel").evaluate((panel) => (panel as HTMLElement).offsetWidth);
+    const before = await widthOf(page);
+    await page.getByRole("separator", { name: "Width of the panel" }).press("ArrowLeft");
+    await until(async () => Math.abs((await widthOf(page)) - before - 24) <= 1, "a wider panel");
+    await page.locator("body").press("f");
+    await page.locator("main.wide-panel").waitFor();
+    await page.locator("body").press("f");
+
+    // Smaller and bigger are on the screen, too, and the size says what it is.
+    await page.getByRole("button", { name: "Bigger", exact: true }).click();
+    await page.getByRole("button", { name: /^\d+%$/ }).waitFor();
+    await answer(app, 0);
+    await app.close();
+    const again = await start(repo);
+    await again.page.getByText("What do you want done?").first().waitFor();
+    await until(async () => Math.abs((await widthOf(again.page)) - before - 24) <= 1, "the panel as it was left");
+  });
+
+  test("closing it asks while an agent works, and the next start offers to carry on", async (t) => {
+    const { start, home, repo } = await open(t, "hang");
+    // Without a chosen size, it follows the window, and how big that is depends on the screen of the test.
+    putFiles(home, settings({ size: 1 }));
     const { app, page } = await start(repo);
     await page.getByText("What do you want done?").first().waitFor();
     await say(page, "Renew the page");
@@ -694,7 +730,7 @@ describe("app", { concurrency: 2, timeout: 300_000, skip }, () => {
     const placeOf = (app: ElectronApplication) => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.getBounds());
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setBounds({ x: 30, y: 60, width: 900, height: 600 }));
     const place = await placeOf(app);
-    await page.waitForFunction(() => innerWidth >= 1119);
+    await page.waitForFunction(() => Math.abs(innerWidth - 1000) <= 1);
     const outside = await page.locator("button").evaluateAll((buttons) => buttons.filter((button) => button.getBoundingClientRect().right > innerWidth || button.getBoundingClientRect().bottom > innerHeight).map(({ textContent }) => textContent));
     assert.deepEqual(outside, [], "a small window still shows everything");
 
@@ -733,7 +769,7 @@ describe("app", { concurrency: 2, timeout: 300_000, skip }, () => {
     assert.deepEqual(await ended, [0, null]);
 
     const { app: next, page: again } = await start();
-    await until(async () => (await sizeOf(next)) === "0.80", "everything to be as big as it was");
+    await until(async () => (await sizeOf(next)) === "0.90", "everything to be as big as it was");
     assert.deepEqual(await placeOf(next), place, "the window is as it was");
     await again.locator(".next button", { hasText: "Carry on with: Renew the page" }).click();
     await again.locator(".tile", { hasText: "Stopped" }).waitFor();

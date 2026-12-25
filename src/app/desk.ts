@@ -76,16 +76,16 @@ export function openDesk({ top: repo, store }: Project, tools: () => Situation["
     },
   });
   const trail: Entry[] = [];
-  const changes = new Map<string, Pick<AgentView, "changes" | "files" | "canUndo">>();
+  const changes = new Map<string, Pick<AgentView, "changes" | "files" | "changed" | "canUndo">>();
   let clashes: DeskView["clashes"] = [];
   let next: DeskView["next"] = [];
   let scores = "";
   let notes: DeskView["memory"] = { here: [], everywhere: [] };
 
   const viewOf = (agent: Agent): AgentView => {
-    const { id, name, provider, task, coordinates, onTeam, asksFirst, message, workspace, pictures = [] } = cleaned(agent);
-    const about = changes.get(id) ?? { changes: "none", files: 0, canUndo: false };
-    return { id, name, provider, task, coordinates, onTeam, asksFirst, message, standing: room.standing(agent), branch: workspace?.branch, seesNames: room.seesNames(agent), pictures: pictures.map(({ text, width, height, file }) => ({ name: basename(file), text, width, height })), ...about };
+    const { id, name, provider, task, coordinates, onTeam, asksFirst, message, workspace, pictures = [], helpers = [], now, state } = cleaned(agent);
+    const about = changes.get(id) ?? { changes: "none", files: 0, changed: [], canUndo: false };
+    return { id, name, provider, task, coordinates, onTeam, asksFirst, message, helpers, now: state === "working" ? now : undefined, standing: room.standing(agent), branch: workspace?.branch, seesNames: room.seesNames(agent), pictures: pictures.map(({ text, width, height, file }) => ({ name: basename(file), text, width, height })), ...about };
   };
 
   const viewOfBuilds = (): DeskView["builds"] => {
@@ -130,11 +130,12 @@ export function openDesk({ top: repo, store }: Project, tools: () => Situation["
 
   async function countChanges(ids = room.agents.map(({ id }) => id)): Promise<void> {
     await Promise.all(room.agents.filter(({ id, workspace }) => workspace && ids.includes(id)).map(async ({ id, workspace, onTeam, repo }) => {
-      const files = await changeCounts(workspace!).then((files) => files.length, () => 0);
+      const found = await changeCounts(workspace!).catch(() => []);
+      const [files, changed] = [found.length, found.slice(0, 12).map(({ file }) => clean(file))];
       // The coordinator takes over what its agents did.
       const where = onTeam ? "no changes" : await standing(workspace!, repo).catch(() => "no changes" as const);
       const canUndo = where === "merged" && (await lastMerge(repo).catch(() => undefined))?.branch === workspace!.branch;
-      changes.set(id, { files, changes: ({ "no changes": "none", "only here": "to look over", "on its branch": "kept", elsewhere: "elsewhere", merged: "merged", "taken back": "taken back" } as const)[where], canUndo });
+      changes.set(id, { files, changed, changes: ({ "no changes": "none", "only here": "to look over", "on its branch": "kept", elsewhere: "elsewhere", merged: "merged", "taken back": "taken back" } as const)[where], canUndo });
     }));
     clashes = cleaned(await room.clashes());
     await refresh();

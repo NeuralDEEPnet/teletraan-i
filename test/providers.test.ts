@@ -502,6 +502,10 @@ for (const { provider, at, fake, executable, configure, looseHome, hasHelpers = 
       assert.equal(asked.length, 1, story());
       assert.ok(existsSync(join(home, "outside.txt")), story());
       assert.equal(events.filter((event) => event.type === "text").length, 1, "only the main agent speaks to the person");
+      // The person sees that there is a helper, and which commands are its own.
+      const helpers = events.filter((event) => event.type === "helper");
+      assert.ok(helpers.some(({ state }) => state === "working"), story());
+      assert.ok(events.some((event) => event.type === "tool" && event.helper === helpers[0]!.task), story());
     });
 
     check("a second message carries on in the same session, with the same limits", async (t) => {

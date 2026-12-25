@@ -270,6 +270,8 @@ export const claude: Provider = {
       let message: string | undefined;
       let usedUp: UsedUp | undefined;
       let started = false;
+      /** The subagents that work now, by the id of the call that started each. */
+      const helpers = new Map<string, string>();
       try {
         for await (const item of session) {
           if (item.type === "system" && item.subtype === "init" && !started) {
@@ -278,12 +280,26 @@ export const claude: Provider = {
           } else if (item.type === "rate_limit_event") {
             const { status, resetsAt } = item.rate_limit_info;
             usedUp = status === "rejected" ? { until: resetsAt ? new Date(resetsAt * 1000).toISOString() : undefined } : undefined;
+          } else if (item.type === "user" && Array.isArray(item.message.content)) {
+            // The answer to the call that started a subagent means that it is done.
+            for (const block of item.message.content) {
+              const task = block.type === "tool_result" ? helpers.get(block.tool_use_id) : undefined;
+              if (block.type !== "tool_result" || task === undefined) continue;
+              helpers.delete(block.tool_use_id);
+              options.onEvent({ type: "helper", id: block.tool_use_id, task, state: block.is_error ? "failed" : "finished" });
+            }
           } else if (item.type === "assistant") {
             for (const block of item.message.content) {
               // What a subagent says goes to the agent that started it. An error comes again at the end.
               if (block.type === "text" && !item.parent_tool_use_id && !item.error) options.onEvent({ type: "text", text: block.text });
-              if (block.type === "tool_use" && !block.name.startsWith(hostPrefix)) {
-                options.onEvent({ type: "tool", tool: actions[block.name] ?? block.name, detail: describe(block.input as Record<string, unknown>) });
+              if (block.type === "tool_use" && (block.name === "Agent" || block.name === "Task")) {
+                const { description, prompt } = block.input as Record<string, unknown>;
+                const task = String(description ?? prompt ?? "A part of the work");
+                helpers.set(block.id, task);
+                options.onEvent({ type: "helper", id: block.id, task, state: "working" });
+              } else if (block.type === "tool_use" && !block.name.startsWith(hostPrefix)) {
+                const helper = item.parent_tool_use_id ? helpers.get(item.parent_tool_use_id) : undefined;
+                options.onEvent({ type: "tool", tool: actions[block.name] ?? block.name, detail: describe(block.input as Record<string, unknown>), ...(helper !== undefined && { helper }) });
               }
             }
           } else if (item.type === "result") {

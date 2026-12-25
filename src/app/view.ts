@@ -7,7 +7,7 @@ import type { Left } from "../plan.ts";
 import type { Note, Notes, Scope } from "../memory.ts";
 import type { Lane, Race } from "../race.ts";
 import type { Unsent } from "../remote.ts";
-import type { ApprovalRequest, Readiness } from "../types.ts";
+import type { ApprovalRequest, Helper, Readiness } from "../types.ts";
 import type { SourceView } from "../pool/pool.ts";
 import type { placeOf } from "../pool/words.ts";
 import type { NewPart } from "../whats-new.ts";
@@ -145,6 +145,12 @@ export interface AgentView extends Pick<Agent, "id" | "name" | "provider" | "tas
   canUndo: boolean;
   /** How many files it changed. */
   files: number;
+  /** The first of those files. */
+  changed: string[];
+  /** Its subagents since it last began to work. */
+  helpers: Helper[];
+  /** The last thing that it or a helper of it did, while it works. */
+  now?: string;
   branch?: string;
   /** Whether it can see the names of everything in the person's folder, because that is too big for a copy. */
   seesNames: boolean;
@@ -181,9 +187,28 @@ export interface View extends ToolsView {
   recent: string[];
   /** Whether it says out loud when an agent needs the person. */
   speaks: boolean;
+  look: Look;
   speech: SpeechView;
   /** What came with an update, and what the person has not seen yet. */
   isNew: NewPart[];
+}
+
+/** How the person set up what they see. It is the same in every window. */
+export interface Look extends Layout {
+  /** How big everything is in this window now, where 1 is normal. */
+  zoom: number;
+  /** Whether that follows the size of the window, and not a choice of the person. */
+  isAutomatic: boolean;
+}
+
+/** What the person dragged or switched. What is missing is as it comes. */
+export interface Layout {
+  /** How wide the agents on the left are, in pixels of the page. */
+  left?: number;
+  /** How wide the panel on the right is. */
+  right?: number;
+  /** What is in the middle. */
+  middle?: "map" | "team";
 }
 
 /** What it takes to talk with Teletraan I: a program and what it learned, on this computer. */
@@ -248,6 +273,10 @@ export interface WindowCalls {
   openProject(path?: string): Promise<string>;
   /** Turns the voice on or off, in every window and from now on. */
   setVoice(speaks: boolean): void;
+  /** Keeps what the person dragged or switched. A width of 0 puts it back to how it came. */
+  setLayout(layout: Layout): void;
+  /** Makes everything bigger or smaller, or lets it follow the window again. */
+  setSize(step: "bigger" | "smaller" | "automatic"): void;
   /** The person has seen what is new. */
   sawNew(): void;
   /** Shows a page in the person's own browser: where to get a tool, where to sign in to it, the builds on GitHub, or a service of the free pool. */

@@ -4,7 +4,10 @@ import type { ZodRawShape } from "zod";
 export type AgentEvent =
   | { type: "started"; sessionId: string }
   | { type: "text"; text: string }
-  | { type: "tool"; tool: string; detail: string }
+  /** "helper" is set when a helper of the agent did this, and says which one. */
+  | { type: "tool"; tool: string; detail: string; helper?: string }
+  /** The agent has a helper of its own, a subagent, or that one is done. */
+  | ({ type: "helper" } & Helper)
   /** Something the person should know about how this agent runs. */
   | { type: "notice"; text: string }
   | { type: "approval"; request: ApprovalRequest; answer: Answer }
@@ -14,6 +17,14 @@ export type AgentEvent =
 export interface UsedUp {
   /** When there is more, as an ISO time, if the tool said so. */
   until?: string;
+}
+
+/** A subagent that an agent gave a part of its work to. The id is the provider's. */
+export interface Helper {
+  id: string;
+  /** What it is for, in the agent's own words. */
+  task: string;
+  state: "working" | "finished" | "failed" | "stopped";
 }
 
 export type Outcome = "completed" | "stopped" | "failed";

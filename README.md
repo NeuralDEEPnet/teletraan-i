@@ -93,11 +93,13 @@ To remove everything, type `/clean` in each project. Then delete `~/.teletraan`,
 Each project gets a window of its own.
 
 - **The main display** shows every agent. The closer one is to the middle, the more it needs you. The rim shows how much is left of your plan with each tool.
+- **The team board** shows every agent side by side: what it is doing right now, the helpers it started, which files it changed, and what it needs. You can write to each one there, or stop it. It takes the place of the main display as soon as you have two agents, and `O` switches between them.
+- **Make it fit.** Drag the gaps between the panes, or press `F` to give the panel the whole width. Everything grows with the window, and `A−` and `A+` at the top (or Ctrl and `−` or `+`) set a size of your own.
 - **The panel on the right** shows what the open agent does, what it changed and what it may do. You can write to it there. At first, that is Teletraan I itself.
 - **The lamps under the agents** show the builds of your branch on GitHub, with a column each for Windows, macOS and Linux. A ring around a lamp fills up while a build runs. Click them to read why one failed.
 - **The desk** below says what to do first, with a button for it. Everything has a key on your keyboard too: `1` to `9` do one of the next steps, `A` approves, `R` refuses, `P` turns on autopilot and `Shift S` stops everyone. Press `?` to see them all.
 - **Talk** to it: hold `Space`, say what you want, and let go. [More about that below](#talk).
-- **Launch** starts an agent of your own, or [a race](#race): two agents do the same task, and you get the better result.
+- **Launch** starts an agent of your own, several with a task each, or [a race](#race): two agents do the same task, and you get the better result.
 - **Memory** shows what Teletraan I [keeps in mind](#memory) for later jobs, and you can change all of it.
 - **Voice** says out loud when an agent needs you, is stuck or is finished, so that you can look away. It is off until you press it. It uses your computer's own voice, or the ones that come with Talk.
 - **Merge into my branch**, or **Put into my folder** if you don't use Git there, brings you the result. Nothing of yours changes before that, and **Take it back** undoes it.

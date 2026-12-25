@@ -5,6 +5,7 @@ import { canStop, open, showNext, stop, stopAll } from "./acts.ts";
 import { board, push, pushForm, showBuilds, summary } from "./builds.ts";
 import { spark, startDisplay } from "./display.ts";
 import { drawer, search, toggleDrawer } from "./drawer.ts";
+import { middleView, splitter, switchMiddle, widths } from "./layout.ts";
 import { picturePage, turn } from "./gallery.ts";
 import { memoryPage, showMemory } from "./memory.ts";
 import { metalTile } from "./metal.ts";
@@ -16,6 +17,7 @@ import { agents, begin, call, canSignIn, change, coordinator, firstTitle, isAnyR
 import { racePage, raceStrip, sentence } from "./race.ts";
 import { cancel, press, release } from "./talk.ts";
 import { captions, talkKey, talkPage } from "./talk-parts.ts";
+import { teamBoard } from "./team.ts";
 import { iconOf, toolList } from "./tools.ts";
 import { tell, tellBuilds, toggleVoice } from "./voice.ts";
 import { newPage } from "./whats-new.ts";
@@ -32,6 +34,10 @@ const hood = () =>
       view.tools.flatMap(({ id, name, state, setUp }) => state === "not installed" || (setUp && state === "signed out") ? [] :
         h("span", { key: id, class: state.replaceAll(" ", "-") }, icon(iconOf(state)), name)),
       view.tools.every(({ state }) => state === "not installed") && h("span", null, "No tools found")),
+    h("div", { class: "cap sizes", role: "group", "aria-label": "Size of everything" },
+      h("button", { title: "Smaller (Ctrl and -)", "aria-label": "Smaller", onClick: () => void call("setSize", "smaller") }, "A−"),
+      h("button", { title: `${view.look.isAutomatic ? "It follows the size of the window" : "Press to have it follow the size of the window"} (Ctrl and 0)`, onClick: () => void call("setSize", "automatic") }, `${Math.round(view.look.zoom * 100)}%`),
+      h("button", { title: "Bigger (Ctrl and +)", "aria-label": "Bigger", onClick: () => void call("setSize", "bigger") }, "A+")),
     h("button", { class: "cap", "aria-pressed": view.speaks, title: "Says out loud when an agent needs you", onClick: () => void toggleVoice() }, "Voice"),
     view.desk && h("button", { class: "cap", title: "What Teletraan keeps in mind for later jobs", onClick: showMemory }, "Memory"),
     h("button", { class: "cap", onClick: () => change({ dialog: "help" }) }, "Help"));
@@ -42,12 +48,15 @@ async function openProject(path?: string): Promise<void> {
 
 // ---------- The agents ----------
 
+const helping = ({ helpers }: AgentView) => helpers.filter(({ state }) => state === "working").length;
+
 const tile = (agent: AgentView) =>
   h("li", { key: agent.id, class: agent.coordinates ? "wide" : "" },
     h("button", { class: `tile ${styleOf(agent)}`, "aria-pressed": agent === selected(), onClick: () => open(agent) },
       h("span", { class: "top" }, h("b", null, agent.name), h("small", null, toolName(agent.provider))),
       h("span", { class: "now" }, h("span", { class: "standing" }, iconFor(agent), wordFor(agent)), h("canvas", { "data-pulse": agent.id, "aria-hidden": true })),
       h("span", { class: "task" }, firstLine(agent.task)),
+      helping(agent) > 0 && h("small", null, `${plural(helping(agent), "helper")} at work`),
       agent.files > 0 && h("small", null, `${plural(agent.files, "file")} changed`)));
 
 function counts(): string {
@@ -108,18 +117,27 @@ function core(): ComponentChild {
   return h("button", { class: `core ${look}`, title: "Show what needs you, or Teletraan I", onClick: () => (isAnyReady() ? showNext() : change({ dialog: "tools" })) }, content);
 }
 
+const map = () =>
+  h("div", { class: "screen main", key: "map" },
+    h("div", { class: "plot", ref: showDisplay },
+      h("canvas", { "aria-hidden": true }),
+      agents().filter(({ coordinates }) => !coordinates).map((agent) =>
+        h("button", { key: agent.id, "data-agent": agent.id, class: `node ${styleOf(agent)}`, "aria-pressed": agent === selected(), tabIndex: -1, onClick: () => open(agent) },
+          iconFor(agent), h("span", null, h("b", null, agent.name), h("em", null, `${wordFor(agent)}${helping(agent) > 0 ? `, ${plural(helping(agent), "helper")}` : ""}`)))),
+      core(),
+      captions() ?? h("p", { class: "how" }, h("span", null, "The closer to the middle, the more an agent needs you."), h("span", null, "Each part of the circle is one of your tools."))),
+    raceStrip());
+
+const team = () => h("div", { class: "screen main", key: "team" }, teamBoard(), captions(), raceStrip());
+
+const viewTab = (which: "map" | "team", label: string) =>
+  h("button", { "aria-pressed": middleView() === which, title: "Switch with O", onClick: () => void call("setLayout", { middle: which }) }, label);
+
 const middle = () =>
   h("section", { class: "middle", "aria-label": "Main display" },
-    h("div", { class: "tag", title: coordinator()?.task }, h("h2", null, coordinator() ? firstLine(coordinator()!.task) : "Nothing started yet")),
-    h("div", { class: "screen main" },
-      h("div", { class: "plot", ref: showDisplay },
-        h("canvas", { "aria-hidden": true }),
-        agents().filter(({ coordinates }) => !coordinates).map((agent) =>
-          h("button", { key: agent.id, "data-agent": agent.id, class: `node ${styleOf(agent)}`, "aria-pressed": agent === selected(), tabIndex: -1, onClick: () => open(agent) },
-            iconFor(agent), h("span", null, h("b", null, agent.name), h("em", null, wordFor(agent))))),
-        core(),
-        captions() ?? h("p", { class: "how" }, h("span", null, "The closer to the middle, the more an agent needs you."), h("span", null, "Each part of the circle is one of your tools."))),
-      raceStrip()));
+    h("div", { class: "tag", title: coordinator()?.task }, h("h2", null, coordinator() ? firstLine(coordinator()!.task) : agents().length > 0 ? "Your agents" : "Nothing started yet"),
+      h("div", { class: "views", role: "group", "aria-label": "What is in the middle" }, viewTab("map", "Map"), viewTab("team", "Team"))),
+    middleView() === "map" ? map() : team());
 
 let shown: HTMLElement | undefined;
 function showDisplay(box: HTMLElement | null): void {
@@ -178,17 +196,29 @@ function launch(event: Event): void {
   const form = event.currentTarget as HTMLFormElement;
   const { task, tool, model } = Object.fromEntries(new FormData(form)) as Record<string, string>;
   if (!task?.trim()) return;
+  if (ui.kind === "several") return void launchSeveral(task, tool!);
   const names = view.tools.find(({ id }) => id === tool)?.byName;
-  if (!ui.isRace && names && !model?.trim()) {
+  if (ui.kind === "one" && names && !model?.trim()) {
     modelBox(form).setCustomValidity(`This only works with one that you name here, such as ${names[0]}.`);
     return void form.reportValidity();
   }
   shut();
-  if (ui.isRace) {
+  if (ui.kind === "race") {
     change({ selected: undefined, tab: "activity" });
     return void call("say", task.trim(), { isRace: true }).then((note) => note && change({ note }));
   }
   void run("launch", "--tool", tool!, ...(model?.trim() ? ["--model", model.trim()] : []), "--", task.trim());
+}
+
+/** One agent for each line. Without a tool, they take turns, so that no plan runs out before the others. */
+async function launchSeveral(tasks: string, tool: string): Promise<void> {
+  const tools = tool ? [tool] : mainTools().filter(({ isLast }) => !isLast).map(({ id }) => id);
+  if (tools.length === 0) tools.push(view.desk!.tool ?? "claude");
+  const lines = tasks.split("\n").map((line) => line.trim()).filter(Boolean);
+  shut();
+  void call("setLayout", { middle: "team" });
+  // One after the other, so that they keep the order of their lines.
+  for (const [index, line] of lines.entries()) await run("launch", "--tool", tools[index % tools.length]!, "--", line);
 }
 
 /** Which tools a race runs on, for a person who thinks about one. */
@@ -198,28 +228,34 @@ function aboutRacers(): string {
   return `Only ${ready[0] ?? "one tool"} is ready, so it races against itself. With a second tool, each result would be tested by the other one.`;
 }
 
-const choice = (isRace: boolean, title: string, about: string) =>
+const choice = (kind: typeof ui.kind, title: string, about: string) =>
   h("label", { class: "choice" },
-    h("input", { type: "radio", name: "kind", checked: ui.isRace === isRace, onChange: () => change({ isRace }) }), h("span", null, h("b", null, title), about));
+    h("input", { type: "radio", name: "kind", checked: ui.kind === kind, onChange: () => change({ kind }) }), h("span", null, h("b", null, title), about));
 
-const launchForm = () =>
-  h("form", { onSubmit: launch },
+const launchForm = () => {
+  const isRace = ui.kind === "race";
+  const isSeveral = ui.kind === "several";
+  return h("form", { onSubmit: launch },
     h("h2", null, "Launch"),
     h("div", { class: "choices", role: "radiogroup", "aria-label": "What to launch" },
-      choice(false, "One agent", "It works on one task, apart from Teletraan and its agents."),
-      choice(true, "A race", "Two agents do the same task. Others try to break each result, and Teletraan takes the better one. It uses several times as much of your plans.")),
-    h("label", { for: "task" }, ui.isRace ? "What should they do?" : "What should it do?"), h("textarea", { id: "task", name: "task", rows: 3, autofocus: true }),
-    ui.isRace ? h("p", { class: "hint" }, aboutRacers()) : [
+      choice("one", "One agent", "It works on one task, apart from Teletraan and its agents."),
+      choice("several", "Several agents", "Each line is a task for an agent of its own. Four work at once, and the rest wait in line."),
+      choice("race", "A race", "Two agents do the same task. Others try to break each result, and Teletraan takes the better one. It uses several times as much of your plans.")),
+    h("label", { for: "task" }, isRace ? "What should they do?" : isSeveral ? "Their tasks, one to a line" : "What should it do?"), h("textarea", { id: "task", name: "task", rows: isSeveral ? 5 : 3, autofocus: true }),
+    isRace ? h("p", { class: "hint" }, aboutRacers()) : [
       h("label", { for: "tool" }, "Which tool?"),
-      h("select", { id: "tool", name: "tool", onChange: asIfNew }, view.tools.map(({ id, name, state, setUp, byName }) => h("option", { value: id, disabled: state !== "ready" && !byName, selected: state === "ready" && id === view.desk?.tool }, state === "ready" ? name : `${name} (${byName ? `only ${listed(byName)}` : setUp && state === "signed out" ? "not set up" : state})`))),
-      h("label", { for: "model" }, "Which model? Leave this empty for the tool’s own choice."), h("input", { id: "model", name: "model", spellcheck: false, autocomplete: "off", onInput: asIfNew }),
+      h("select", { id: "tool", name: "tool", key: ui.kind, onChange: asIfNew },
+        isSeveral && h("option", { value: "" }, "Take turns between your tools"),
+        view.tools.map(({ id, name, state, setUp, byName }) => h("option", { value: id, disabled: state !== "ready" && !(byName && !isSeveral), selected: !isSeveral && state === "ready" && id === view.desk?.tool }, state === "ready" ? name : `${name} (${byName ? `only ${listed(byName)}` : setUp && state === "signed out" ? "not set up" : state})`))),
+      !isSeveral && [h("label", { for: "model" }, "Which model? Leave this empty for the tool’s own choice."), h("input", { id: "model", name: "model", spellcheck: false, autocomplete: "off", onInput: asIfNew })],
     ],
-    h("div", { class: "actions" }, h("button", { class: "go" }, ui.isRace ? "Start the race" : "Launch"), h("button", { type: "button", onClick: shut }, "Cancel")));
+    h("div", { class: "actions" }, h("button", { class: "go" }, isRace ? "Start the race" : isSeveral ? "Launch them" : "Launch"), h("button", { type: "button", onClick: shut }, "Cancel")));
+};
 
 const keySheet = [
   ["Space", "Hold it and talk, or tap it and then talk. Say “help” to hear what you can say."], ["N", "Show the next agent that needs you"], ["A, R", "Approve or refuse. What can’t be undone takes a second press."], ["S", "Stop the open agent. Its files stay."], ["Shift S", "Stop every agent at once"],
   ["1 to 9", "Do one of the next steps on the list"], ["P", "Autopilot: Teletraan goes on with its own best idea, for 5 steps"],
-  ["T", "Write to the open agent"], ["H", "Back to Teletraan"], ["B", "Your builds on GitHub"], ["J, K", "Next or previous agent"], ["V", "Activity, changes or limits of the open agent"], ["L, G, C", "Launch an agent or a race, log, command line"], ["I", "What Teletraan keeps in mind for later jobs"], ["M", "Turn the voice on or off. It says when an agent needs you."], ["Esc", "Forget what you said, leave a text box, or close what is open"],
+  ["O", "The map or the team board in the middle"], ["F", "Give the panel on the right the whole width, and back"], ["Ctrl + −", "Make everything bigger or smaller. Ctrl 0 has it follow the window."], ["T", "Write to the open agent"], ["H", "Back to Teletraan"], ["B", "Your builds on GitHub"], ["J, K", "Next or previous agent"], ["V", "Activity, changes or limits of the open agent"], ["L, G, C", "Launch an agent or a race, log, command line"], ["I", "What Teletraan keeps in mind for later jobs"], ["M", "Turn the voice on or off. It says when an agent needs you."], ["Esc", "Forget what you said, leave a text box, or close what is open"],
 ] as const;
 const help = () => [
   h("h2", { tabIndex: -1, autofocus: true }, "Keys"),
@@ -266,7 +302,7 @@ const note = () => ui.note && ui.dialog !== "memory" && ui.dialog !== "pool" && 
 
 const everything = () => [
   hood(),
-  view.desk ? h("main", { class: ui.drawer ? "with-drawer" : "" }, bank(), middle(), panel()) : start(),
+  view.desk ? h("main", { class: `${ui.drawer ? "with-drawer" : ""} ${ui.isWide ? "wide-panel" : ""}`, style: widths() }, bank(), splitter("left"), middle(), splitter("right"), panel()) : start(),
   view.desk && ui.drawer && drawer(),
   note(),
   view.desk && desk(),
@@ -297,6 +333,7 @@ const keys: Record<string, () => void> = {
   a: () => answer(approve), r: () => answer(refuse), s: () => stop(), S: stopAll, n: showNext, j: () => step(1), k: () => step(-1),
   l: () => change({ dialog: "launch" }), g: () => toggleDrawer("log"), c: () => toggleDrawer("command"), h: () => change({ selected: undefined, tab: "activity" }),
   t: () => document.querySelector<HTMLElement>("#message")?.focus(), "?": () => change({ dialog: "help" }), p: toggleAutopilot, m: () => void toggleVoice(), b: showBuilds, i: showMemory,
+  o: switchMiddle, f: () => change({ isWide: !ui.isWide }),
   v: () => change({ tab: ({ activity: "changes", changes: "limits", limits: "activity" } as const)[ui.tab] }),
 };
 

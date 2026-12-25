@@ -108,7 +108,7 @@ function steps(entries: Extract<Entry, { type: "tool" }>[], isLast: boolean): Co
   const last = entries.at(-1)!;
   return h("details", { class: "steps", key: entries[0]!.at },
     h("summary", null, h("span", null, isLast ? "Now" : plural(entries.length, "step")), h("code", null, firstLine(last.detail) || last.tool)),
-    h("ol", null, entries.map(({ at, tool, detail }) => h("li", null, h("small", null, `${time(at)} ${tool}`), h("pre", null, detail)))));
+    h("ol", null, entries.map(({ at, tool, detail, helper }) => h("li", null, h("small", null, `${time(at)} ${tool}${helper ? `, by its helper: ${helper}` : ""}`), h("pre", null, detail)))));
 }
 
 const decided = (answer: Answer) =>
@@ -126,6 +126,8 @@ function saying(entry: Entry, agent: AgentView): ComponentChild {
       return h("div", { class: "you" }, head(entry.by), written(entry.text));
     case "text": return h("div", { class: "said" }, written(entry.text));
     case "notice": return h("p", { class: "notice" }, entry.text);
+    case "helper": return h("p", { class: `event ${entry.state === "failed" ? "failed" : ""}` }, icon({ working: "working", finished: "finished", failed: "stuck", stopped: "stopped" }[entry.state] as "finished"),
+      h("span", null, `${{ working: "A helper started", finished: "A helper finished", failed: "A helper failed", stopped: "A helper stopped" }[entry.state]}: ${entry.task}`));
     case "race": return h("p", { class: "notice" }, h("b", null, "Race: "), entry.text);
     case "picture": return thumb(agent.id, { ...entry, name: entry.file.split(/[\\/]/).at(-1)! });
     case "note": return noted(entry.note);
@@ -333,7 +335,7 @@ export function panel(): ComponentChild {
   const isBusy = ["working", "needs you", "in line", "leading"].includes(agent.standing);
   return h("aside", { class: "screen panel", key: agent.id, "aria-label": agent.name },
     h("header", null,
-      h("div", null, h("h2", null, agent.name), pill(agent), !agent.coordinates && coordinator() && h("button", { class: "small", onClick: () => change({ selected: undefined, tab: "activity" }) }, "Back to Teletraan")),
+      h("div", null, h("h2", null, agent.name), pill(agent), h("button", { class: "small wider", "aria-pressed": ui.isWide, title: "The whole width, and back (F)", onClick: () => change({ isWide: !ui.isWide }) }, ui.isWide ? "Narrower" : "Wider"), !agent.coordinates && coordinator() && h("button", { class: "small", onClick: () => change({ selected: undefined, tab: "activity" }) }, "Back to Teletraan")),
       h("p", { class: "quiet" }, `${toolName(agent.provider)}${agent.onTeam ? ", for Teletraan" : ""}${agent.branch && !view.desk!.project.isPlain ? `, on ${agent.branch}` : ""}`),
       h("nav", { role: "tablist" }, Object.entries(tabs).map(([tab, label]) =>
         h("button", { role: "tab", "aria-selected": ui.tab === tab, onClick: () => change({ tab: tab as typeof ui.tab }) }, label, tab === "changes" && agent.files > 0 && h("small", null, agent.files))))),

@@ -13,7 +13,7 @@ import { isInside, programsAround } from "./reach.ts";
 import { readingTools } from "./reading.ts";
 import { risks, type Risk } from "./risk.ts";
 import { checkParts } from "./store.ts";
-import { ask, type AgentEvent, type AgentRun, type Answer, type ApprovalRequest, type Outcome, type Packages, type Provider, type Readiness, type RunOptions, type UsedUp } from "./types.ts";
+import { ask, type AgentEvent, type Helper, type AgentRun, type Answer, type ApprovalRequest, type Outcome, type Packages, type Provider, type Readiness, type RunOptions, type UsedUp } from "./types.ts";
 import { catchUp, changedFiles, changeSummary, countUncommitted, createWorkspace, ignoredBy, newsOf, placeForPackages, placeForPictures, startAt, takeIn, takeSnapshot, topOf, type News, type Start, type Workspace } from "./workspace.ts";
 
 const names = [
@@ -53,6 +53,10 @@ export interface Agent {
   sessionId?: string;
   /** What it took for the person to see, the newest one last. */
   pictures?: Picture[];
+  /** Its subagents since it last began to work. */
+  helpers?: Helper[];
+  /** The last thing that it or a helper of it did. */
+  now?: string;
 }
 
 export interface Asked {
@@ -450,6 +454,11 @@ export class ControlRoom {
     if (event.type === "launched") this.#hear(job, event.by, event.task);
     if (event.type === "told") this.#hear(job, event.by, event.text);
     if (event.type === "text") this.#hear(job, agent.name, event.text);
+    if (event.type === "working") Object.assign(agent, { helpers: undefined, now: undefined });
+    if (event.type === "tool") agent.now = `${event.tool}: ${event.detail.split("\n")[0]}`;
+    if (event.type === "helper") agent.helpers = [...(agent.helpers ?? []).filter(({ id }) => id !== event.id), { id: event.id, task: event.task, state: event.state }].slice(-20);
+    // A helper can't outlive the agent that started it.
+    if (event.type === "finished") agent.helpers = agent.helpers?.map((helper) => (helper.state === "working" ? { ...helper, state: event.outcome === "completed" ? "finished" : "stopped" } : helper));
     if (event.type === "finished") {
       agent.state = event.outcome;
       agent.message = event.message;

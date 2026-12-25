@@ -326,14 +326,23 @@ export function runCodex(options: RunOptions, others?: OtherModels): AgentRun {
     return { decision: answer.allow ? "accept" : "decline" };
   };
 
+  /** What each subagent is called, by the id of its thread. */
+  const helpers = new Map<string, string>();
+  const helperIn = (thread: string) => (helpers.has(thread) ? { helper: helpers.get(thread)! } : {});
+
   const onNotification = (method: string, params: any) => {
     // Subagents run in threads of their own. Their commands are shown, but only the main thread ends the run.
     const isMain = params?.threadId === threadId;
     const item = params?.item;
-    if (method === "item/completed" && item.type === "agentMessage" && isMain) {
+    if (item?.type === "subAgentActivity") {
+      const task = String(item.agentPath).split("/").filter(Boolean).at(-1) ?? "helper";
+      helpers.set(item.agentThreadId, task);
+      const state = item.kind === "completed" ? "finished" : item.kind === "interrupted" ? "stopped" : "working";
+      options.onEvent({ type: "helper", id: item.agentThreadId, task, state });
+    } else if (method === "item/completed" && item.type === "agentMessage" && isMain) {
       options.onEvent({ type: "text", text: item.text });
     } else if (method === "item/started" && item.type === "commandExecution") {
-      options.onEvent({ type: "tool", tool: "command", detail: withoutShell(item.command) });
+      options.onEvent({ type: "tool", tool: "command", detail: withoutShell(item.command), ...helperIn(params.threadId) });
     } else if (method === "item/started" && item.type === "fileChange") {
       const detail = item.changes
         .map(({ kind, path, diff }: any) => {
@@ -343,7 +352,7 @@ export function runCodex(options: RunOptions, others?: OtherModels): AgentRun {
         })
         .join("\n");
       fileChanges.set(item.id, { detail, isOwn: item.changes.every(({ kind, path }: any) => [path, kind.move_path].every((place) => !place || isOwn(options.cwd, place))) });
-      options.onEvent({ type: "tool", tool: "file change", detail });
+      options.onEvent({ type: "tool", tool: "file change", detail, ...helperIn(params.threadId) });
     } else if (method === "turn/started" && isMain) {
       turnId = params.turn.id;
     } else if (method === "turn/completed" && isMain) {
